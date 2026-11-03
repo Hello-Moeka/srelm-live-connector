@@ -87,7 +87,7 @@ const navigation: Array<{
 
 const eventKinds = [
   { id: 'danmu', label: '弹幕', defaultText: '来了' },
-  { id: 'gift', label: '礼物', defaultText: '送了小花' },
+  { id: 'gift', label: '礼物', defaultText: '小心心' },
   { id: 'guard', label: '上舰', defaultText: '开舰长了' },
   { id: 'superchat', label: '醒目留言', defaultText: 'SC 留言' },
   { id: 'interact', label: '互动', defaultText: '关注了' },
@@ -2040,32 +2040,33 @@ function liveEventDetail(event: main.LiveEventView): string {
   const data = event.data || {}
   switch (event.kind) {
     case 'danmu':
-      return event.text || '（空弹幕）'
+      return String(data.text || '（空弹幕）')
     case 'gift': {
       const name = String(data.giftName || '礼物')
       const blindName = String(data.blindGiftName || '')
-      const quantity = Number(data.num || 1)
-      const price = Number(data.price || 0)
+      const quantity = Number(data.quantity || 1)
+      const price = Number(data.unitPrice || 0)
       const giftLabel = blindName && blindName !== name ? `${blindName} → ${name}` : name
       return `${giftLabel} × ${quantity}${price > 0 ? ` · 单价 ${price} 元` : ''}`
     }
     case 'guard': {
-      const level = Number(data.guard_level || 0)
-      const quantity = Number(data.num || 1)
+      const level = Number(data.guardLevel || 0)
+      const quantity = Number(data.quantity || 1)
       return `${level > 0 ? `${level} 级舰长` : '舰长'} × ${quantity}`
     }
     case 'superchat': {
-      const price = Number(data.price || 0)
-      return `${price > 0 ? `¥${price}` : '醒目留言'}${event.text ? ` · ${event.text}` : ''}`
+      const amount = Number(data.amount || 0)
+      const text = String(data.text || '')
+      return `${amount > 0 ? `¥${amount}` : '醒目留言'}${text ? ` · ${text}` : ''}`
     }
     case 'interact': {
-      const type = Number(data.msg_type || 0)
+      const type = Number(data.msgType || 0)
       return interactTypeLabels[type] || `互动类型 ${type || '未知'}`
     }
     case 'system':
-      return String(data.command || event.text || '直播系统事件')
+      return String(data.command || '直播系统事件')
     default:
-      return event.text || '归一化事件'
+      return '归一化事件'
   }
 }
 

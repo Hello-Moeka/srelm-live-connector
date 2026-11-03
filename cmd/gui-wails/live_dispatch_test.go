@@ -96,8 +96,8 @@ func TestLiveDispatchInteractV2ShareReachesHistory(t *testing.T) {
 	if got.Kind != "interact" || got.UID != 10001 || got.Uname != "测试用户" {
 		t.Fatalf("unexpected share event: %+v", got)
 	}
-	if got.Data["msg_type"] != float64(events.InteractShareMsgType) {
-		t.Fatalf("share msg_type = %#v", got.Data["msg_type"])
+	if got.Data["msgType"] != float64(events.InteractShareMsgType) {
+		t.Fatalf("share msgType = %#v", got.Data["msgType"])
 	}
 }
 
@@ -232,7 +232,7 @@ func TestLiveEventHistoryKeepsIdentityAndWhitelistsFields(t *testing.T) {
 	if got.Kind != "gift" || got.UID != 10001 || got.Uname != "测试用户" {
 		t.Fatalf("unexpected event identity: %+v", got)
 	}
-	if got.Data["giftName"] != "小心心" || got.Data["price"] != float64(1) || got.Data["num"] != float64(1) {
+	if got.Data["giftName"] != "小心心" || got.Data["unitPrice"] != float64(1) || got.Data["quantity"] != float64(1) {
 		t.Fatalf("unexpected business fields: %+v", got.Data)
 	}
 	if got.Data["blindGiftName"] != "心动盲盒" {
@@ -276,11 +276,12 @@ func TestLiveDispatchDeduplicatesExactPacketsAndSkipsSystemHistory(t *testing.T)
 	}
 
 	app.dispatchLiveEvent(9, events.Event{
-		ID:     "system-rank",
-		Kind:   "system",
-		Source: "bilibili",
-		TS:     "2026-11-03T09:10:08Z",
-		Data:   map[string]any{"command": "ONLINE_RANK_V3"},
+		SchemaVersion: events.SchemaVersion,
+		ID:            "system-rank",
+		Kind:          "system",
+		Source:        "bilibili",
+		TS:            "2026-11-03T09:10:08Z",
+		Data:          map[string]any{"command": "ONLINE_RANK_V3", "unknown": true},
 	})
 	view = app.liveConnectionView()
 	if len(view.Events) != 1 || view.Events[0].Kind != "gift" {

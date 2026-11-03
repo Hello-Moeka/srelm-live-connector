@@ -42,12 +42,12 @@ export namespace main {
 	    }
 	}
 	export class LiveEventView {
+	    schemaVersion: number;
 	    id: string;
 	    kind: string;
 	    ts: string;
 	    uid: number;
 	    uname: string;
-	    text: string;
 	    data: Record<string, any>;
 
 	    static createFrom(source: any = {}) {
@@ -56,12 +56,12 @@ export namespace main {
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.schemaVersion = source["schemaVersion"];
 	        this.id = source["id"];
 	        this.kind = source["kind"];
 	        this.ts = source["ts"];
 	        this.uid = source["uid"];
 	        this.uname = source["uname"];
-	        this.text = source["text"];
 	        this.data = source["data"];
 	    }
 	}

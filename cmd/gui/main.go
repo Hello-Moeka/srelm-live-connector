@@ -703,11 +703,13 @@ func (a *app) sendSim(kind string) {
 	event := events.NewSim(kind, fmt.Sprintf("gui-%s-%d", kind, time.Now().UnixNano()), text)
 	switch kind {
 	case "gift":
-		event.Data = map[string]any{"giftName": "gift1", "price": 1.0}
+		event.Data = map[string]any{"giftName": text, "quantity": 1.0, "unitPrice": 1.0}
 	case "guard":
-		event.Data = map[string]any{"guard": "guard"}
+		event.Data = map[string]any{"guardLevel": 3.0, "quantity": 1.0}
 	case "superchat":
-		event.Data = map[string]any{"price": 30.0}
+		event.Data = map[string]any{"text": text, "amount": 30.0}
+	case "interact":
+		event.Data = map[string]any{"msgType": 2.0}
 	}
 	if err := events.Validate(event); err != nil {
 		walk.MsgBox(a.mw, "模拟器", "事件校验失败："+err.Error(), walk.MsgBoxOK|walk.MsgBoxIconError)
@@ -750,7 +752,7 @@ func defaultSimText(kind string) string {
 	case "danmu":
 		return "来了"
 	case "gift":
-		return "送了小花"
+		return "小心心"
 	case "guard":
 		return "开舰长了"
 	case "superchat":

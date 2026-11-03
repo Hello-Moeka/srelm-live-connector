@@ -12,7 +12,7 @@
         "properties": {
           "kind": {"type": "string"},
           "giftName": {"type": "string", "description": "匹配爆出礼物名或 blindGiftName 盲盒名"},
-          "minPrice": {"type": "number"},
+          "minUnitPrice": {"type": "number"},
           "keyword": {"type": "string"}
         }
       },

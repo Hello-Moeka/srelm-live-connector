@@ -2,6 +2,7 @@ package rules
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"strings"
 
@@ -9,10 +10,10 @@ import (
 )
 
 type Match struct {
-	Kind     string  `json:"kind,omitempty"`
-	GiftName string  `json:"giftName,omitempty"`
-	MinPrice float64 `json:"minPrice,omitempty"`
-	Keyword  string  `json:"keyword,omitempty"`
+	Kind         string  `json:"kind,omitempty"`
+	GiftName     string  `json:"giftName,omitempty"`
+	MinUnitPrice float64 `json:"minUnitPrice,omitempty"`
+	Keyword      string  `json:"keyword,omitempty"`
 }
 
 type Rule struct {
@@ -24,7 +25,7 @@ type Rule struct {
 
 func Default() []Rule {
 	return []Rule{
-		{ID: "gift-1yuan", Match: Match{Kind: "gift", MinPrice: 1}, Delta: 10, Note: "单价1元礼物加10次"},
+		{ID: "gift-1yuan", Match: Match{Kind: "gift", MinUnitPrice: 1}, Delta: 10, Note: "单价1元礼物加10次"},
 		{ID: "guard-any", Match: Match{Kind: "guard"}, Delta: 50, Note: "上舰加50次"},
 		{ID: "sc-any", Match: Match{Kind: "superchat"}, Delta: 30, Note: "SC加30次"},
 	}
@@ -60,7 +61,8 @@ func Apply(rules []Rule, event events.Event) int {
 		if rule.Match.Kind != "" && rule.Match.Kind != event.Kind {
 			continue
 		}
-		if rule.Match.Keyword != "" && !strings.Contains(event.Text, rule.Match.Keyword) {
+		text, _ := event.Data["text"].(string)
+		if rule.Match.Keyword != "" && !strings.Contains(text, rule.Match.Keyword) {
 			continue
 		}
 		if rule.Match.GiftName != "" {
@@ -70,13 +72,32 @@ func Apply(rules []Rule, event events.Event) int {
 				continue
 			}
 		}
-		if rule.Match.MinPrice > 0 {
-			price, _ := event.Data["price"].(float64)
-			if price < rule.Match.MinPrice {
+		if rule.Match.MinUnitPrice > 0 {
+			price, ok := numberValue(event.Data["unitPrice"])
+			if !ok || price < rule.Match.MinUnitPrice {
 				continue
 			}
 		}
 		total += rule.Delta
 	}
 	return total
+}
+
+func numberValue(value any) (float64, bool) {
+	switch typed := value.(type) {
+	case float64:
+		return typed, !math.IsNaN(typed) && !math.IsInf(typed, 0)
+	case float32:
+		number := float64(typed)
+		return number, !math.IsNaN(number) && !math.IsInf(number, 0)
+	case int:
+		return float64(typed), true
+	case int64:
+		return float64(typed), true
+	case json.Number:
+		number, err := typed.Float64()
+		return number, err == nil
+	default:
+		return 0, false
+	}
 }

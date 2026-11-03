@@ -19,7 +19,7 @@ import (
 
 const (
 	appName    = "SrelmB站玩法连接器"
-	appVersion = "0.2.0"
+	appVersion = "1.0.0"
 	maxLogRows = 500
 )
 

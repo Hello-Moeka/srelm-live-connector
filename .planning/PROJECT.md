@@ -14,6 +14,7 @@ SrelmB站玩法连接器是一个 Windows 桌面底座，负责连接 B 站直�
 
 - 底座、stdio 插件协议、模拟器和锁链插件已经完成本地验证。
 - 全屏、窗口和浏览器源 overlay 路径已经完成实现级验证，真实游戏内视觉验收仍由用户执行。
+- 插件事件已冻结为 `schemaVersion=1`，底座、模拟器和 chain 插件使用同一套字段映射。
 
 ### Active
 
@@ -34,7 +35,7 @@ SrelmB站玩法连接器是一个 Windows 桌面底座，负责连接 B 站直�
 - GUI 使用 Wails v2、React、TypeScript 和 WebView2。
 - 底座和插件均为 Go 进程，通过 stdio JSON Lines v1 通信。
 - B 站接口资料来自本地第三方逆向整理，协议可能变化，必须由适配器层隔离。
-- 当前实现只用模拟器事件驱动插件，真实直播接入尚未完成。
+- 真实 B 站登录、直播间连接和事件分发已实现；最终断网恢复、真实 SC/上舰、分享和盲盒表现仍待真人验收。
 
 ## Constraints
 
@@ -47,11 +48,12 @@ SrelmB站玩法连接器是一个 Windows 桌面底座，负责连接 B 站直�
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| 底座拥有 B 站登录和连接 | 插件不应获得平台凭据 | Pending |
-| 二维码登录作为首发登录方式 | 不需要在应用中处理 B 站密码 | Pending |
-| Cookie 使用 Windows DPAPI 按用户加密 | 兼顾会话恢复和本机凭据保护 | Pending |
-| WebSocket 协议细节留在 `internal/live` | B 站协议变化不能扩散到插件 | Pending |
-| 真实事件继续复用六类归一化事件 | 避免破坏现有插件契约 | Pending |
+| 底座拥有 B 站登录和连接 | 插件不应获得平台凭据 | Accepted |
+| 二维码登录作为首发登录方式 | 不需要在应用中处理 B 站密码 | Accepted |
+| Cookie 使用 Windows DPAPI 按用户加密 | 兼顾会话恢复和本机凭据保护 | Accepted |
+| WebSocket 协议细节留在 `internal/live` | B 站协议变化不能扩散到插件 | Accepted |
+| 真实事件继续复用六类归一化事件 | 避免破坏现有插件契约 | Accepted |
+| 插件事件顶层只放信封和 user，业务字段只放 data | 标准化用户匹配并消除跨层重复 | Accepted |
 
 ---
 *Last updated: 2026-11-03 after Phase 03 planning*

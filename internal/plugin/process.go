@@ -116,7 +116,7 @@ func (r *Running) readProtocol(stdout io.Reader, ready chan<- error) {
 	_ = r.writeMessage(ipc.Message{
 		Type:    "hello",
 		ID:      "hello-1",
-		Payload: ipc.MustPayload(map[string]any{"base": "1.0"}),
+		Payload: ipc.MustPayload(map[string]any{"base": "1.0.0", "protocol": 1}),
 	})
 
 	sc := bufio.NewScanner(stdout)

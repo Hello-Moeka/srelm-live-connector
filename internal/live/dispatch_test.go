@@ -20,12 +20,12 @@ func TestDispatchSendGift(t *testing.T) {
 	if giftName, _ := event.Data["giftName"].(string); giftName == "" {
 		t.Fatal("giftName is empty")
 	}
-	price, ok := event.Data["price"].(float64)
+	price, ok := event.Data["unitPrice"].(float64)
 	if !ok || price != 1 {
-		t.Fatalf("price = %#v, want numeric 1", event.Data["price"])
+		t.Fatalf("unitPrice = %#v, want numeric 1", event.Data["unitPrice"])
 	}
-	if num, ok := event.Data["num"].(float64); !ok || num != 1 {
-		t.Fatalf("num = %#v, want numeric 1", event.Data["num"])
+	if quantity, ok := event.Data["quantity"].(float64); !ok || quantity != 1 {
+		t.Fatalf("quantity = %#v, want numeric 1", event.Data["quantity"])
 	}
 	if _, exists := event.Data["raw"]; exists {
 		t.Fatal("gift event must not carry the raw packet")
@@ -43,11 +43,11 @@ func TestDispatchSendGiftV2Protobuf(t *testing.T) {
 	if event.Data["giftName"] != "你真好看" {
 		t.Fatalf("giftName = %#v", event.Data["giftName"])
 	}
-	if quantity, ok := event.Data["num"].(float64); !ok || quantity != 1 {
-		t.Fatalf("num = %#v, want 1", event.Data["num"])
+	if quantity, ok := event.Data["quantity"].(float64); !ok || quantity != 1 {
+		t.Fatalf("quantity = %#v, want 1", event.Data["quantity"])
 	}
-	if price, ok := event.Data["price"].(float64); !ok || price != 1 {
-		t.Fatalf("price = %#v, want unit price 1 yuan", event.Data["price"])
+	if price, ok := event.Data["unitPrice"].(float64); !ok || price != 1 {
+		t.Fatalf("unitPrice = %#v, want unit price 1 yuan", event.Data["unitPrice"])
 	}
 	if _, exists := event.Data["pb"]; exists {
 		t.Fatal("gift V2 event must not expose protobuf payload")
@@ -59,11 +59,11 @@ func TestDispatchSendGiftV2BatchProtobuf(t *testing.T) {
 	if event.Kind != "gift" || event.Data["giftName"] != "人气票" {
 		t.Fatalf("unexpected gift V2 batch: %+v", event)
 	}
-	if quantity, ok := event.Data["num"].(float64); !ok || quantity != 2 {
-		t.Fatalf("num = %#v, want 2", event.Data["num"])
+	if quantity, ok := event.Data["quantity"].(float64); !ok || quantity != 2 {
+		t.Fatalf("quantity = %#v, want 2", event.Data["quantity"])
 	}
-	if price, ok := event.Data["price"].(float64); !ok || price != 0.1 {
-		t.Fatalf("price = %#v, want unit price 0.1 yuan", event.Data["price"])
+	if price, ok := event.Data["unitPrice"].(float64); !ok || price != 0.1 {
+		t.Fatalf("unitPrice = %#v, want unit price 0.1 yuan", event.Data["unitPrice"])
 	}
 }
 
@@ -112,14 +112,14 @@ func TestDispatchKnownAndUnknownCommands(t *testing.T) {
 		unknown bool
 	}{
 		{file: "op5_danmu.json", kind: "danmu", text: "这是一条测试弹幕", uid: 10001, uname: "测试用户"},
-		{file: "op5_send_gift.json", kind: "gift", number: "price", wantNum: 1, uid: 10001, uname: "测试用户"},
-		{file: "op5_send_gift_v2.json", kind: "gift", number: "price", wantNum: 1, uid: 10001, uname: "测试用户"},
-		{file: "op5_guard.json", kind: "guard", number: "guard_level", wantNum: 3, uid: 10001, uname: "测试用户"},
-		{file: "op5_guard_toast_v2.json", kind: "guard", number: "guard_level", wantNum: 3, uid: 10001, uname: "测试用户"},
-		{file: "op5_superchat.json", kind: "superchat", text: "这是一条测试醒目留言", number: "price", wantNum: 30, uid: 10001, uname: "测试用户"},
-		{file: "op5_interact.json", kind: "interact", number: "msg_type", wantNum: 2, uid: 10001, uname: "测试用户"},
-		{file: "op5_like.json", kind: "interact", number: "msg_type", wantNum: events.InteractLikeMsgType, uid: 10001, uname: "测试用户"},
-		{file: "op5_unknown.json", kind: "system", text: "UNKNOWN_XYZ", unknown: true},
+		{file: "op5_send_gift.json", kind: "gift", number: "unitPrice", wantNum: 1, uid: 10001, uname: "测试用户"},
+		{file: "op5_send_gift_v2.json", kind: "gift", number: "unitPrice", wantNum: 1, uid: 10001, uname: "测试用户"},
+		{file: "op5_guard.json", kind: "guard", number: "guardLevel", wantNum: 3, uid: 10001, uname: "测试用户"},
+		{file: "op5_guard_toast_v2.json", kind: "guard", number: "guardLevel", wantNum: 3, uid: 10001, uname: "测试用户"},
+		{file: "op5_superchat.json", kind: "superchat", text: "这是一条测试醒目留言", number: "amount", wantNum: 30, uid: 10001, uname: "测试用户"},
+		{file: "op5_interact.json", kind: "interact", number: "msgType", wantNum: 2, uid: 10001, uname: "测试用户"},
+		{file: "op5_like.json", kind: "interact", number: "msgType", wantNum: events.InteractLikeMsgType, uid: 10001, uname: "测试用户"},
+		{file: "op5_unknown.json", kind: "system", unknown: true},
 	}
 
 	for _, test := range tests {
@@ -128,8 +128,11 @@ func TestDispatchKnownAndUnknownCommands(t *testing.T) {
 			if event.Kind != test.kind {
 				t.Fatalf("kind = %q, want %q", event.Kind, test.kind)
 			}
-			if event.Text != test.text {
-				t.Fatalf("text = %q, want %q", event.Text, test.text)
+			if event.SchemaVersion != events.SchemaVersion {
+				t.Fatalf("schemaVersion = %d", event.SchemaVersion)
+			}
+			if test.text != "" && event.Data["text"] != test.text {
+				t.Fatalf("text = %q, want %q", event.Data["text"], test.text)
 			}
 			if test.number != "" {
 				number, ok := event.Data[test.number].(float64)
@@ -166,12 +169,16 @@ func assertStandardUserJSON(t *testing.T, event events.Event) {
 	var payload struct {
 		User map[string]any `json:"user"`
 		Data map[string]any `json:"data"`
+		Text any            `json:"text"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		t.Fatal(err)
 	}
 	if payload.User == nil {
 		t.Fatal("standard user object missing")
+	}
+	if payload.Text != nil {
+		t.Fatal("legacy top-level text must not be present")
 	}
 	if _, ok := payload.User["uid"]; !ok {
 		t.Fatal("standard user.uid missing")
@@ -204,14 +211,14 @@ func TestDispatchBatchGiftKeepsQuantityOnce(t *testing.T) {
 	if event.User == nil || event.User.UID != 10001 || event.User.Uname != "测试用户" {
 		t.Fatalf("batch gift user = %#v", event.User)
 	}
-	if quantity, ok := event.Data["num"].(float64); !ok || quantity != 10 {
-		t.Fatalf("num = %#v, want 10", event.Data["num"])
+	if quantity, ok := event.Data["quantity"].(float64); !ok || quantity != 10 {
+		t.Fatalf("quantity = %#v, want 10", event.Data["quantity"])
 	}
-	if price, ok := event.Data["price"].(float64); !ok || price != 100 {
-		t.Fatalf("price = %#v, want numeric 100", event.Data["price"])
+	if price, ok := event.Data["unitPrice"].(float64); !ok || price != 100 {
+		t.Fatalf("unitPrice = %#v, want numeric 100", event.Data["unitPrice"])
 	}
-	if event.Text != "" {
-		t.Fatalf("gift text duplicated giftName: %q", event.Text)
+	if _, exists := event.Data["text"]; exists {
+		t.Fatalf("gift data duplicated text: %#v", event.Data["text"])
 	}
 }
 
@@ -243,7 +250,7 @@ func TestDispatchAcceptsSuffixedDanmuCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if event.Kind != "danmu" || event.Text != "带参数的弹幕" {
+	if event.Kind != "danmu" || event.Data["text"] != "带参数的弹幕" {
 		t.Fatalf("unexpected suffixed command event: %+v", event)
 	}
 }
@@ -335,7 +342,7 @@ func TestSuperChatUsesMessageIDForDeduplication(t *testing.T) {
 
 func assertInteractionFields(t *testing.T, event events.Event, wantType int) {
 	t.Helper()
-	if event.Kind != "interact" || event.Data["msg_type"] != float64(wantType) {
+	if event.Kind != "interact" || event.Data["msgType"] != float64(wantType) {
 		t.Fatalf("unexpected interaction type: %+v", event)
 	}
 	if event.User == nil || event.User.UID != 10001 || event.User.Uname != "测试用户" {

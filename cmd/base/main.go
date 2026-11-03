@@ -56,7 +56,7 @@ func main() {
 		if os.Getenv("BILI_SESSDATA") == "" {
 			fmt.Fprintln(os.Stderr, "缺少 BILI_SESSDATA，已拒绝 --live")
 		} else {
-			fmt.Fprintln(os.Stderr, "真实直播 WebSocket 接入尚未完成，请先使用 GUI 模拟器联调插件")
+			fmt.Fprintln(os.Stderr, "CLI --live 已停用；真实直播连接和二维码登录请使用 Wails GUI")
 		}
 		os.Exit(2)
 	}
@@ -97,7 +97,7 @@ func main() {
 					_ = running.SendEvent(e)
 				}
 			}
-			fmt.Printf(" -> %s %s %s\n", e.ID, e.Kind, e.Text)
+			fmt.Printf(" -> %s %s %v\n", e.ID, e.Kind, e.Data)
 		}
 		time.Sleep(1500 * time.Millisecond)
 		return

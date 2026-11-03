@@ -3,11 +3,11 @@ gsd_state_version: "1.0"
 current_phase: 03
 current_phase_name: 真实直播接入与联调
 status: executing
-stopped_at: 03-04 Task 1-2 complete; awaiting Task 3 real live acceptance
-last_updated: "2026-11-03T14:29:23.599Z"
+stopped_at: 03-04 Tasks 1-3 complete; awaiting Task 4 real live acceptance
+last_updated: "2026-11-03T17:55:00Z"
 last_activity: 2026-11-03
-last_activity_desc: Blind-box multi-result gifts and dual gift-name rule matching added; awaiting retest
-state_head: de5b4a512e16c27d903e6f70e8ee93cd89dbed7a
+last_activity_desc: Plugin event schema v1 frozen; GUI and chain artifacts rebuilt; awaiting real live acceptance
+state_head: 13523ad
 progress:
   total_phases: 3
   completed_phases: 2
@@ -30,7 +30,7 @@ See: `.planning/PROJECT.md` (updated 2026-11-03)
 Phase: 03 (真实直播接入与联调) — EXECUTING
 Plan: 4 of 4
 Status: Awaiting real live acceptance
-Last activity: 2026-11-03 — 03-04 Task 1-2 completed, Task 3 blocked on human verification
+Last activity: 2026-11-03 — 03-04 Tasks 1-3 completed, Task 4 blocked on human verification
 
 Progress: [█████░░░░░] 50%
 
@@ -65,7 +65,7 @@ Progress: [█████░░░░░] 50%
 - Phase 3: 插件永远不接触 Cookie、二维码轮询凭证或 WSS 认证 token。
 - [Phase 03]: 平台提供的发送者统一映射为 user.uid 和 user.uname，事件业务字段不再重复携带用户身份。
 - [Phase 03]: 只要事件包含 user 对象，标准 JSON 契约就同时包含 uid 与 uname；无发送者的 system 事件不带 user。
-- [Phase 03]: SEND_GIFT 批次只转发一次并携带 data.num 与单价 data.price；COMBO_SEND、COMBO_END 和派生汇总包被丢弃。
+- [Phase 03]: SEND_GIFT 批次只转发一次并携带 data.quantity 与单价 data.unitPrice；COMBO_SEND、COMBO_END 和派生汇总包被丢弃。
 - [Phase 03]: 当前房间使用 SEND_GIFT_V2，礼物运行数据位于 data.pb base64 protobuf；V2 与旧 SEND_GIFT 归一化为同一 gift 契约。
 - [Phase 03]: SEND_GIFT_V2 字段 7 作为总价，字段 6 仅作兼容兜底；插件收到的是按数量换算后的单件人民币价格。
 - [Phase 03]: 真实事件历史只保留业务事件；相同原始包在 2 分钟窗口内按稳定哈希去重，系统包不覆盖最近业务事件。
@@ -74,6 +74,7 @@ Progress: [█████░░░░░] 50%
 - [Phase 03]: DANMU_MSG、SUPER_CHAT_MESSAGE、LIKE_INFO_V3_CLICK 仍使用 JSON；SC 使用消息 ID 作为稳定身份。
 - [Phase 03]: SEND_GIFT_V2 盲盒字段 9 提供 blindGiftName，字段 10 的每个 gift_items 结果单独分发；规则 giftName 可匹配盲盒名或爆出礼物名。
 - [Phase 03]: 插件只接收执行业务所需的最小归一化字段；完整 raw 包、头像和认证材料保留在底座。
+- [Phase 03]: 插件事件冻结为 schemaVersion=1；顶层只放信封字段和 user，所有业务字段位于 data，旧字段别名不再发送。
 
 ### Pending Todos
 
@@ -82,7 +83,7 @@ None yet.
 ### Blockers/Concerns
 
 - B 站直播接口来自第三方逆向资料，真实字段和压缩协议需要执行阶段用录制包与直播验收确认。
-- 03-04 Task 3 为 blocking-human：真实扫码、真实直播间、断网恢复、事件身份字段和游戏内键鼠效果必须由用户验收。
+- 03-04 Task 4 为 blocking-human：真实扫码、真实直播间、断网恢复、事件身份字段和游戏内键鼠效果必须由用户验收。
 
 ## Deferred Items
 
@@ -94,5 +95,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-11-03T14:29:23.599Z
-Stopped at: 03-04 Task 1-2 committed; Task 3 awaiting real live acceptance
+Stopped at: 03-04 Tasks 1-3 implemented; Task 4 awaiting real live acceptance
 Resume file: None

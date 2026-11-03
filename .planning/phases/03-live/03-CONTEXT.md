@@ -27,12 +27,12 @@ Phase 03 只补齐真实 B 站直播只读链路：二维码登录、会话恢�
 - **D-07:** 保存直播间不等于已连接。界面必须区分未配置、登录未完成、连接中、已认证、已断开、重连中和错误。Reversibility: reversible.
 - **D-08:** 连接流程固定为短号转真实房号、`nav` 获取账号信息和 Wbi key、签名请求 `getDanmuInfo`、从 `host_list` 选择 WSS 地址、发送 `op=7` 认证包并等待 `op=8`。Reversibility: reversible.
 - **D-09:** 协议解码支持明文、zlib 和 Brotli。版本映射以录制包验证为准，初步按 `ver=2` 为 zlib、`ver=3/4` 为 Brotli，`op=3` 保留人气值分支。Reversibility: reversible.
-- **D-10:** 连接期间每 30 秒发送 `op=2` 心跳，收到 `op=5` 时只处理业务消息；未知 `cmd` 进入 `system` 并保留原始 JSON。Reversibility: reversible.
+- **D-10:** 连接期间每 30 秒发送 `op=2` 心跳，收到 `op=5` 时只处理业务消息；未知 `cmd` 进入 `system` 并只保留基础命令名，不向插件转发原始 JSON。Reversibility: reversible.
 - **D-11:** 断线重连采用有上限的指数退避，并在主机之间轮换；取消连接、切换直播间或退出登录必须停止旧连接，旧连接不得继续向插件分发事件。Reversibility: reversible.
 
 ### 事件与联调
 
-- **D-12:** 插件只收到现有六类归一化事件。真实礼物必须填充 `Data["giftName"]` 和 `Data["price"]`，SC 必须填充 `Data["price"]`，否则锁链规则无法匹配。Reversibility: one-way.
+- **D-12:** 插件事件冻结为 `schemaVersion=1`：顶层只放信封字段和 `user`，业务字段只放 `data`。礼物使用 `data.giftName`、`data.quantity`、`data.unitPrice`，盲盒额外使用 `data.blindGiftName`；SC 使用 `data.text` 和 `data.amount`；上舰和互动使用 camelCase 字段。Reversibility: one-way.
 - **D-13:** 自动测试只使用本地 WSS/HTTP 假服务和固定录制包；真实扫码、真实直播间、断网恢复、OBS 或游戏内视觉和键鼠效果由用户验收。Reversibility: reversible.
 
 ### the agent's Discretion

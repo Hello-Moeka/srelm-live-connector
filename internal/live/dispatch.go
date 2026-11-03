@@ -67,8 +67,9 @@ func DispatchOp5Events(body []byte, room string) ([]events.Event, error) {
 
 	kind := events.MapBilibiliCmd(cmd)
 	e := events.Event{
-		ID:   bilibiliEventID(room, body),
-		Kind: kind, Source: "bilibili", TS: time.Now().UTC().Format(time.RFC3339),
+		SchemaVersion: events.SchemaVersion,
+		ID:            bilibiliEventID(room, body),
+		Kind:          kind, Source: "bilibili", TS: time.Now().UTC().Format(time.RFC3339),
 		Room: strings.TrimSpace(room), Data: map[string]any{},
 	}
 
@@ -94,7 +95,6 @@ func DispatchOp5Events(body []byte, room string) ([]events.Event, error) {
 	default:
 		e.Data["unknown"] = true
 		e.Data["command"] = cmd
-		e.Text = cmd
 	}
 	if err := events.Validate(e); err != nil {
 		return nil, err
@@ -136,7 +136,7 @@ func ensureJSONEOF(decoder *json.Decoder) error {
 func mapDanmu(e *events.Event, raw map[string]any) {
 	info := sliceValue(raw["info"])
 	if len(info) > 1 {
-		e.Text = textValue(info[1])
+		e.Data["text"] = textValue(info[1])
 	}
 	if len(info) > 2 {
 		sender := sliceValue(info[2])
@@ -167,8 +167,8 @@ func mapGift(e *events.Event, raw map[string]any) {
 	discountPrice, _ := int64Value(data["discount_price"])
 	price, _ := int64Value(data["price"])
 	coinType, _ := data["coin_type"].(string)
-	e.Data["num"] = float64(num)
-	e.Data["price"] = giftUnitPriceYuan(totalCoin, discountPrice, price, num, coinType)
+	e.Data["quantity"] = float64(num)
+	e.Data["unitPrice"] = giftUnitPriceYuan(totalCoin, discountPrice, price, num, coinType)
 }
 
 func mapGiftV2Events(base events.Event, raw map[string]any) ([]events.Event, bool) {
@@ -191,8 +191,8 @@ func mapGiftV2Events(base events.Event, raw map[string]any) ([]events.Event, boo
 		if decoded.BlindGiftName != "" {
 			e.Data["blindGiftName"] = decoded.BlindGiftName
 		}
-		e.Data["num"] = float64(item.Num)
-		e.Data["price"] = giftUnitPriceYuan(
+		e.Data["quantity"] = float64(item.Num)
+		e.Data["unitPrice"] = giftUnitPriceYuan(
 			item.TotalCoin,
 			item.CoinField6,
 			item.Price,
@@ -276,13 +276,11 @@ func mapGuard(e *events.Event, raw map[string]any) {
 	}
 
 	setEventUser(e, uid, uname)
-	if guardLevel > 0 {
-		e.Data["guard_level"] = float64(guardLevel)
-	}
+	e.Data["guardLevel"] = float64(guardLevel)
 	if num <= 0 {
 		num = 1
 	}
-	e.Data["num"] = float64(num)
+	e.Data["quantity"] = float64(num)
 	if startTime > 0 {
 		e.TS = time.Unix(startTime, 0).UTC().Format(time.RFC3339)
 	}
@@ -312,8 +310,15 @@ func mapSuperChat(e *events.Event, raw map[string]any) {
 	}
 	uid, _ := int64Value(data["uid"])
 	setEventUser(e, uid, uname)
-	e.Text = textValue(data["message"])
-	copyNumericFields(e.Data, data, "price")
+	e.Data["text"] = textValue(data["message"])
+	copyNumericFields(e.Data, data, "amount")
+	if _, exists := e.Data["amount"]; !exists {
+		copyNumericFields(e.Data, data, "price")
+		if price, ok := e.Data["price"]; ok {
+			delete(e.Data, "price")
+			e.Data["amount"] = price
+		}
+	}
 	if timestamp, _ := int64Value(data["ts"]); timestamp > 0 {
 		e.TS = time.Unix(timestamp, 0).UTC().Format(time.RFC3339)
 	}
@@ -328,20 +333,27 @@ func mapInteract(e *events.Event, raw map[string]any, cmd string) {
 		if pb := eventV2Protobuf(data); pb != "" {
 			if decoded, err := decodeInteractV2(pb); err == nil {
 				setEventUser(e, decoded.UID, decoded.Uname)
-				e.Data["msg_type"] = float64(decoded.MsgType)
+				e.Data["msgType"] = float64(decoded.MsgType)
 				normalizeInteractionID(e, decoded.Timestamp)
 				return
 			}
 		}
 	}
 	setEventUserFromData(e, data, "uid", "uname")
-	copyNumericFields(e.Data, data, "msg_type")
+	copyNumericFields(e.Data, data, "msgType")
+	if _, exists := e.Data["msgType"]; !exists {
+		copyNumericFields(e.Data, data, "msg_type")
+		if msgType, ok := e.Data["msg_type"]; ok {
+			delete(e.Data, "msg_type")
+			e.Data["msgType"] = msgType
+		}
+	}
 	switch cmd {
 	case "LIKE_INFO_V3_CLICK":
-		e.Data["msg_type"] = float64(events.InteractLikeMsgType)
+		e.Data["msgType"] = float64(events.InteractLikeMsgType)
 	case "WELCOME", "WELCOME_GUARD":
-		if _, exists := e.Data["msg_type"]; !exists {
-			e.Data["msg_type"] = float64(events.InteractEnterMsgType)
+		if _, exists := e.Data["msgType"]; !exists {
+			e.Data["msgType"] = float64(events.InteractEnterMsgType)
 		}
 	}
 	timestamp, _ := int64Value(data["timestamp"])
@@ -355,7 +367,7 @@ func normalizeInteractionID(e *events.Event, timestamp int64) {
 	if timestamp > 0 {
 		e.TS = time.Unix(timestamp, 0).UTC().Format(time.RFC3339)
 	}
-	msgType, _ := e.Data["msg_type"].(float64)
+	msgType, _ := e.Data["msgType"].(float64)
 	uid := int64(0)
 	if e.User != nil {
 		uid = e.User.UID

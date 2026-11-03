@@ -193,7 +193,7 @@ func main() {
 	_ = emit(ipc.Message{
 		Type:    "ready",
 		ID:      "r1",
-		Payload: ipc.MustPayload(map[string]any{"plugin": "chain", "version": "0.1.0"}),
+		Payload: ipc.MustPayload(map[string]any{"plugin": "chain", "version": "1.0.0"}),
 	})
 	go emitStateChanges()
 

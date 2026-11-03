@@ -1,16 +1,107 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "lockchain normalized event",
+  "title": "Srelm normalized plugin event v1",
   "type": "object",
-  "required": ["id", "kind", "source", "ts"],
+  "required": ["schemaVersion", "id", "kind", "source", "ts", "data"],
+  "additionalProperties": false,
   "properties": {
-    "id": {"type": "string"},
-    "kind": {"type": "string", "enum": ["danmu", "gift", "guard", "superchat", "interact", "system"]},
-    "source": {"type": "string", "enum": ["sim", "bilibili"]},
-    "ts": {"type": "string"},
+    "schemaVersion": {"const": 1},
+    "id": {"type": "string", "minLength": 1},
+    "kind": {"enum": ["danmu", "gift", "guard", "superchat", "interact", "system"]},
+    "source": {"enum": ["sim", "bilibili"]},
+    "ts": {"type": "string", "format": "date-time"},
     "room": {"type": "string"},
-    "user": {"type": "object"},
-    "text": {"type": "string"},
+    "user": {
+      "type": "object",
+      "required": ["uid", "uname"],
+      "additionalProperties": false,
+      "properties": {
+        "uid": {"type": "integer", "minimum": 1},
+        "uname": {"type": "string", "minLength": 1}
+      }
+    },
     "data": {"type": "object"}
-  }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "kind": {"const": "danmu"},
+        "data": {
+          "type": "object",
+          "required": ["text"],
+          "additionalProperties": false,
+          "properties": {"text": {"type": "string", "minLength": 1}}
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {"const": "gift"},
+        "data": {
+          "type": "object",
+          "required": ["giftName", "quantity", "unitPrice"],
+          "additionalProperties": false,
+          "properties": {
+            "giftName": {"type": "string", "minLength": 1},
+            "blindGiftName": {"type": "string", "minLength": 1},
+            "quantity": {"type": "integer", "minimum": 1},
+            "unitPrice": {"type": "number", "minimum": 0}
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {"const": "guard"},
+        "data": {
+          "type": "object",
+          "required": ["guardLevel", "quantity"],
+          "additionalProperties": false,
+          "properties": {
+            "guardLevel": {"type": "integer", "minimum": 0, "maximum": 3},
+            "quantity": {"type": "integer", "minimum": 1}
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {"const": "superchat"},
+        "data": {
+          "type": "object",
+          "required": ["text", "amount"],
+          "additionalProperties": false,
+          "properties": {
+            "text": {"type": "string", "minLength": 1},
+            "amount": {"type": "number", "minimum": 0}
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {"const": "interact"},
+        "data": {
+          "type": "object",
+          "required": ["msgType"],
+          "additionalProperties": false,
+          "properties": {"msgType": {"enum": [1, 2, 3, 4, 5, 6]}}
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {"const": "system"},
+        "data": {
+          "type": "object",
+          "required": ["command", "unknown"],
+          "additionalProperties": false,
+          "properties": {
+            "command": {"type": "string", "minLength": 1},
+            "unknown": {"type": "boolean"}
+          }
+        }
+      }
+    }
+  ]
 }

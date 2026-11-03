@@ -50,18 +50,21 @@ func TestRunningSendEventPreservesMinimalNormalizedPayload(t *testing.T) {
 	reader, writer := io.Pipe()
 	running := &Running{Stdin: writer}
 	event := events.Event{
-		ID:     "gift-test",
-		Kind:   "gift",
-		Source: "bilibili",
-		TS:     "2026-11-03T00:00:00Z",
-		Room:   "123456",
-		User:   &events.User{UID: 10001, Uname: "测试用户"},
-		Text:   "小心心",
+		SchemaVersion: events.SchemaVersion,
+		ID:            "gift-test",
+		Kind:          "gift",
+		Source:        "bilibili",
+		TS:            "2026-11-03T00:00:00Z",
+		Room:          "123456",
+		User:          &events.User{UID: 10001, Uname: "测试用户"},
 		Data: map[string]any{
-			"giftName": "小心心",
-			"num":      1.0,
-			"price":    1.0,
+			"giftName":  "小心心",
+			"quantity":  1.0,
+			"unitPrice": 1.0,
 		},
+	}
+	if err := events.Validate(event); err != nil {
+		t.Fatal(err)
 	}
 	go func() {
 		if err := running.SendEvent(event); err != nil {
@@ -88,6 +91,9 @@ func TestRunningSendEventPreservesMinimalNormalizedPayload(t *testing.T) {
 	if got.Kind != "gift" || got.Data["giftName"] != "小心心" {
 		t.Fatalf("unexpected event payload: %+v", got)
 	}
+	if got.SchemaVersion != events.SchemaVersion {
+		t.Fatalf("schemaVersion = %d", got.SchemaVersion)
+	}
 	if got.User == nil || got.User.UID != 10001 || got.User.Uname != "测试用户" {
 		t.Fatalf("user payload = %#v", got.User)
 	}
@@ -99,6 +105,12 @@ func TestRunningSendEventPreservesMinimalNormalizedPayload(t *testing.T) {
 	}
 	if _, exists := got.Data["uname"]; exists {
 		t.Fatal("uname must use the standard user field")
+	}
+	if _, exists := got.Data["price"]; exists {
+		t.Fatal("legacy price must not cross the plugin boundary")
+	}
+	if _, exists := got.Data["num"]; exists {
+		t.Fatal("legacy num must not cross the plugin boundary")
 	}
 }
 

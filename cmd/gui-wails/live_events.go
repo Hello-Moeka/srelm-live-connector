@@ -54,22 +54,22 @@ func (d *liveEventDeduper) Reset() {
 }
 
 type LiveEventView struct {
-	ID    string         `json:"id"`
-	Kind  string         `json:"kind"`
-	TS    string         `json:"ts"`
-	UID   int64          `json:"uid"`
-	Uname string         `json:"uname"`
-	Text  string         `json:"text"`
-	Data  map[string]any `json:"data"`
+	SchemaVersion int            `json:"schemaVersion"`
+	ID            string         `json:"id"`
+	Kind          string         `json:"kind"`
+	TS            string         `json:"ts"`
+	UID           int64          `json:"uid"`
+	Uname         string         `json:"uname"`
+	Data          map[string]any `json:"data"`
 }
 
 func liveEventView(event events.Event) LiveEventView {
 	view := LiveEventView{
-		ID:   safeConnectionText(event.ID, 120),
-		Kind: safeConnectionText(event.Kind, 32),
-		TS:   safeConnectionText(event.TS, 64),
-		Text: safeConnectionText(event.Text, 240),
-		Data: map[string]any{},
+		SchemaVersion: event.SchemaVersion,
+		ID:            safeConnectionText(event.ID, 120),
+		Kind:          safeConnectionText(event.Kind, 32),
+		TS:            safeConnectionText(event.TS, 64),
+		Data:          map[string]any{},
 	}
 	if view.TS == "" {
 		view.TS = time.Now().UTC().Format(time.RFC3339)
@@ -80,18 +80,21 @@ func liveEventView(event events.Event) LiveEventView {
 	}
 
 	switch event.Kind {
+	case "danmu":
+		copyLiveEventText(view.Data, event.Data, "text")
 	case "gift":
 		copyLiveEventText(view.Data, event.Data, "giftName")
 		copyLiveEventText(view.Data, event.Data, "blindGiftName")
-		copyLiveEventNumber(view.Data, event.Data, "price")
-		copyLiveEventNumber(view.Data, event.Data, "num")
+		copyLiveEventNumber(view.Data, event.Data, "unitPrice")
+		copyLiveEventNumber(view.Data, event.Data, "quantity")
 	case "guard":
-		copyLiveEventNumber(view.Data, event.Data, "guard_level")
-		copyLiveEventNumber(view.Data, event.Data, "num")
+		copyLiveEventNumber(view.Data, event.Data, "guardLevel")
+		copyLiveEventNumber(view.Data, event.Data, "quantity")
 	case "superchat":
-		copyLiveEventNumber(view.Data, event.Data, "price")
+		copyLiveEventText(view.Data, event.Data, "text")
+		copyLiveEventNumber(view.Data, event.Data, "amount")
 	case "interact":
-		copyLiveEventNumber(view.Data, event.Data, "msg_type")
+		copyLiveEventNumber(view.Data, event.Data, "msgType")
 	case "system":
 		copyLiveEventText(view.Data, event.Data, "command")
 		if unknown, ok := event.Data["unknown"].(bool); ok {
