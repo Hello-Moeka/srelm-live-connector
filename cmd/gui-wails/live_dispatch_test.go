@@ -51,6 +51,20 @@ func TestLiveDispatchGift(t *testing.T) {
 	}
 }
 
+func TestLiveDispatchGiftV2DrivesChainRules(t *testing.T) {
+	body, err := os.ReadFile("../../internal/live/testdata/op5_send_gift_v2.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, err := live.DispatchOp5(body, "123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if delta := rules.Apply(rules.Default(), event); delta != 10 {
+		t.Fatalf("chain gift V2 delta = %d, want 10", delta)
+	}
+}
+
 func TestDispatchFiltersSubscriptions(t *testing.T) {
 	manifest, running := startGoEchoPlugin(t, "danmu-plugin", []string{"danmu"})
 	actions := make(chan string, 2)

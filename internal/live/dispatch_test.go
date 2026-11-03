@@ -32,6 +32,41 @@ func TestDispatchSendGift(t *testing.T) {
 	}
 }
 
+func TestDispatchSendGiftV2Protobuf(t *testing.T) {
+	event := dispatchFixture(t, "op5_send_gift_v2.json")
+	if event.Kind != "gift" {
+		t.Fatalf("kind = %q, want gift", event.Kind)
+	}
+	if event.User == nil || event.User.UID != 10001 || event.User.Uname != "测试用户" {
+		t.Fatalf("gift V2 user = %#v", event.User)
+	}
+	if event.Data["giftName"] != "小心心" {
+		t.Fatalf("giftName = %#v", event.Data["giftName"])
+	}
+	if quantity, ok := event.Data["num"].(float64); !ok || quantity != 1 {
+		t.Fatalf("num = %#v, want 1", event.Data["num"])
+	}
+	if price, ok := event.Data["price"].(float64); !ok || price != 1 {
+		t.Fatalf("price = %#v, want unit price 1 yuan", event.Data["price"])
+	}
+	if _, exists := event.Data["pb"]; exists {
+		t.Fatal("gift V2 event must not expose protobuf payload")
+	}
+}
+
+func TestDispatchSendGiftV2BatchProtobuf(t *testing.T) {
+	event := dispatchFixture(t, "op5_send_gift_v2_batch.json")
+	if event.Kind != "gift" || event.Data["giftName"] != "小电视飞船" {
+		t.Fatalf("unexpected gift V2 batch: %+v", event)
+	}
+	if quantity, ok := event.Data["num"].(float64); !ok || quantity != 10 {
+		t.Fatalf("num = %#v, want 10", event.Data["num"])
+	}
+	if price, ok := event.Data["price"].(float64); !ok || price != 100 {
+		t.Fatalf("price = %#v, want unit price 100 yuan", event.Data["price"])
+	}
+}
+
 func TestDispatchKnownAndUnknownCommands(t *testing.T) {
 	tests := []struct {
 		file    string
@@ -45,6 +80,7 @@ func TestDispatchKnownAndUnknownCommands(t *testing.T) {
 	}{
 		{file: "op5_danmu.json", kind: "danmu", text: "这是一条测试弹幕", uid: 10001, uname: "测试用户"},
 		{file: "op5_send_gift.json", kind: "gift", number: "price", wantNum: 1, uid: 10001, uname: "测试用户"},
+		{file: "op5_send_gift_v2.json", kind: "gift", number: "price", wantNum: 1, uid: 10001, uname: "测试用户"},
 		{file: "op5_guard.json", kind: "guard", number: "guard_level", wantNum: 3, uid: 10001, uname: "测试用户"},
 		{file: "op5_superchat.json", kind: "superchat", text: "这是一条测试醒目留言", number: "price", wantNum: 30, uid: 10001, uname: "测试用户"},
 		{file: "op5_interact.json", kind: "interact", number: "msg_type", wantNum: 2, uid: 10001, uname: "测试用户"},

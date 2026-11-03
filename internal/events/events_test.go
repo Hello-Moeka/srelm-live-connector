@@ -16,7 +16,7 @@ func TestValidateKinds(t *testing.T) {
 
 func TestMapBilibiliCmd(t *testing.T) {
 	cases := map[string]string{
-		"DANMU_MSG": "danmu", "SEND_GIFT": "gift", "GUARD_BUY": "guard",
+		"DANMU_MSG": "danmu", "SEND_GIFT": "gift", "SEND_GIFT_V2": "gift", "GUARD_BUY": "guard",
 		"SUPER_CHAT_MESSAGE": "superchat", "INTERACT_WORD": "interact", "WELCOME": "interact",
 		"WELCOME_GUARD": "interact", "LIKE_INFO_V3_CLICK": "interact",
 		"GIFT_STAR_PROCESS": "system", "UNKNOWN_XYZ": "system",

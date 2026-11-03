@@ -63,7 +63,7 @@ func MapBilibiliCmd(cmd string) string {
 	switch cmd {
 	case "DANMU_MSG":
 		return "danmu"
-	case "SEND_GIFT":
+	case "SEND_GIFT", "SEND_GIFT_V2":
 		return "gift"
 	case "GUARD_BUY":
 		return "guard"

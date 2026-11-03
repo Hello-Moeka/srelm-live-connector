@@ -60,7 +60,7 @@ func DispatchOp5(body []byte, room string) (events.Event, error) {
 	switch cmd {
 	case "DANMU_MSG":
 		mapDanmu(&e, raw)
-	case "SEND_GIFT":
+	case "SEND_GIFT", "SEND_GIFT_V2":
 		mapGift(&e, raw)
 	case "GUARD_BUY":
 		mapGuard(&e, raw)
@@ -108,13 +108,57 @@ func mapDanmu(e *events.Event, raw map[string]any) {
 
 func mapGift(e *events.Event, raw map[string]any) {
 	data := mapValue(raw["data"])
+	if pb := giftV2Protobuf(data); pb != "" {
+		if decoded, err := decodeGiftV2(pb); err == nil {
+			setEventUser(e, decoded.UID, decoded.Uname)
+			e.Data["giftName"] = decoded.GiftName
+			e.Data["num"] = float64(decoded.Num)
+			e.Data["price"] = giftUnitPriceYuan(
+				decoded.TotalCoin,
+				decoded.DiscountPrice,
+				decoded.Price,
+				decoded.Num,
+				decoded.CoinType,
+			)
+			return
+		}
+	}
+
 	setEventUserFromData(e, data, "uid", "uname")
 	giftName := textValue(data["giftName"])
 	if giftName != "" {
 		e.Data["giftName"] = giftName
 	}
-	copyNumericFields(e.Data, data, "price", "num")
-	setDefaultQuantity(e.Data, "num")
+	num, _ := int64Value(data["num"])
+	if num <= 0 {
+		num = 1
+	}
+	totalCoin, _ := int64Value(data["total_coin"])
+	discountPrice, _ := int64Value(data["discount_price"])
+	price, _ := int64Value(data["price"])
+	coinType, _ := data["coin_type"].(string)
+	e.Data["num"] = float64(num)
+	e.Data["price"] = giftUnitPriceYuan(totalCoin, discountPrice, price, num, coinType)
+}
+
+func giftUnitPriceYuan(totalCoin, discountPrice, unitCoin, quantity int64, coinType string) float64 {
+	if strings.EqualFold(strings.TrimSpace(coinType), "silver") {
+		return 0
+	}
+	if quantity <= 0 {
+		quantity = 1
+	}
+	if totalCoin <= 0 {
+		unit := discountPrice
+		if unit <= 0 {
+			unit = unitCoin
+		}
+		totalCoin = unit * quantity
+	}
+	if totalCoin <= 0 {
+		return 0
+	}
+	return float64(totalCoin) / 1000 / float64(quantity)
 }
 
 func mapGuard(e *events.Event, raw map[string]any) {
