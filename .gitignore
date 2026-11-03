@@ -6,6 +6,7 @@ config.local.json
 __pycache__/
 .gopath/
 .gomodcache/
+.planning/milestone.lock
 rules.json
 plugins/_echo-go/echo-go.exe
 plugins/chain/chain.exe
