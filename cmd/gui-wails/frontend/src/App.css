@@ -717,6 +717,137 @@ tr:focus-visible {
   min-height: 68px;
 }
 
+.live-event-panel {
+  border-color: #cbd8e2;
+}
+
+.event-count {
+  gap: 6px;
+}
+
+.live-event-list {
+  max-height: 342px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.live-event-row {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  min-height: 68px;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 18px;
+}
+
+.live-event-row + .live-event-row {
+  border-top: 1px solid var(--line);
+}
+
+.live-event-kind {
+  display: inline-flex;
+  width: fit-content;
+  min-width: 54px;
+  min-height: 26px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #f6f8fa;
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.live-event-row.event-gift .live-event-kind,
+.live-event-row.event-guard .live-event-kind,
+.live-event-row.event-superchat .live-event-kind {
+  border-color: #b8ddd3;
+  background: var(--teal-soft);
+  color: var(--teal-dark);
+}
+
+.live-event-row.event-interact .live-event-kind {
+  border-color: #d8cbea;
+  background: var(--purple-soft);
+  color: #5d4985;
+}
+
+.live-event-copy {
+  min-width: 0;
+}
+
+.live-event-meta {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 9px;
+}
+
+.live-event-meta strong {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-event-meta span {
+  color: var(--muted);
+  font-family: "Cascadia Mono", "Microsoft YaHei UI", monospace;
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.live-event-meta time {
+  margin-left: auto;
+  color: var(--muted);
+  font-family: "Cascadia Mono", "Microsoft YaHei UI", monospace;
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.live-event-copy p {
+  overflow: hidden;
+  margin: 5px 0 0;
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-event-empty {
+  display: flex;
+  min-height: 150px;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.live-event-empty svg {
+  color: #9ba8b3;
+}
+
+.live-event-empty strong {
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.live-event-empty span {
+  max-width: 430px;
+  font-size: 10px;
+  line-height: 1.55;
+}
+
 .connection-note {
   display: flex;
   min-width: 0;

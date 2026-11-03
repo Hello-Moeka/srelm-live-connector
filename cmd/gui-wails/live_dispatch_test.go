@@ -1,12 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"lockchain-base/internal/config"
 	"lockchain-base/internal/events"
 	"lockchain-base/internal/live"
 	"lockchain-base/internal/plugin"
@@ -148,6 +151,96 @@ func TestLiveDispatchGenerationAndFailureLogAreRedacted(t *testing.T) {
 		if strings.Contains(logs, forbidden) {
 			t.Fatalf("dispatch log leaked %q: %s", forbidden, logs)
 		}
+	}
+}
+
+func TestLiveEventHistoryKeepsIdentityAndWhitelistsFields(t *testing.T) {
+	supervisor, err := live.NewSupervisor(live.SupervisorOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{
+		liveGeneration: 9,
+		liveSupervisor: supervisor,
+		liveStatus: live.ConnectionStatus{
+			State:        live.ConnectionAuthenticated,
+			Room:         "123456",
+			StatusDetail: "弹幕连接已认证",
+		},
+	}
+	event := liveDispatchFixture(t, "../../internal/live/testdata/op5_send_gift.json")
+	event.Data["raw"] = map[string]any{"cookie": "fixture-cookie"}
+	event.Data["token"] = "fixture-token"
+
+	app.dispatchLiveEvent(9, event)
+	view := app.liveConnectionView()
+	if len(view.Events) != 1 {
+		t.Fatalf("event count = %d, want 1", len(view.Events))
+	}
+	got := view.Events[0]
+	if got.Kind != "gift" || got.UID != 10001 || got.Uname != "测试用户" {
+		t.Fatalf("unexpected event identity: %+v", got)
+	}
+	if got.Data["giftName"] != "小心心" || got.Data["price"] != float64(1) || got.Data["num"] != float64(1) {
+		t.Fatalf("unexpected business fields: %+v", got.Data)
+	}
+	payload, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"fixture-cookie", "fixture-token", "\"raw\"", "total_coin"} {
+		if strings.Contains(string(payload), forbidden) {
+			t.Fatalf("event history leaked %q: %s", forbidden, payload)
+		}
+	}
+}
+
+func TestLiveStateHistoryAndSnapshotAreConcurrentSafe(t *testing.T) {
+	supervisor, err := live.NewSupervisor(live.SupervisorOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{
+		cfg:            config.Config{Live: config.LiveConfig{Room: "123456"}},
+		liveGeneration: 9,
+		liveSupervisor: supervisor,
+		liveStatus: live.ConnectionStatus{
+			State:        live.ConnectionAuthenticated,
+			Room:         "123456",
+			StatusDetail: "弹幕连接已认证",
+		},
+	}
+	event := liveDispatchFixture(t, "../../internal/live/testdata/op5_send_gift.json")
+
+	var workers sync.WaitGroup
+	for i := 0; i < 25; i++ {
+		workers.Add(3)
+		go func() {
+			defer workers.Done()
+			app.onLiveState(9, live.ConnectionStatus{
+				State:        live.ConnectionAuthenticated,
+				Room:         "123456",
+				Popularity:   uint32(i + 1),
+				StatusDetail: "弹幕连接已认证",
+			})
+		}()
+		go func() {
+			defer workers.Done()
+			app.dispatchLiveEvent(9, event)
+		}()
+		go func() {
+			defer workers.Done()
+			_ = app.snapshot()
+		}()
+	}
+	workers.Wait()
+
+	view := app.liveConnectionView()
+	if len(view.Events) == 0 {
+		t.Fatal("concurrent events were not retained")
+	}
+	if view.Events == nil || app.snapshot().Live.Events == nil {
+		t.Fatal("event history must remain a non-nil slice")
 	}
 }
 

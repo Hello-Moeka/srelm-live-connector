@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import {
+  Activity,
   AlertCircle,
   ArrowLeft,
   Blocks,
@@ -757,6 +758,7 @@ function LivePage({
 }) {
   const [room, setRoom] = useState(live.room)
   const [enabled, setEnabled] = useState(live.enabled)
+  const liveEvents = live.events ?? []
   const activeConnection = ['connecting', 'authenticated', 'reconnecting'].includes(
     live.connectionState,
   )
@@ -1033,6 +1035,44 @@ function LivePage({
             )}
           </div>
         </div>
+      </section>
+
+      <section className="work-panel live-event-panel">
+        <div className="panel-heading">
+          <div>
+            <h3>真实事件</h3>
+            <p>仅展示归一化后的类型、发送者和业务字段。</p>
+          </div>
+          <span className="panel-tag event-count">
+            <Activity size={14} />
+            {liveEvents.length} 条
+          </span>
+        </div>
+        {liveEvents.length > 0 ? (
+          <ol className="live-event-list">
+            {liveEvents.map((event) => (
+              <li className={`live-event-row event-${event.kind}`} key={event.id}>
+                <span className="live-event-kind">
+                  {subscriptionLabels[event.kind] || event.kind}
+                </span>
+                <div className="live-event-copy">
+                  <div className="live-event-meta">
+                    <strong>{event.kind === 'system' ? '直播系统' : event.uname || '未知用户'}</strong>
+                    {event.uid > 0 && <span>UID {event.uid}</span>}
+                    <time dateTime={event.ts}>{formatEventTime(event.ts)}</time>
+                  </div>
+                  <p title={liveEventDetail(event)}>{liveEventDetail(event)}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <div className="live-event-empty">
+            <Activity size={24} />
+            <strong>等待真实事件</strong>
+            <span>连接直播间后，收到的弹幕、礼物、舰长、SC 和互动会显示在这里。</span>
+          </div>
+        )}
       </section>
 
       <section className="boundary-strip">
@@ -1932,6 +1972,9 @@ function mergeLiveConnection(
   next.terminal = connection.terminal
   next.lastEventKind = connection.lastEventKind
   next.lastEventAt = connection.lastEventAt
+  if (Array.isArray(connection.events)) {
+    next.events = connection.events.map((event) => main.LiveEventView.createFrom(event))
+  }
   if (connection.room) next.room = connection.room
   next.status = connectionStatusText(next)
   return next
@@ -1982,6 +2025,46 @@ function formatEventTime(value: string): string {
     second: '2-digit',
     hour12: false,
   })
+}
+
+const interactTypeLabels: Record<number, string> = {
+  1: '入场',
+  2: '关注',
+  3: '分享',
+  4: '特别关注',
+  5: '互相关注',
+  6: '点赞',
+}
+
+function liveEventDetail(event: main.LiveEventView): string {
+  const data = event.data || {}
+  switch (event.kind) {
+    case 'danmu':
+      return event.text || '（空弹幕）'
+    case 'gift': {
+      const name = String(data.giftName || '礼物')
+      const quantity = Number(data.num || 1)
+      const price = Number(data.price || 0)
+      return `${name} × ${quantity}${price > 0 ? ` · 单价 ${price} 元` : ''}`
+    }
+    case 'guard': {
+      const level = Number(data.guard_level || 0)
+      const quantity = Number(data.num || 1)
+      return `${level > 0 ? `${level} 级舰长` : '舰长'} × ${quantity}`
+    }
+    case 'superchat': {
+      const price = Number(data.price || 0)
+      return `${price > 0 ? `¥${price}` : '醒目留言'}${event.text ? ` · ${event.text}` : ''}`
+    }
+    case 'interact': {
+      const type = Number(data.msg_type || 0)
+      return interactTypeLabels[type] || `互动类型 ${type || '未知'}`
+    }
+    case 'system':
+      return String(data.command || event.text || '直播系统事件')
+    default:
+      return event.text || '归一化事件'
+  }
 }
 
 function formatStatus(value: unknown, field: plugin.StatusField): string {

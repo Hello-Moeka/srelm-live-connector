@@ -14,18 +14,19 @@ import (
 )
 
 type LiveConnectionView struct {
-	State           string `json:"state"`
-	Room            string `json:"room"`
-	RealRoom        int64  `json:"realRoom"`
-	AnchorUID       int64  `json:"anchorUid"`
-	LastConnectedAt string `json:"lastConnectedAt"`
-	LastErrorCode   string `json:"lastErrorCode"`
-	StatusDetail    string `json:"statusDetail"`
-	Popularity      uint32 `json:"popularity"`
-	ReconnectCount  int    `json:"reconnectCount"`
-	Terminal        bool   `json:"terminal"`
-	LastEventKind   string `json:"lastEventKind"`
-	LastEventAt     string `json:"lastEventAt"`
+	State           string          `json:"state"`
+	Room            string          `json:"room"`
+	RealRoom        int64           `json:"realRoom"`
+	AnchorUID       int64           `json:"anchorUid"`
+	LastConnectedAt string          `json:"lastConnectedAt"`
+	LastErrorCode   string          `json:"lastErrorCode"`
+	StatusDetail    string          `json:"statusDetail"`
+	Popularity      uint32          `json:"popularity"`
+	ReconnectCount  int             `json:"reconnectCount"`
+	Terminal        bool            `json:"terminal"`
+	LastEventKind   string          `json:"lastEventKind"`
+	LastEventAt     string          `json:"lastEventAt"`
+	Events          []LiveEventView `json:"events"`
 }
 
 func (a *App) ConnectLive(room string) (LiveConnectionView, error) {
@@ -66,6 +67,7 @@ func (a *App) ConnectLive(room string) (LiveConnectionView, error) {
 		Room:         room,
 		StatusDetail: "正在连接直播间",
 	}
+	a.liveEvents = nil
 	view := a.liveConnectionViewLocked(configuredRoom)
 	a.liveMu.Unlock()
 
@@ -151,6 +153,12 @@ func (a *App) liveGenerationIsCurrent(generation uint64) bool {
 
 func (a *App) onLiveState(generation uint64, status live.ConnectionStatus) {
 	configuredRoom := a.savedLiveRoom()
+	a.liveMu.Lock()
+	if a.liveSupervisor == nil || generation != a.liveGeneration {
+		a.liveMu.Unlock()
+		return
+	}
+	previous := a.liveStatus.State
 	view := LiveConnectionView{
 		State:           string(status.State),
 		Room:            status.Room,
@@ -164,14 +172,8 @@ func (a *App) onLiveState(generation uint64, status live.ConnectionStatus) {
 		Terminal:        status.Terminal,
 		LastEventKind:   status.LastEventKind,
 		LastEventAt:     status.LastEventAt,
+		Events:          cloneLiveEventViews(a.liveEvents),
 	}
-
-	a.liveMu.Lock()
-	if a.liveSupervisor == nil || generation != a.liveGeneration {
-		a.liveMu.Unlock()
-		return
-	}
-	previous := a.liveStatus.State
 	if strings.TrimSpace(view.Room) == "" {
 		view.Room = configuredRoom
 	}
@@ -234,7 +236,14 @@ func (a *App) liveConnectionViewLocked(configuredRoom string) LiveConnectionView
 		Terminal:        status.Terminal,
 		LastEventKind:   status.LastEventKind,
 		LastEventAt:     status.LastEventAt,
+		Events:          cloneLiveEventViews(a.liveEvents),
 	}
+}
+
+func cloneLiveEventViews(source []LiveEventView) []LiveEventView {
+	events := make([]LiveEventView, len(source))
+	copy(events, source)
+	return events
 }
 
 func (a *App) savedLiveRoom() string {
@@ -253,6 +262,7 @@ func (a *App) stopLive() {
 		Room:         "",
 		StatusDetail: "已断开",
 	}
+	a.liveEvents = nil
 	a.liveMu.Unlock()
 	if supervisor != nil {
 		supervisor.Stop()

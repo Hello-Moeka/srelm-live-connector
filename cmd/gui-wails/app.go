@@ -53,6 +53,7 @@ type App struct {
 	liveGeneration  uint64
 	liveSupervisor  *live.Supervisor
 	liveStatus      live.ConnectionStatus
+	liveEvents      []LiveEventView
 }
 
 type AppInfo struct {
@@ -61,21 +62,22 @@ type AppInfo struct {
 }
 
 type LiveView struct {
-	Enabled              bool   `json:"enabled"`
-	Room                 string `json:"room"`
-	CredentialConfigured bool   `json:"credentialConfigured"`
-	Status               string `json:"status"`
-	ConnectionState      string `json:"connectionState"`
-	RealRoom             int64  `json:"realRoom"`
-	AnchorUID            int64  `json:"anchorUid"`
-	LastConnectedAt      string `json:"lastConnectedAt"`
-	LastErrorCode        string `json:"lastErrorCode"`
-	StatusDetail         string `json:"statusDetail"`
-	Popularity           uint32 `json:"popularity"`
-	ReconnectCount       int    `json:"reconnectCount"`
-	Terminal             bool   `json:"terminal"`
-	LastEventKind        string `json:"lastEventKind"`
-	LastEventAt          string `json:"lastEventAt"`
+	Enabled              bool            `json:"enabled"`
+	Room                 string          `json:"room"`
+	CredentialConfigured bool            `json:"credentialConfigured"`
+	Status               string          `json:"status"`
+	ConnectionState      string          `json:"connectionState"`
+	RealRoom             int64           `json:"realRoom"`
+	AnchorUID            int64           `json:"anchorUid"`
+	LastConnectedAt      string          `json:"lastConnectedAt"`
+	LastErrorCode        string          `json:"lastErrorCode"`
+	StatusDetail         string          `json:"statusDetail"`
+	Popularity           uint32          `json:"popularity"`
+	ReconnectCount       int             `json:"reconnectCount"`
+	Terminal             bool            `json:"terminal"`
+	LastEventKind        string          `json:"lastEventKind"`
+	LastEventAt          string          `json:"lastEventAt"`
+	Events               []LiveEventView `json:"events"`
 }
 
 type PluginView struct {
@@ -295,7 +297,7 @@ func (a *App) snapshot() Snapshot {
 	if a.auth != nil {
 		authView = a.auth.AuthStatus()
 	}
-	connection := a.liveConnectionViewLocked(cfg.Live.Room)
+	connection := a.liveConnectionView()
 	liveView := LiveView{
 		Enabled:              cfg.Live.Enabled,
 		Room:                 cfg.Live.Room,
@@ -311,6 +313,7 @@ func (a *App) snapshot() Snapshot {
 		Terminal:             connection.Terminal,
 		LastEventKind:        connection.LastEventKind,
 		LastEventAt:          connection.LastEventAt,
+		Events:               connection.Events,
 	}
 	liveView.Status = liveViewStatus(liveView)
 

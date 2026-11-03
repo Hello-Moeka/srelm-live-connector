@@ -31,10 +31,19 @@ func TestLiveViewRedactionAndConnectionFields(t *testing.T) {
 		view.AnchorUID != 789 {
 		t.Fatalf("unexpected live view: %+v", view)
 	}
+	if view.Events == nil {
+		t.Fatal("empty event history must serialize as an empty array")
+	}
 
 	payload, err := json.Marshal(view)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(string(payload), `"events":[]`) {
+		t.Fatalf("empty event history did not serialize as an array: %s", payload)
+	}
+	if snapshot := app.snapshot(); snapshot.Live.Events == nil {
+		t.Fatal("snapshot event history must serialize as an empty array")
 	}
 	for _, forbidden := range []string{
 		"secret-cookie",

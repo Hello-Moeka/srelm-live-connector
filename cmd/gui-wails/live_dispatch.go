@@ -66,6 +66,10 @@ func (a *App) dispatchLiveEvent(generation uint64, event events.Event) {
 	if a.liveStatus.LastEventAt == "" {
 		a.liveStatus.LastEventAt = time.Now().UTC().Format(time.RFC3339)
 	}
+	a.liveEvents = append([]LiveEventView{liveEventView(event)}, a.liveEvents...)
+	if len(a.liveEvents) > maxLiveEventRows {
+		a.liveEvents = a.liveEvents[:maxLiveEventRows]
+	}
 	view := a.liveConnectionViewLocked(configuredRoom)
 	_, failures := a.dispatchEventToPlugins(event)
 	a.liveMu.Unlock()
