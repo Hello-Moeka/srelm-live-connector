@@ -1,6 +1,7 @@
 package live
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -75,6 +76,7 @@ func TestDispatchKnownAndUnknownCommands(t *testing.T) {
 				if event.User == nil || event.User.UID != test.uid || event.User.Uname != test.uname {
 					t.Fatalf("user = %#v, want uid=%d uname=%q", event.User, test.uid, test.uname)
 				}
+				assertStandardUserJSON(t, event)
 			} else if event.User != nil {
 				t.Fatalf("unexpected user: %#v", event.User)
 			}
@@ -82,6 +84,29 @@ func TestDispatchKnownAndUnknownCommands(t *testing.T) {
 				t.Fatalf("Validate() error = %v", err)
 			}
 		})
+	}
+}
+
+func assertStandardUserJSON(t *testing.T, event events.Event) {
+	t.Helper()
+	body, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		User map[string]any `json:"user"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.User == nil {
+		t.Fatal("standard user object missing")
+	}
+	if _, ok := payload.User["uid"]; !ok {
+		t.Fatal("standard user.uid missing")
+	}
+	if _, ok := payload.User["uname"]; !ok {
+		t.Fatal("standard user.uname missing")
 	}
 }
 

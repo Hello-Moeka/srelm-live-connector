@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"lockchain-base/internal/events"
 	"lockchain-base/internal/plugin"
@@ -54,14 +55,22 @@ func (a *App) dispatchEventToPlugins(event events.Event) ([]string, []pluginDisp
 }
 
 func (a *App) dispatchLiveEvent(generation uint64, event events.Event) {
+	configuredRoom := a.savedLiveRoom()
 	a.liveMu.Lock()
-	if generation != a.liveGeneration || a.liveConn == nil {
+	if generation != a.liveGeneration || a.liveSupervisor == nil {
 		a.liveMu.Unlock()
 		return
 	}
+	a.liveStatus.LastEventKind = event.Kind
+	a.liveStatus.LastEventAt = event.TS
+	if a.liveStatus.LastEventAt == "" {
+		a.liveStatus.LastEventAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	view := a.liveConnectionViewLocked(configuredRoom)
 	_, failures := a.dispatchEventToPlugins(event)
 	a.liveMu.Unlock()
 
+	a.emit("live:state", view)
 	for _, failure := range failures {
 		a.appendLog(fmt.Sprintf(
 			"直播事件 %s 分发失败：%s（%s）",

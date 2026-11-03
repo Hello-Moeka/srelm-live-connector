@@ -952,17 +952,42 @@ function LivePage({
           <div>
             <span>直播间人气</span>
             <strong>{live.popularity > 0 ? live.popularity.toLocaleString() : '—'}</strong>
-            <small>{live.reconnectCount > 0 ? `已重连 ${live.reconnectCount} 次` : '实时协议数据'}</small>
+            <small>
+              {live.lastEventAt
+                ? `最近事件：${subscriptionLabels[live.lastEventKind] || live.lastEventKind} · ${formatEventTime(live.lastEventAt)}`
+                : live.reconnectCount > 0
+                  ? `已重连 ${live.reconnectCount} 次`
+                  : '实时协议数据'}
+            </small>
           </div>
         </div>
         <div className="panel-footer connection-footer">
-          <div className={`connection-note ${live.connectionState === 'error' ? 'error' : ''}`}>
-            <ShieldCheck size={15} />
-            <span>
-              {live.connectionState === 'error'
-                ? `${live.lastErrorCode || '连接失败'} · ${live.statusDetail || '请检查直播间和网络'}`
-                : 'Cookie、认证 key 与弹幕服务 token 不进入前端或插件。'}
-            </span>
+          <div
+            className={`connection-note ${live.connectionState === 'error' ? 'error' : ''} ${
+              live.connectionState === 'reconnecting' ? 'reconnecting' : ''
+            }`}
+          >
+            {live.connectionState === 'reconnecting' ? (
+              <RefreshCw className="spin" size={15} />
+            ) : live.connectionState === 'error' ? (
+              <ShieldAlert size={15} />
+            ) : (
+              <ShieldCheck size={15} />
+            )}
+            <div>
+              <span>
+                {live.connectionState === 'error'
+                  ? `${live.lastErrorCode || '连接失败'} · ${live.statusDetail || '请检查直播间和网络'}`
+                  : live.connectionState === 'reconnecting'
+                    ? live.statusDetail || '直播连接中断，正在重连'
+                    : 'Cookie、认证 key 与弹幕服务 token 不进入前端或插件。'}
+              </span>
+              {live.terminal && (
+                <small className="recovery-hints">
+                  检查直播间号、重新登录账号，或手动重新连接。
+                </small>
+              )}
+            </div>
           </div>
           <div className="action-row">
             {activeConnection ? (
@@ -992,10 +1017,18 @@ function LivePage({
               >
                 {connectionBusy ? (
                   <RefreshCw className="spin" size={16} />
+                ) : live.connectionState === 'error' ||
+                  live.connectionState === 'disconnected' ? (
+                  <RefreshCw size={16} />
                 ) : (
                   <Play size={16} />
                 )}
-                {connectionBusy ? '连接中' : '连接直播间'}
+                {connectionBusy
+                  ? '连接中'
+                  : live.connectionState === 'error' ||
+                      live.connectionState === 'disconnected'
+                    ? '重新连接'
+                    : '连接直播间'}
               </button>
             )}
           </div>
@@ -1896,6 +1929,9 @@ function mergeLiveConnection(
   next.statusDetail = connection.statusDetail
   next.popularity = connection.popularity
   next.reconnectCount = connection.reconnectCount
+  next.terminal = connection.terminal
+  next.lastEventKind = connection.lastEventKind
+  next.lastEventAt = connection.lastEventAt
   if (connection.room) next.room = connection.room
   next.status = connectionStatusText(next)
   return next
@@ -1934,6 +1970,18 @@ function formatError(error: unknown): string {
     return String((error as { message: unknown }).message)
   }
   return String(error)
+}
+
+function formatEventTime(value: string): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  })
 }
 
 function formatStatus(value: unknown, field: plugin.StatusField): string {

@@ -7,6 +7,9 @@ import (
 )
 
 func (a *App) StartQrLogin() (live.AuthView, error) {
+	a.liveLifecycleMu.Lock()
+	defer a.liveLifecycleMu.Unlock()
+	a.stopLive()
 	if a.auth == nil {
 		return live.AuthView{}, fmt.Errorf("B站登录组件未初始化")
 	}
@@ -32,6 +35,9 @@ func (a *App) GetBilibiliAuth() (live.AuthView, error) {
 }
 
 func (a *App) LogoutBilibili() (live.AuthView, error) {
+	a.liveLifecycleMu.Lock()
+	defer a.liveLifecycleMu.Unlock()
+	a.stopLive()
 	if a.auth == nil {
 		return live.AuthView{}, fmt.Errorf("B站登录组件未初始化")
 	}

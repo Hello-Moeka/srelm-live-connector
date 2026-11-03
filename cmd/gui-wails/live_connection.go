@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -22,9 +23,18 @@ type LiveConnectionView struct {
 	StatusDetail    string `json:"statusDetail"`
 	Popularity      uint32 `json:"popularity"`
 	ReconnectCount  int    `json:"reconnectCount"`
+	Terminal        bool   `json:"terminal"`
+	LastEventKind   string `json:"lastEventKind"`
+	LastEventAt     string `json:"lastEventAt"`
 }
 
 func (a *App) ConnectLive(room string) (LiveConnectionView, error) {
+	a.liveLifecycleMu.Lock()
+	defer a.liveLifecycleMu.Unlock()
+
+	if a.closing.Load() {
+		return a.liveConnectionView(), fmt.Errorf("应用正在关闭")
+	}
 	if a.auth == nil {
 		return a.liveConnectionView(), fmt.Errorf("B站登录组件未初始化")
 	}
@@ -48,28 +58,9 @@ func (a *App) ConnectLive(room string) (LiveConnectionView, error) {
 
 	a.liveMu.Lock()
 	generation := a.liveGeneration + 1
-	client, err := live.NewClient(live.ClientOptions{
-		HTTPClient: &http.Client{Timeout: 12 * time.Second},
-		Room:       room,
-		UID:        nav.UID,
-		ImgURL:     nav.ImgURL,
-		SubURL:     nav.SubURL,
-		Buvid:      sessionBuvid(cookies),
-		Cookies:    cookies,
-		OnState: func(status live.ConnectionStatus) {
-			a.onLiveState(generation, status)
-		},
-		OnEvent: func(event events.Event) {
-			a.dispatchLiveEvent(generation, event)
-		},
-	})
-	if err != nil {
-		a.liveMu.Unlock()
-		return a.liveConnectionView(), fmt.Errorf("初始化直播连接失败：%w", err)
-	}
 	a.liveGeneration = generation
-	old := a.liveConn
-	a.liveConn = client
+	old := a.liveSupervisor
+	a.liveSupervisor = nil
 	a.liveStatus = live.ConnectionStatus{
 		State:        live.ConnectionConnecting,
 		Room:         room,
@@ -78,41 +69,71 @@ func (a *App) ConnectLive(room string) (LiveConnectionView, error) {
 	view := a.liveConnectionViewLocked(configuredRoom)
 	a.liveMu.Unlock()
 
-	if old != nil && old != client {
-		old.Disconnect()
+	if old != nil {
+		old.Stop()
 	}
+
+	supervisor, err := live.NewSupervisor(live.SupervisorOptions{
+		ClientOptions: live.ClientOptions{
+			HTTPClient: &http.Client{Timeout: 12 * time.Second},
+			Room:       room,
+			UID:        nav.UID,
+			ImgURL:     nav.ImgURL,
+			SubURL:     nav.SubURL,
+			Buvid:      sessionBuvid(cookies),
+			Cookies:    cookies,
+		},
+		OnState: func(status live.ConnectionStatus) {
+			a.onLiveState(generation, status)
+		},
+		OnEvent: func(event events.Event) {
+			a.dispatchLiveEvent(generation, event)
+		},
+	})
+	if err != nil {
+		return a.liveConnectionView(), fmt.Errorf("初始化直播连接失败：%w", err)
+	}
+
+	a.liveMu.Lock()
+	if generation != a.liveGeneration || a.closing.Load() {
+		a.liveMu.Unlock()
+		return a.liveConnectionView(), fmt.Errorf("直播连接已被取消")
+	}
+	a.liveSupervisor = supervisor
+	a.liveMu.Unlock()
+
 	a.emit("live:state", view)
 
-	client = a.liveClientWithGeneration(generation)
-	if client == nil {
-		return view, fmt.Errorf("直播连接已被取消")
-	}
-	go func(client *live.Client, generation uint64) {
-		err := client.Run(a.ctxOrBackground())
-		if err == nil || errors.Is(err, context.Canceled) || a.liveGenerationIsCurrent(generation) == false {
+	parent := a.ctxOrBackground()
+	go func(supervisor *live.Supervisor, generation uint64) {
+		err := supervisor.Run(parent)
+		if err == nil || errors.Is(err, context.Canceled) || !a.liveGenerationIsCurrent(generation) {
 			return
 		}
-		a.appendLog("直播连接结束：" + err.Error())
-	}(client, generation)
+		a.appendLog("直播会话终止：" + liveErrorCode(err))
+	}(supervisor, generation)
 	return view, nil
 }
 
 func (a *App) DisconnectLive() (LiveConnectionView, error) {
+	a.liveLifecycleMu.Lock()
+	defer a.liveLifecycleMu.Unlock()
+
 	configuredRoom := a.savedLiveRoom()
 	a.liveMu.Lock()
 	a.liveGeneration++
-	client := a.liveConn
-	a.liveConn = nil
+	supervisor := a.liveSupervisor
+	a.liveSupervisor = nil
 	a.liveStatus = live.ConnectionStatus{
-		State:        live.ConnectionIdle,
+		State:        live.ConnectionDisconnected,
 		Room:         configuredRoom,
 		StatusDetail: "已断开",
 	}
 	view := a.liveConnectionViewLocked(configuredRoom)
 	a.liveMu.Unlock()
 
-	if client != nil {
-		client.Disconnect()
+	if supervisor != nil {
+		supervisor.Stop()
 	}
 	a.emit("live:state", view)
 	return view, nil
@@ -122,18 +143,9 @@ func (a *App) GetLiveConnection() (LiveConnectionView, error) {
 	return a.liveConnectionView(), nil
 }
 
-func (a *App) liveClientWithGeneration(generation uint64) *live.Client {
-	a.liveMu.Lock()
-	defer a.liveMu.Unlock()
-	if generation != a.liveGeneration {
-		return nil
-	}
-	return a.liveConn
-}
-
 func (a *App) liveGenerationIsCurrent(generation uint64) bool {
-	a.liveMu.Lock()
-	defer a.liveMu.Unlock()
+	a.liveMu.RLock()
+	defer a.liveMu.RUnlock()
 	return generation == a.liveGeneration
 }
 
@@ -149,16 +161,25 @@ func (a *App) onLiveState(generation uint64, status live.ConnectionStatus) {
 		StatusDetail:    safeConnectionText(status.StatusDetail, 160),
 		Popularity:      status.Popularity,
 		ReconnectCount:  status.ReconnectCount,
+		Terminal:        status.Terminal,
+		LastEventKind:   status.LastEventKind,
+		LastEventAt:     status.LastEventAt,
 	}
 
 	a.liveMu.Lock()
-	if a.liveConn == nil || generation != a.liveGeneration {
+	if a.liveSupervisor == nil || generation != a.liveGeneration {
 		a.liveMu.Unlock()
 		return
 	}
 	previous := a.liveStatus.State
 	if strings.TrimSpace(view.Room) == "" {
 		view.Room = configuredRoom
+	}
+	if view.LastEventKind == "" {
+		view.LastEventKind = a.liveStatus.LastEventKind
+	}
+	if view.LastEventAt == "" {
+		view.LastEventAt = a.liveStatus.LastEventAt
 	}
 	a.liveStatus = live.ConnectionStatus{
 		State:           live.ConnectionState(view.State),
@@ -170,6 +191,9 @@ func (a *App) onLiveState(generation uint64, status live.ConnectionStatus) {
 		StatusDetail:    view.StatusDetail,
 		Popularity:      view.Popularity,
 		ReconnectCount:  view.ReconnectCount,
+		Terminal:        view.Terminal,
+		LastEventKind:   view.LastEventKind,
+		LastEventAt:     view.LastEventAt,
 	}
 	a.liveMu.Unlock()
 
@@ -186,8 +210,8 @@ func (a *App) onLiveState(generation uint64, status live.ConnectionStatus) {
 
 func (a *App) liveConnectionView() LiveConnectionView {
 	configuredRoom := a.savedLiveRoom()
-	a.liveMu.Lock()
-	defer a.liveMu.Unlock()
+	a.liveMu.RLock()
+	defer a.liveMu.RUnlock()
 	return a.liveConnectionViewLocked(configuredRoom)
 }
 
@@ -207,6 +231,9 @@ func (a *App) liveConnectionViewLocked(configuredRoom string) LiveConnectionView
 		StatusDetail:    safeConnectionText(status.StatusDetail, 160),
 		Popularity:      status.Popularity,
 		ReconnectCount:  status.ReconnectCount,
+		Terminal:        status.Terminal,
+		LastEventKind:   status.LastEventKind,
+		LastEventAt:     status.LastEventAt,
 	}
 }
 
@@ -219,16 +246,16 @@ func (a *App) savedLiveRoom() string {
 func (a *App) stopLive() {
 	a.liveMu.Lock()
 	a.liveGeneration++
-	client := a.liveConn
-	a.liveConn = nil
+	supervisor := a.liveSupervisor
+	a.liveSupervisor = nil
 	a.liveStatus = live.ConnectionStatus{
 		State:        live.ConnectionIdle,
 		Room:         "",
 		StatusDetail: "已断开",
 	}
 	a.liveMu.Unlock()
-	if client != nil {
-		client.Disconnect()
+	if supervisor != nil {
+		supervisor.Stop()
 	}
 }
 
@@ -260,6 +287,8 @@ func safeLiveErrorCode(code string) string {
 
 func safeConnectionText(value string, limit int) string {
 	value = strings.TrimSpace(strings.ToValidUTF8(value, ""))
+	value = sensitiveConnectionPattern.ReplaceAllString(value, "$1=[REDACTED]")
+	value = connectionURLPattern.ReplaceAllString(value, "[链接已隐藏]")
 	if limit > 0 && len(value) > limit {
 		cut := limit
 		for cut > 0 && value[cut]&0xc0 == 0x80 {
@@ -268,4 +297,19 @@ func safeConnectionText(value string, limit int) string {
 		value = value[:cut]
 	}
 	return value
+}
+
+var (
+	sensitiveConnectionPattern = regexp.MustCompile(
+		`(?i)(SESSDATA|bili_jct|DedeUserID|qrcode_key|token|key|cookie)\s*[=:]\s*[^&\s,;]+`,
+	)
+	connectionURLPattern = regexp.MustCompile(`(?i)\b(?:wss|https?)://\S+`)
+)
+
+func liveErrorCode(err error) string {
+	var liveErr *live.LiveError
+	if errors.As(err, &liveErr) {
+		return safeLiveErrorCode(liveErr.Code)
+	}
+	return "LIVE_ERROR"
 }

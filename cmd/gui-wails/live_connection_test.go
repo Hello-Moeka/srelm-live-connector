@@ -51,16 +51,19 @@ func TestLiveViewRedactionAndConnectionFields(t *testing.T) {
 }
 
 func TestDisconnectCancelsSession(t *testing.T) {
-	client, err := live.NewClient(live.ClientOptions{Room: "123"})
+	supervisor, err := live.NewSupervisor(live.SupervisorOptions{
+		ClientOptions: live.ClientOptions{Room: "123"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(supervisor.Stop)
 	app := &App{
 		cfg: config.Config{
 			Live: config.LiveConfig{Room: "123"},
 		},
 		liveGeneration: 7,
-		liveConn:       client,
+		liveSupervisor: supervisor,
 		liveStatus: live.ConnectionStatus{
 			State:        live.ConnectionAuthenticated,
 			Room:         "123",
@@ -73,11 +76,11 @@ func TestDisconnectCancelsSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.State != string(live.ConnectionIdle) || app.liveGeneration != 8 {
+	if view.State != string(live.ConnectionDisconnected) || app.liveGeneration != 8 {
 		t.Fatalf("disconnect view=%+v generation=%d", view, app.liveGeneration)
 	}
-	if app.liveConn != nil {
-		t.Fatal("live client was not released")
+	if app.liveSupervisor != nil {
+		t.Fatal("live supervisor was not released")
 	}
 }
 
@@ -86,5 +89,36 @@ func TestConnectLiveRequiresBilibiliLogin(t *testing.T) {
 	_, err := app.ConnectLive("123")
 	if err == nil || !strings.Contains(err.Error(), "登录") {
 		t.Fatalf("connect without auth error = %v", err)
+	}
+}
+
+func TestLiveStatePreservesLastEventDiagnostics(t *testing.T) {
+	supervisor, err := live.NewSupervisor(live.SupervisorOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{
+		liveGeneration: 4,
+		liveSupervisor: supervisor,
+		liveStatus: live.ConnectionStatus{
+			State:         live.ConnectionAuthenticated,
+			Room:          "123",
+			LastEventKind: "gift",
+			LastEventAt:   "2026-11-03T08:00:00Z",
+		},
+	}
+
+	app.onLiveState(4, live.ConnectionStatus{
+		State:        live.ConnectionAuthenticated,
+		Room:         "123",
+		Popularity:   2500,
+		StatusDetail: "弹幕连接已认证",
+	})
+	if app.liveStatus.LastEventKind != "gift" ||
+		app.liveStatus.LastEventAt != "2026-11-03T08:00:00Z" {
+		t.Fatalf("last event diagnostics were overwritten: %+v", app.liveStatus)
+	}
+	if app.liveStatus.Popularity != 2500 {
+		t.Fatalf("popularity was not updated: %+v", app.liveStatus)
 	}
 }

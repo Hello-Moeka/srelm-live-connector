@@ -51,6 +51,9 @@ export namespace main {
 	    statusDetail: string;
 	    popularity: number;
 	    reconnectCount: number;
+	    terminal: boolean;
+	    lastEventKind: string;
+	    lastEventAt: string;
 
 	    static createFrom(source: any = {}) {
 	        return new LiveConnectionView(source);
@@ -67,6 +70,9 @@ export namespace main {
 	        this.statusDetail = source["statusDetail"];
 	        this.popularity = source["popularity"];
 	        this.reconnectCount = source["reconnectCount"];
+	        this.terminal = source["terminal"];
+	        this.lastEventKind = source["lastEventKind"];
+	        this.lastEventAt = source["lastEventAt"];
 	    }
 	}
 	export class LiveView {
@@ -82,6 +88,9 @@ export namespace main {
 	    statusDetail: string;
 	    popularity: number;
 	    reconnectCount: number;
+	    terminal: boolean;
+	    lastEventKind: string;
+	    lastEventAt: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new LiveView(source);
@@ -101,6 +110,9 @@ export namespace main {
 	        this.statusDetail = source["statusDetail"];
 	        this.popularity = source["popularity"];
 	        this.reconnectCount = source["reconnectCount"];
+	        this.terminal = source["terminal"];
+	        this.lastEventKind = source["lastEventKind"];
+	        this.lastEventAt = source["lastEventAt"];
 	    }
 	}
 	export class PluginFileView {

@@ -44,6 +44,9 @@ type ConnectionStatus struct {
 	StatusDetail    string          `json:"statusDetail"`
 	Popularity      uint32          `json:"popularity"`
 	ReconnectCount  int             `json:"reconnectCount"`
+	Terminal        bool            `json:"terminal"`
+	LastEventKind   string          `json:"lastEventKind"`
+	LastEventAt     string          `json:"lastEventAt"`
 }
 
 type DanmuHost struct {
@@ -80,6 +83,7 @@ type ClientOptions struct {
 	SubURL            string
 	Buvid             string
 	Cookies           []*http.Cookie
+	HostOffset        int
 	HeartbeatInterval time.Duration
 	AuthTimeout       time.Duration
 	Now               func() time.Time
@@ -183,7 +187,7 @@ func (c *Client) Run(ctx context.Context) error {
 	if err != nil {
 		return c.finishWithError(err)
 	}
-	wssURL, err := SelectWSSURL(danmu.Hosts)
+	wssURL, err := SelectWSSURLAt(danmu.Hosts, c.options.HostOffset)
 	if err != nil {
 		return c.finishWithError(err)
 	}
@@ -219,8 +223,17 @@ func (c *Client) Run(ctx context.Context) error {
 
 	authResult := make(chan error, 1)
 	readDone := make(chan error, 1)
+	readFinished := make(chan struct{})
 	go func() {
 		readDone <- c.readLoop(runCtx, conn, room.RoomID, authResult)
+		close(readFinished)
+	}()
+	go func() {
+		select {
+		case <-runCtx.Done():
+			_ = conn.Close()
+		case <-readFinished:
+		}
 	}()
 
 	if err := c.writePacket(conn, EncodePacket(1, 7, AuthBody(
@@ -383,6 +396,13 @@ func GetDanmuInfo(
 }
 
 func SelectWSSURL(hosts []DanmuHost) (string, error) {
+	return SelectWSSURLAt(hosts, 0)
+}
+
+// SelectWSSURLAt rotates across valid TLS hosts while preserving deterministic
+// selection for the first connection.
+func SelectWSSURLAt(hosts []DanmuHost, offset int) (string, error) {
+	candidates := make([]string, 0, len(hosts))
 	for _, host := range hosts {
 		if host.WSSPort <= 0 || host.WSSPort > 65535 {
 			continue
@@ -396,13 +416,19 @@ func SelectWSSURL(hosts []DanmuHost) (string, error) {
 				continue
 			}
 		}
-		return (&url.URL{
+		candidates = append(candidates, (&url.URL{
 			Scheme: "wss",
 			Host:   net.JoinHostPort(strings.Trim(hostname, "[]"), strconv.Itoa(host.WSSPort)),
 			Path:   "/sub",
-		}).String(), nil
+		}).String())
 	}
-	return "", NewLiveError(CodeHostUnavailable, "弹幕服务未返回 TLS 主机", false)
+	if len(candidates) == 0 {
+		return "", NewLiveError(CodeHostUnavailable, "弹幕服务未返回 TLS 主机", false)
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return candidates[offset%len(candidates)], nil
 }
 
 func (c *Client) readLoop(
@@ -529,6 +555,12 @@ func (c *Client) setState(status ConnectionStatus) {
 		status.Popularity = c.status.Popularity
 	}
 	status.ReconnectCount = c.status.ReconnectCount
+	if status.LastEventKind == "" {
+		status.LastEventKind = c.status.LastEventKind
+	}
+	if status.LastEventAt == "" {
+		status.LastEventAt = c.status.LastEventAt
+	}
 	c.status = status
 	snapshot := c.status
 	callback := c.options.OnState

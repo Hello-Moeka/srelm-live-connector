@@ -29,7 +29,7 @@ type Event struct {
 
 type User struct {
 	UID   int64  `json:"uid"`
-	Uname string `json:"uname,omitempty"`
+	Uname string `json:"uname"`
 }
 
 func ValidKind(k string) bool {

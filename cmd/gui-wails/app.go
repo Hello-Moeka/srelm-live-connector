@@ -48,10 +48,11 @@ type App struct {
 	lifecycleMu sync.Mutex
 	closing     atomic.Bool
 
-	liveMu         sync.Mutex
-	liveGeneration uint64
-	liveConn       *live.Client
-	liveStatus     live.ConnectionStatus
+	liveLifecycleMu sync.Mutex
+	liveMu          sync.RWMutex
+	liveGeneration  uint64
+	liveSupervisor  *live.Supervisor
+	liveStatus      live.ConnectionStatus
 }
 
 type AppInfo struct {
@@ -72,6 +73,9 @@ type LiveView struct {
 	StatusDetail         string `json:"statusDetail"`
 	Popularity           uint32 `json:"popularity"`
 	ReconnectCount       int    `json:"reconnectCount"`
+	Terminal             bool   `json:"terminal"`
+	LastEventKind        string `json:"lastEventKind"`
+	LastEventAt          string `json:"lastEventAt"`
 }
 
 type PluginView struct {
@@ -173,7 +177,9 @@ func (a *App) startup(ctx context.Context) {
 
 func (a *App) shutdown(context.Context) {
 	a.closing.Store(true)
+	a.liveLifecycleMu.Lock()
 	a.stopLive()
+	a.liveLifecycleMu.Unlock()
 	a.mu.RLock()
 	runnings := make([]*plugin.Running, 0, len(a.runnings))
 	for _, running := range a.runnings {
@@ -302,6 +308,9 @@ func (a *App) snapshot() Snapshot {
 		StatusDetail:         connection.StatusDetail,
 		Popularity:           connection.Popularity,
 		ReconnectCount:       connection.ReconnectCount,
+		Terminal:             connection.Terminal,
+		LastEventKind:        connection.LastEventKind,
+		LastEventAt:          connection.LastEventAt,
 	}
 	liveView.Status = liveViewStatus(liveView)
 

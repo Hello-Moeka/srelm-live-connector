@@ -124,7 +124,11 @@ func TestLiveDispatchGenerationAndFailureLogAreRedacted(t *testing.T) {
 		map[string]*plugin.Running{manifest.Name: running},
 	)
 	app.liveGeneration = 9
-	app.liveConn = &live.Client{}
+	supervisor, err := live.NewSupervisor(live.SupervisorOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.liveSupervisor = supervisor
 	event := liveDispatchFixture(t, "../../internal/live/testdata/op5_send_gift.json")
 
 	app.dispatchLiveEvent(8, event)
@@ -136,6 +140,9 @@ func TestLiveDispatchGenerationAndFailureLogAreRedacted(t *testing.T) {
 	logs := strings.Join(app.logSnapshot(), "\n")
 	if !strings.Contains(logs, "plugin_stopped") {
 		t.Fatalf("expected redacted failure category, logs=%q", logs)
+	}
+	if app.liveStatus.LastEventKind != "gift" || app.liveStatus.LastEventAt == "" {
+		t.Fatalf("last event diagnostics were not recorded: %+v", app.liveStatus)
 	}
 	for _, forbidden := range []string{"测试用户", "小心心", "fixture-token", "\"raw\""} {
 		if strings.Contains(logs, forbidden) {

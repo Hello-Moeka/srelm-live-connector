@@ -733,12 +733,36 @@ tr:focus-visible {
   color: var(--teal);
 }
 
+.connection-note > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.connection-note > div > span,
+.connection-note > div > small {
+  overflow-wrap: anywhere;
+}
+
+.connection-note.reconnecting {
+  color: #80521b;
+}
+
+.connection-note.reconnecting svg {
+  color: var(--amber);
+}
+
 .connection-note.error {
   color: var(--red);
 }
 
 .connection-note.error svg {
   color: var(--red);
+}
+
+.recovery-hints {
+  color: var(--ink-soft);
 }
 
 .danger-action {
