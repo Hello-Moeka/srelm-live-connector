@@ -7,10 +7,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+
+	"github.com/andybalholm/brotli"
 )
 
 // WS 帧头 16 字节，大端。来源：E:\OpenCode\B站API整理\B站API文档.md §十八。
 const HeaderLen = 16
+
+const (
+	maxDecompressedSize = 16 << 20
+	maxCompressionDepth = 4
+)
 
 type Header struct {
 	PacketLen uint32
@@ -45,51 +52,88 @@ func DecodeHeader(b []byte) (Header, error) {
 	return h, nil
 }
 
-// SplitPackets 切分粘连包，支持 ver=0/1 明文与 ver=2 zlib；brotli 留到联调加依赖。
+// SplitPackets 切分粘连包，支持明文、zlib、Brotli 和有界递归解压。
 func SplitPackets(frame []byte) ([][]byte, []Header, error) {
+	return splitPackets(frame, 0)
+}
+
+func splitPackets(frame []byte, depth int) ([][]byte, []Header, error) {
+	if depth > maxCompressionDepth {
+		return nil, nil, fmt.Errorf("压缩嵌套层级超过上限")
+	}
+
 	var bodies [][]byte
 	var headers []Header
 	off := 0
-	for off+HeaderLen <= len(frame) {
+	for off < len(frame) {
+		if len(frame)-off < HeaderLen {
+			return nil, nil, fmt.Errorf("帧尾不完整")
+		}
 		h, err := DecodeHeader(frame[off:])
 		if err != nil {
 			return nil, nil, err
 		}
-		if h.PacketLen < HeaderLen || off+int(h.PacketLen) > len(frame) {
+		if h.PacketLen < HeaderLen || h.HeaderLen < HeaderLen || uint32(h.HeaderLen) > h.PacketLen {
 			return nil, nil, fmt.Errorf("包长非法")
 		}
-		body := frame[off+HeaderLen : off+int(h.PacketLen)]
+		packetEnd := off + int(h.PacketLen)
+		if packetEnd < off || packetEnd > len(frame) {
+			return nil, nil, fmt.Errorf("包长非法")
+		}
+		body := frame[off+int(h.HeaderLen) : packetEnd]
 		switch h.Ver {
 		case 0, 1:
 			bodies = append(bodies, body)
 			headers = append(headers, h)
-		case 2:
+		case 2, 3, 4:
 			if h.Op == 3 && len(body) == 4 {
 				bodies = append(bodies, body)
 				headers = append(headers, h)
 				break
 			}
-			zr, err := zlib.NewReader(bytes.NewReader(body))
+			raw, err := decompressPacket(h.Ver, body)
 			if err != nil {
 				return nil, nil, err
 			}
-			raw, err := io.ReadAll(zr)
-			zr.Close()
-			if err != nil {
-				return nil, nil, err
-			}
-			sub, subH, err := SplitPackets(raw)
+			sub, subH, err := splitPackets(raw, depth+1)
 			if err != nil {
 				return nil, nil, err
 			}
 			bodies = append(bodies, sub...)
 			headers = append(headers, subH...)
 		default:
-			return nil, nil, fmt.Errorf("brotli(ver=%d)需联调加依赖，骨架先拒绝", h.Ver)
+			return nil, nil, fmt.Errorf("不支持的协议版本 ver=%d", h.Ver)
 		}
 		off += int(h.PacketLen)
 	}
 	return bodies, headers, nil
+}
+
+func decompressPacket(ver uint16, body []byte) ([]byte, error) {
+	switch ver {
+	case 2:
+		zr, err := zlib.NewReader(bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		defer zr.Close()
+		return readDecompressed(zr)
+	case 3, 4:
+		return readDecompressed(brotli.NewReader(bytes.NewReader(body)))
+	default:
+		return nil, fmt.Errorf("不支持的压缩协议 ver=%d", ver)
+	}
+}
+
+func readDecompressed(reader io.Reader) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(reader, maxDecompressedSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxDecompressedSize {
+		return nil, fmt.Errorf("解压后数据超过上限")
+	}
+	return raw, nil
 }
 
 func AuthBody(uid int64, roomID int64, buvid, token string) []byte {

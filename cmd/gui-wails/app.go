@@ -47,6 +47,11 @@ type App struct {
 
 	lifecycleMu sync.Mutex
 	closing     atomic.Bool
+
+	liveMu         sync.Mutex
+	liveGeneration uint64
+	liveConn       *live.Client
+	liveStatus     live.ConnectionStatus
 }
 
 type AppInfo struct {
@@ -118,6 +123,10 @@ func NewApp() *App {
 		lastError: map[string]string{},
 		states:    map[string]map[string]any{},
 		pending:   map[string]chan map[string]any{},
+		liveStatus: live.ConnectionStatus{
+			State:        live.ConnectionIdle,
+			StatusDetail: "尚未连接",
+		},
 	}
 	if baseErr != nil {
 		a.appendLog("工作目录检测失败：" + baseErr.Error())
@@ -156,6 +165,7 @@ func (a *App) startup(ctx context.Context) {
 
 func (a *App) shutdown(context.Context) {
 	a.closing.Store(true)
+	a.stopLive()
 	a.mu.RLock()
 	runnings := make([]*plugin.Running, 0, len(a.runnings))
 	for _, running := range a.runnings {
