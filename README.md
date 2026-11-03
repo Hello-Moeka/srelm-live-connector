@@ -6,7 +6,7 @@ Wails + WebView2 桌面底座加独立插件进程。底座只负责 B 站接入
 
 底座 GUI 有四个页面：
 
-- 直播连接：保存直播间与连接开关，检测 `BILI_SESSDATA` 是否在环境中。真实直播 WebSocket 尚未接入。
+- 直播连接：二维码登录、保存直播间、解析真实房号并建立 B站 WebSocket；真实直播间联调仍由用户验收。
 - 插件：扫描、导入、启用、启动、停止插件；双击运行中的插件或点击“进入插件”打开独立子页。
 - 模拟器：向已启动且订阅对应事件的插件发送弹幕、礼物、上舰、醒目留言和互动事件。
 - 日志：显示底座和插件运行日志。
@@ -75,6 +75,7 @@ http://127.0.0.1:17880/overlay?token=chain
 - 插件目录至少包含 `plugin.json` 和启动命令指向的入口文件。
 - 进程协议为 stdio JSON Lines v1，见 `contracts/protocol.md`。
 - 事件类型为 `danmu`、`gift`、`guard`、`superchat`、`interact`、`system`。
+- 插件只接收最小业务字段：弹幕原文；礼物名称、批次数量、单价；舰长等级、数量；SC 原文和金额；互动类型（进入 1、关注 2、分享 3、特别关注 4、互相关注 5、点赞 6）；未知系统命令。有发送者时统一附带 `user.uid` 和 `user.uname`，可判断特定用户行为。批量礼物不会重复转发 `COMBO_SEND`；头像、Cookie、认证 token 和完整 raw 包不进入插件。
 - 插件清单格式见 `contracts/plugin.schema.json`。
 - 锁链插件自己的规则实现和规则 schema 位于 `plugins/chain/rules` 与 `plugins/chain/rules.schema.json`，不属于底座。
 - `plugins/chain/app.manifest` 声明 Per-Monitor V2 DPI 感知；修改后重新生成 `plugins/chain/rsrc.syso`，否则窗口跟随坐标可能发生缩放偏差。
@@ -86,4 +87,4 @@ go run github.com/akavel/rsrc@v0.10.2 -manifest plugins/chain/app.manifest -o pl
 
 ## B站接入边界
 
-真实连接目前只有配置和环境检测，尚未建立 B站 WebSocket 连接，也不能用于生产直播。`BILI_SESSDATA` 只从进程环境读取，不写入 `config.json`、日志或插件清单。
+真实连接现会执行短号解析、Wbi 签名、`getDanmuInfo`、TLS WSS 认证、压缩包解码和心跳。自动化使用本地假服务验证，真实直播间、断网恢复和长时间运行仍需用户验收。认证材料留在底座进程，不写入 `config.json`、日志、插件清单或插件事件。

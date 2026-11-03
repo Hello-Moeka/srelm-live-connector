@@ -1,0 +1,11 @@
+{
+  "cmd": "UNKNOWN_XYZ",
+  "data": {
+    "message": "未知事件",
+    "token": "fixture-token",
+    "nested": {
+      "cookie": "fixture-cookie",
+      "visible": "kept"
+    }
+  }
+}

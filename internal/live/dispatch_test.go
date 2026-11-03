@@ -1,0 +1,207 @@
+package live
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"lockchain-base/internal/events"
+)
+
+func TestDispatchSendGift(t *testing.T) {
+	event := dispatchFixture(t, "op5_send_gift.json")
+	if event.Kind != "gift" {
+		t.Fatalf("kind = %q, want gift", event.Kind)
+	}
+	if giftName, _ := event.Data["giftName"].(string); giftName == "" {
+		t.Fatal("giftName is empty")
+	}
+	price, ok := event.Data["price"].(float64)
+	if !ok || price != 1 {
+		t.Fatalf("price = %#v, want numeric 1", event.Data["price"])
+	}
+	if num, ok := event.Data["num"].(float64); !ok || num != 1 {
+		t.Fatalf("num = %#v, want numeric 1", event.Data["num"])
+	}
+	if _, exists := event.Data["raw"]; exists {
+		t.Fatal("gift event must not carry the raw packet")
+	}
+}
+
+func TestDispatchKnownAndUnknownCommands(t *testing.T) {
+	tests := []struct {
+		file    string
+		kind    string
+		text    string
+		number  string
+		wantNum float64
+		uid     int64
+		uname   string
+		unknown bool
+	}{
+		{file: "op5_danmu.json", kind: "danmu", text: "这是一条测试弹幕", uid: 10001, uname: "测试用户"},
+		{file: "op5_send_gift.json", kind: "gift", number: "price", wantNum: 1, uid: 10001, uname: "测试用户"},
+		{file: "op5_guard.json", kind: "guard", number: "guard_level", wantNum: 3, uid: 10001, uname: "测试用户"},
+		{file: "op5_superchat.json", kind: "superchat", text: "这是一条测试醒目留言", number: "price", wantNum: 30, uid: 10001, uname: "测试用户"},
+		{file: "op5_interact.json", kind: "interact", number: "msg_type", wantNum: 2, uid: 10001, uname: "测试用户"},
+		{file: "op5_like.json", kind: "interact", number: "msg_type", wantNum: events.InteractLikeMsgType, uid: 10001, uname: "测试用户"},
+		{file: "op5_unknown.json", kind: "system", text: "UNKNOWN_XYZ", unknown: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.file, func(t *testing.T) {
+			event := dispatchFixture(t, test.file)
+			if event.Kind != test.kind {
+				t.Fatalf("kind = %q, want %q", event.Kind, test.kind)
+			}
+			if event.Text != test.text {
+				t.Fatalf("text = %q, want %q", event.Text, test.text)
+			}
+			if test.number != "" {
+				number, ok := event.Data[test.number].(float64)
+				if !ok || number != test.wantNum {
+					t.Fatalf("%s = %#v, want %v", test.number, event.Data[test.number], test.wantNum)
+				}
+			}
+			if test.unknown {
+				if unknown, _ := event.Data["unknown"].(bool); !unknown {
+					t.Fatal("unknown marker missing")
+				}
+			}
+			if test.uid > 0 {
+				if event.User == nil || event.User.UID != test.uid || event.User.Uname != test.uname {
+					t.Fatalf("user = %#v, want uid=%d uname=%q", event.User, test.uid, test.uname)
+				}
+			} else if event.User != nil {
+				t.Fatalf("unexpected user: %#v", event.User)
+			}
+			if err := events.Validate(event); err != nil {
+				t.Fatalf("Validate() error = %v", err)
+			}
+		})
+	}
+}
+
+func TestDispatchUnknownOmitsRawPayload(t *testing.T) {
+	event := dispatchFixture(t, "op5_unknown.json")
+	if _, exists := event.Data["raw"]; exists {
+		t.Fatal("unknown event must not carry the raw packet")
+	}
+	if event.Data["command"] != "UNKNOWN_XYZ" {
+		t.Fatalf("command = %#v", event.Data["command"])
+	}
+}
+
+func TestDispatchBatchGiftKeepsQuantityOnce(t *testing.T) {
+	event := dispatchFixture(t, "op5_send_gift_batch.json")
+	if event.Kind != "gift" || event.Data["giftName"] != "小电视飞船" {
+		t.Fatalf("unexpected batch gift: %+v", event)
+	}
+	if event.User == nil || event.User.UID != 10001 || event.User.Uname != "测试用户" {
+		t.Fatalf("batch gift user = %#v", event.User)
+	}
+	if quantity, ok := event.Data["num"].(float64); !ok || quantity != 10 {
+		t.Fatalf("num = %#v, want 10", event.Data["num"])
+	}
+	if price, ok := event.Data["price"].(float64); !ok || price != 100 {
+		t.Fatalf("price = %#v, want numeric 100", event.Data["price"])
+	}
+	if event.Text != "" {
+		t.Fatalf("gift text duplicated giftName: %q", event.Text)
+	}
+}
+
+func TestDispatchIgnoresBatchDisplayDuplicates(t *testing.T) {
+	comboBody, err := os.ReadFile(filepath.Join("testdata", "op5_combo_send.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	packets := map[string][]byte{
+		"COMBO_SEND":          comboBody,
+		"COMBO_END":           []byte(`{"cmd":"COMBO_END","data":{}}`),
+		"GIFT_STAR_PROCESS":   []byte(`{"cmd":"GIFT_STAR_PROCESS","data":{}}`),
+		"LIKE_INFO_V3_UPDATE": []byte(`{"cmd":"LIKE_INFO_V3_UPDATE","data":{}}`),
+	}
+	for command, body := range packets {
+		t.Run(command, func(t *testing.T) {
+			if _, err := DispatchOp5(body, "123456"); !errors.Is(err, ErrIgnoredEvent) {
+				t.Fatalf("%s error = %v, want ErrIgnoredEvent", command, err)
+			}
+		})
+	}
+}
+
+func TestDispatchAcceptsSuffixedDanmuCommand(t *testing.T) {
+	event, err := DispatchOp5(
+		[]byte(`{"cmd":"DANMU_MSG:4:0:2:2:2:0","info":[[], "带参数的弹幕", []]}`),
+		"123456",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.Kind != "danmu" || event.Text != "带参数的弹幕" {
+		t.Fatalf("unexpected suffixed command event: %+v", event)
+	}
+}
+
+func TestDispatchInteractionTypesAndIdentity(t *testing.T) {
+	for msgType := events.InteractEnterMsgType; msgType <= events.InteractMutualFollowMsgType; msgType++ {
+		t.Run(fmt.Sprintf("type-%d", msgType), func(t *testing.T) {
+			body := []byte(fmt.Sprintf(
+				`{"cmd":"INTERACT_WORD","data":{"uid":10001,"uname":"测试用户","msg_type":%d}}`,
+				msgType,
+			))
+			event, err := DispatchOp5(body, "123456")
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertInteractionFields(t, event, msgType)
+		})
+	}
+
+	like := dispatchFixture(t, "op5_like.json")
+	assertInteractionFields(t, like, events.InteractLikeMsgType)
+}
+
+func assertInteractionFields(t *testing.T, event events.Event, wantType int) {
+	t.Helper()
+	if event.Kind != "interact" || event.Data["msg_type"] != float64(wantType) {
+		t.Fatalf("unexpected interaction type: %+v", event)
+	}
+	if event.User == nil || event.User.UID != 10001 || event.User.Uname != "测试用户" {
+		t.Fatalf("interaction user = %#v", event.User)
+	}
+}
+
+func TestDispatchRejectsInvalidBusinessPackets(t *testing.T) {
+	if _, err := DispatchOp5(nil, "1"); err == nil {
+		t.Fatal("empty packet accepted")
+	}
+	if _, err := DispatchOp5([]byte(`{"data":{}}`), "1"); err == nil {
+		t.Fatal("packet without cmd accepted")
+	}
+	if _, err := DispatchOp5([]byte(`{"cmd":"DANMU_MSG"}{}`), "1"); err == nil {
+		t.Fatal("trailing JSON accepted")
+	}
+	tooLarge := []byte(`{"cmd":"DANMU_MSG","pad":"` + strings.Repeat("x", maxOp5BodyBytes) + `"}`)
+	if _, err := DispatchOp5(tooLarge, "1"); err == nil {
+		t.Fatal("oversized packet accepted")
+	}
+}
+
+func dispatchFixture(t *testing.T, name string) events.Event {
+	t.Helper()
+	path := filepath.Join("testdata", name)
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, err := DispatchOp5(body, "123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return event
+}

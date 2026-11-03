@@ -1,0 +1,14 @@
+{
+  "cmd": "SEND_GIFT",
+  "data": {
+    "giftName": "小电视飞船",
+    "price": 100,
+    "num": 10,
+    "total_coin": 1000000,
+    "coin_type": "gold",
+    "uid": 10001,
+    "uname": "测试用户",
+    "batch_combo_id": "batch-fixture",
+    "timestamp": 1793685000
+  }
+}

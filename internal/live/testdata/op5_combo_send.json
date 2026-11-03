@@ -1,0 +1,12 @@
+{
+  "cmd": "COMBO_SEND",
+  "data": {
+    "gift_name": "小电视飞船",
+    "gift_num": 10,
+    "combo_num": 10,
+    "batch_combo_num": 10,
+    "total_num": 10,
+    "uid": 10001,
+    "uname": "测试用户"
+  }
+}

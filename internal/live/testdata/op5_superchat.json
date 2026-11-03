@@ -1,0 +1,15 @@
+{
+  "cmd": "SUPER_CHAT_MESSAGE",
+  "data": {
+    "message": "这是一条测试醒目留言",
+    "price": 30,
+    "uid": 10001,
+    "user_info": {
+      "uname": "测试用户"
+    },
+    "gift": {
+      "gift_name": "醒目留言",
+      "num": 1
+    }
+  }
+}

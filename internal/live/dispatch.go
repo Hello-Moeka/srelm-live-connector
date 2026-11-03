@@ -1,44 +1,271 @@
 package live
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"strconv"
+	"strings"
 	"time"
 
 	"lockchain-base/internal/events"
 )
 
-// DispatchOp5 把 op=5 业务包按 cmd 归一化。未知 cmd 进 system 并保留原包。
+const (
+	maxOp5BodyBytes = 1 << 20
+	maxCommandRunes = 160
+)
+
+// ErrIgnoredEvent marks known display or aggregate packets that must not be
+// forwarded as a second business event.
+var ErrIgnoredEvent = errors.New("忽略重复或派生业务包")
+
+// DispatchOp5 把 op=5 业务包按 cmd 归一化为插件需要的最小事件字段。
 func DispatchOp5(body []byte, room string) (events.Event, error) {
+	if len(body) == 0 {
+		return events.Event{}, fmt.Errorf("业务包为空")
+	}
+	if len(body) > maxOp5BodyBytes {
+		return events.Event{}, fmt.Errorf("业务包超过大小上限")
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
 	var raw map[string]any
-	if err := json.Unmarshal(body, &raw); err != nil {
+	if err := decoder.Decode(&raw); err != nil {
 		return events.Event{}, err
 	}
-	cmd, _ := raw["cmd"].(string)
+	if err := ensureJSONEOF(decoder); err != nil {
+		return events.Event{}, err
+	}
+	rawCommand, _ := raw["cmd"].(string)
+	cmd := commandBase(rawCommand)
 	if cmd == "" {
 		return events.Event{}, fmt.Errorf("缺少 cmd")
 	}
+	if ignoredBilibiliCmd(cmd) {
+		return events.Event{}, ErrIgnoredEvent
+	}
+
 	kind := events.MapBilibiliCmd(cmd)
 	e := events.Event{
 		ID:   fmt.Sprintf("bili-%d", time.Now().UnixNano()),
-		Kind: kind, Source: "bilibili", TS: time.Now().UTC().Format("2006-01-02T15:04:05Z"),
-		Room: room, Data: map[string]any{"cmd": cmd, "raw": raw},
+		Kind: kind, Source: "bilibili", TS: time.Now().UTC().Format(time.RFC3339),
+		Room: strings.TrimSpace(room), Data: map[string]any{},
 	}
-	if info, ok := raw["info"].([]any); ok && len(info) > 1 {
-		if s, ok := info[1].(string); ok {
-			e.Text = s
-		}
-	}
-	if data, ok := raw["data"].(map[string]any); ok {
-		if s, ok := data["content"].(string); ok {
-			e.Text = s
-		}
-		if u, ok := data["uname"].(string); ok {
-			e.User = map[string]any{"uname": u}
-		}
+
+	switch cmd {
+	case "DANMU_MSG":
+		mapDanmu(&e, raw)
+	case "SEND_GIFT":
+		mapGift(&e, raw)
+	case "GUARD_BUY":
+		mapGuard(&e, raw)
+	case "SUPER_CHAT_MESSAGE":
+		mapSuperChat(&e, raw)
+	case "INTERACT_WORD", "WELCOME", "WELCOME_GUARD", "LIKE_INFO_V3_CLICK":
+		mapInteract(&e, raw, cmd)
+	default:
+		e.Data["unknown"] = true
+		e.Data["command"] = cmd
+		e.Text = cmd
 	}
 	return e, events.Validate(e)
+}
+
+func ensureJSONEOF(decoder *json.Decoder) error {
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("业务包包含多余 JSON")
+		}
+		return err
+	}
+	return nil
+}
+
+func mapDanmu(e *events.Event, raw map[string]any) {
+	info := sliceValue(raw["info"])
+	if len(info) > 1 {
+		e.Text = textValue(info[1])
+	}
+	if len(info) > 2 {
+		sender := sliceValue(info[2])
+		var uid int64
+		var uname string
+		if len(sender) > 0 {
+			uid, _ = int64Value(sender[0])
+		}
+		if len(sender) > 1 {
+			uname = textValue(sender[1])
+		}
+		setEventUser(e, uid, uname)
+	}
+}
+
+func mapGift(e *events.Event, raw map[string]any) {
+	data := mapValue(raw["data"])
+	setEventUserFromData(e, data, "uid", "uname")
+	giftName := textValue(data["giftName"])
+	if giftName != "" {
+		e.Data["giftName"] = giftName
+	}
+	copyNumericFields(e.Data, data, "price", "num")
+	setDefaultQuantity(e.Data, "num")
+}
+
+func mapGuard(e *events.Event, raw map[string]any) {
+	data := mapValue(raw["data"])
+	uname := textValue(data["username"])
+	if uname == "" {
+		uname = textValue(data["uname"])
+	}
+	uid, _ := int64Value(data["uid"])
+	setEventUser(e, uid, uname)
+	copyNumericFields(e.Data, data, "guard_level", "num")
+	setDefaultQuantity(e.Data, "num")
+}
+
+func mapSuperChat(e *events.Event, raw map[string]any) {
+	data := mapValue(raw["data"])
+	userInfo := mapValue(data["user_info"])
+	uname := textValue(userInfo["uname"])
+	if uname == "" {
+		uname = textValue(data["uname"])
+	}
+	uid, _ := int64Value(data["uid"])
+	setEventUser(e, uid, uname)
+	e.Text = textValue(data["message"])
+	copyNumericFields(e.Data, data, "price")
+}
+
+func mapInteract(e *events.Event, raw map[string]any, cmd string) {
+	data := mapValue(raw["data"])
+	setEventUserFromData(e, data, "uid", "uname")
+	copyNumericFields(e.Data, data, "msg_type")
+	switch cmd {
+	case "LIKE_INFO_V3_CLICK":
+		e.Data["msg_type"] = float64(events.InteractLikeMsgType)
+	case "WELCOME", "WELCOME_GUARD":
+		if _, exists := e.Data["msg_type"]; !exists {
+			e.Data["msg_type"] = float64(events.InteractEnterMsgType)
+		}
+	}
+}
+
+func commandBase(value string) string {
+	value = strings.TrimSpace(value)
+	if index := strings.IndexByte(value, ':'); index >= 0 {
+		value = strings.TrimSpace(value[:index])
+	}
+	runes := []rune(value)
+	if len(runes) > maxCommandRunes {
+		value = string(runes[:maxCommandRunes])
+	}
+	return value
+}
+
+func ignoredBilibiliCmd(cmd string) bool {
+	switch cmd {
+	case "COMBO_SEND", "COMBO_END", "GIFT_STAR_PROCESS", "LIKE_INFO_V3_UPDATE":
+		return true
+	default:
+		return false
+	}
+}
+
+func setDefaultQuantity(data map[string]any, key string) {
+	if value, ok := data[key].(float64); !ok || value <= 0 {
+		data[key] = 1.0
+	}
+}
+
+func setEventUserFromData(e *events.Event, data map[string]any, uidKey, unameKey string) {
+	uid, _ := int64Value(data[uidKey])
+	setEventUser(e, uid, textValue(data[unameKey]))
+}
+
+func setEventUser(e *events.Event, uid int64, uname string) {
+	uname = strings.TrimSpace(uname)
+	if uid <= 0 && uname == "" {
+		return
+	}
+	e.User = &events.User{UID: uid, Uname: uname}
+}
+
+func copyNumericFields(target map[string]any, source map[string]any, keys ...string) {
+	for _, key := range keys {
+		if value, ok := numberValue(source[key]); ok {
+			target[key] = value
+		}
+	}
+}
+
+func mapValue(value any) map[string]any {
+	typed, _ := value.(map[string]any)
+	return typed
+}
+
+func sliceValue(value any) []any {
+	typed, _ := value.([]any)
+	return typed
+}
+
+func textValue(value any) string {
+	switch typed := value.(type) {
+	case string:
+		return strings.TrimSpace(typed)
+	case json.Number:
+		return typed.String()
+	default:
+		return ""
+	}
+}
+
+func numberValue(value any) (float64, bool) {
+	switch typed := value.(type) {
+	case json.Number:
+		number, err := typed.Float64()
+		return number, err == nil
+	case float64:
+		return typed, true
+	case float32:
+		return float64(typed), true
+	case int:
+		return float64(typed), true
+	case int64:
+		return float64(typed), true
+	case string:
+		number, err := strconv.ParseFloat(strings.TrimSpace(typed), 64)
+		return number, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func int64Value(value any) (int64, bool) {
+	switch typed := value.(type) {
+	case json.Number:
+		number, err := typed.Int64()
+		return number, err == nil
+	case float64:
+		return int64(typed), typed == float64(int64(typed))
+	case float32:
+		number := int64(typed)
+		return number, typed == float32(number)
+	case int:
+		return int64(typed), true
+	case int64:
+		return typed, true
+	case string:
+		number, err := strconv.ParseInt(strings.TrimSpace(typed), 10, 64)
+		return number, err == nil
+	default:
+		return 0, false
+	}
 }
 
 // HeartbeatPopularity 解析 op=3 人气值。

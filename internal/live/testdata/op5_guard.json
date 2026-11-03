@@ -1,0 +1,11 @@
+{
+  "cmd": "GUARD_BUY",
+  "data": {
+    "uid": 10001,
+    "username": "测试用户",
+    "guard_level": 3,
+    "num": 1,
+    "price": 198000,
+    "gift_name": "舰长"
+  }
+}

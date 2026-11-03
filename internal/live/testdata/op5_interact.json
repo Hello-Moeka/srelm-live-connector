@@ -1,0 +1,9 @@
+{
+  "cmd": "INTERACT_WORD",
+  "data": {
+    "uid": 10001,
+    "uname": "测试用户",
+    "msg_type": 2,
+    "timestamp": 1793685000
+  }
+}

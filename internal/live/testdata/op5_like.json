@@ -1,0 +1,9 @@
+{
+  "cmd": "LIKE_INFO_V3_CLICK",
+  "data": {
+    "uid": 10001,
+    "uname": "测试用户",
+    "like_text": "为主播点赞了",
+    "click_time": 1793685000
+  }
+}
