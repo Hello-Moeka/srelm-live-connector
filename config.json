@@ -1,0 +1,11 @@
+{
+  "pluginsDir": "plugins",
+  "enabled": {
+    "_echo-go": false,
+    "_echo-py": false
+  },
+  "live": {
+    "enabled": false,
+    "room": ""
+  }
+}

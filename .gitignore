@@ -1,0 +1,14 @@
+.gocache/
+.npm-cache/
+dist/
+config.local.json
+*.log
+__pycache__/
+.gopath/
+.gomodcache/
+rules.json
+plugins/_echo-go/echo-go.exe
+plugins/chain/chain.exe
+plugins/chain/rsrc.syso
+plugins/chain/status.json
+cmd/gui/rsrc.syso

@@ -1,0 +1,8 @@
+{
+  "name": "_echo-py",
+  "version": "0.1.0",
+  "entry": {"command": ["python", "echo.py"]},
+  "subscribe": ["danmu", "gift", "guard", "superchat", "interact", "system"],
+  "permissions": {},
+  "lifecycle": {"uninstallCleanup": []}
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "lockchain chain rules",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["id", "match", "delta"],
+    "properties": {
+      "id": {"type": "string"},
+      "match": {
+        "type": "object",
+        "properties": {
+          "kind": {"type": "string"},
+          "giftName": {"type": "string"},
+          "minPrice": {"type": "number"},
+          "keyword": {"type": "string"}
+        }
+      },
+      "delta": {"type": "integer"},
+      "note": {"type": "string"}
+    }
+  }
+}

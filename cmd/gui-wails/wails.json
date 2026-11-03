@@ -1,0 +1,19 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "SrelmB站玩法连接器",
+  "outputfilename": "SrelmB站玩法连接器",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "info": {
+    "companyName": "Srelm",
+    "productName": "SrelmB站玩法连接器",
+    "productVersion": "0.2.0",
+    "comments": "B站直播玩法连接底座与插件宿主"
+  },
+  "author": {
+    "name": "桃桃摩卡",
+    "email": "39626367+Hello-Moeka@users.noreply.github.com"
+  }
+}

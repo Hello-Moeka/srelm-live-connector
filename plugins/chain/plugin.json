@@ -1,0 +1,93 @@
+{
+  "name": "chain",
+  "version": "0.1.0",
+  "entry": {"command": ["chain.exe"]},
+  "subscribe": ["danmu", "gift", "guard", "superchat", "interact"],
+  "permissions": {"keyboardMouse": true, "overlay": true},
+  "configSchema": {
+    "type": "object",
+    "required": ["mode", "unlockKey", "emergencyKey", "overlayPort", "overlayToken"],
+    "properties": {
+      "mode": {
+        "type": "string",
+        "title": "锁定形态",
+        "x-order": 10,
+        "enum": ["fullscreen", "window", "browser"],
+        "default": "fullscreen",
+        "description": "全屏会接管键鼠；窗口仅在目标前台时显示覆盖层并让普通键鼠直通；浏览器源供直播软件采集。窗口和 browser 锁定期间仍会捕获减数键与紧急键"
+      },
+      "unlockKey": {
+        "type": "string",
+        "title": "减数按键",
+        "x-order": 20,
+        "default": "Space",
+        "description": "锁定期间每按一次减少 1 次；按下和抬起都会被吞掉。可填写 Space、F8、MouseLeft 等键名",
+        "minLength": 1
+      },
+      "emergencyKey": {
+        "type": "string",
+        "title": "紧急隐藏键",
+        "x-order": 30,
+        "default": "F12",
+        "description": "立即放行输入并隐藏覆盖层，次数保持不变",
+        "minLength": 1
+      },
+      "overlayPort": {
+        "type": "string",
+        "title": "浏览器源端口",
+        "x-order": 40,
+        "default": "17880",
+        "description": "本机 1024-65535 端口，修改后需重启插件",
+        "pattern": "^[0-9]{1,5}$"
+      },
+      "overlayToken": {
+        "type": "string",
+        "title": "浏览器源令牌",
+        "x-order": 50,
+        "default": "chain",
+        "description": "写入浏览器源 URL，避免其他本机页面读取状态",
+        "minLength": 1
+      },
+      "targetTitle": {
+        "type": "string",
+        "title": "目标窗口",
+        "x-order": 60,
+        "default": "",
+        "description": "窗口形态使用；仅在目标为前台时显示覆盖层，普通键鼠直通；启动插件后点击“扫描”选择目标窗口",
+        "x-optionsCommand": "scan-windows"
+      }
+    }
+  },
+  "configReloadCommand": "reload-config",
+  "actions": [
+    {
+      "id": "resume",
+      "label": "继续本轮",
+      "description": "解除紧急隐藏并恢复覆盖层"
+    },
+    {
+      "id": "end",
+      "label": "结束本轮",
+      "description": "清零次数、释放输入并隐藏覆盖层",
+      "confirm": true
+    }
+  ],
+  "status": {
+    "fields": [
+      {"key": "count", "label": "剩余次数"},
+      {"key": "locked", "label": "输入状态", "values": {"true": "锁定", "false": "放行"}},
+      {"key": "hidden", "label": "覆盖层", "values": {"true": "隐藏", "false": "显示"}},
+      {"key": "overlay", "label": "原生层诊断"},
+      {"key": "input", "label": "输入钩子"}
+    ]
+  },
+  "editableFiles": [
+    {
+      "path": "rules.json",
+      "label": "次数规则",
+      "description": "JSON 规则数组",
+      "reloadCommand": "reload-rules"
+    }
+  ],
+  "lifecycle": {"uninstallCleanup": []}
+}

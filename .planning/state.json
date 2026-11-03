@@ -1,0 +1,28 @@
+{
+  "contract": "1.0.0",
+  "flavor": "core",
+  "milestone": null,
+  "phases": [
+    {
+      "number": "1",
+      "name": "能力底座",
+      "status": "complete"
+    },
+    {
+      "number": "2",
+      "name": "锁链插件",
+      "status": "complete"
+    },
+    {
+      "number": "3",
+      "name": "真实直播接入与联调",
+      "status": "pending"
+    }
+  ],
+  "next": {
+    "command": "$gsd-progress --next",
+    "label": "Advance to the next step (plan phase 3)",
+    "reason": "Phase 3 of 3 — needs a plan"
+  },
+  "updated_at": "2026-11-03T04:38:03.739Z"
+}
