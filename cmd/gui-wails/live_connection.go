@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"lockchain-base/internal/events"
 	"lockchain-base/internal/live"
 )
 
@@ -57,6 +58,9 @@ func (a *App) ConnectLive(room string) (LiveConnectionView, error) {
 		Cookies:    cookies,
 		OnState: func(status live.ConnectionStatus) {
 			a.onLiveState(generation, status)
+		},
+		OnEvent: func(event events.Event) {
+			a.dispatchLiveEvent(generation, event)
 		},
 	})
 	if err != nil {

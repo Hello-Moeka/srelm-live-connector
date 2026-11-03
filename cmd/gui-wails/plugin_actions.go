@@ -577,39 +577,21 @@ func (a *App) SendSimulator(kind, text string) (SimulationResult, error) {
 	event := events.NewSim(kind, fmt.Sprintf("gui-%s-%d", kind, time.Now().UnixNano()), text)
 	switch kind {
 	case "gift":
-		event.Data = map[string]any{"giftName": "gift1", "price": 1.0}
+		event.Data = map[string]any{"giftName": "gift1", "price": 1.0, "num": 1.0}
 	case "guard":
-		event.Data = map[string]any{"guard": "guard"}
+		event.Data = map[string]any{"guard_level": 3.0, "num": 1.0}
 	case "superchat":
 		event.Data = map[string]any{"price": 30.0}
+	case "interact":
+		event.Data = map[string]any{"msg_type": 1.0}
 	}
 	if err := events.Validate(event); err != nil {
 		return SimulationResult{Snapshot: a.snapshot()}, fmt.Errorf("事件校验失败：%w", err)
 	}
 
-	a.mu.RLock()
-	type target struct {
-		name    string
-		running *plugin.Running
-	}
-	targetsToSend := make([]target, 0, len(a.runnings))
-	for name, running := range a.runnings {
-		manifest, ok := a.manifests[name]
-		if !ok || running == nil || running.Crashed() || !subscribes(manifest.Subscribe, kind) {
-			continue
-		}
-		targetsToSend = append(targetsToSend, target{name: name, running: running})
-	}
-	a.mu.RUnlock()
-
-	sort.Slice(targetsToSend, func(i, j int) bool { return targetsToSend[i].name < targetsToSend[j].name })
-	targets := make([]string, 0, len(targetsToSend))
-	for _, item := range targetsToSend {
-		if err := item.running.SendEvent(event); err != nil {
-			a.appendLog("发送给 " + item.name + " 失败：" + err.Error())
-			continue
-		}
-		targets = append(targets, item.name)
+	targets, failures := a.dispatchEventToPlugins(event)
+	for _, failure := range failures {
+		a.appendLog("发送给 " + failure.plugin + " 失败：" + failure.category)
 	}
 	message := fmt.Sprintf("模拟%s已发送给 %d 个插件", simKindLabel(kind), len(targets))
 	if len(targets) > 0 {

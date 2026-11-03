@@ -46,6 +46,62 @@ func TestRunningDispatchesActionWithMessageID(t *testing.T) {
 	}
 }
 
+func TestRunningSendEventPreservesMinimalNormalizedPayload(t *testing.T) {
+	reader, writer := io.Pipe()
+	running := &Running{Stdin: writer}
+	event := events.Event{
+		ID:     "gift-test",
+		Kind:   "gift",
+		Source: "bilibili",
+		TS:     "2026-11-03T00:00:00Z",
+		Room:   "123456",
+		User:   &events.User{UID: 10001, Uname: "测试用户"},
+		Text:   "小心心",
+		Data: map[string]any{
+			"giftName": "小心心",
+			"num":      1.0,
+			"price":    1.0,
+		},
+	}
+	go func() {
+		if err := running.SendEvent(event); err != nil {
+			t.Errorf("SendEvent() error = %v", err)
+		}
+		_ = writer.Close()
+	}()
+
+	scanner := bufio.NewScanner(reader)
+	if !scanner.Scan() {
+		t.Fatalf("no IPC event written: %v", scanner.Err())
+	}
+	message, err := ipc.DecodeLine(scanner.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if message.Type != "event" {
+		t.Fatalf("message type = %q, want event", message.Type)
+	}
+	var got events.Event
+	if err := json.Unmarshal(message.Payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Kind != "gift" || got.Data["giftName"] != "小心心" {
+		t.Fatalf("unexpected event payload: %+v", got)
+	}
+	if got.User == nil || got.User.UID != 10001 || got.User.Uname != "测试用户" {
+		t.Fatalf("user payload = %#v", got.User)
+	}
+	if _, exists := got.Data["raw"]; exists {
+		t.Fatal("raw packet crossed the plugin boundary")
+	}
+	if _, exists := got.Data["uid"]; exists {
+		t.Fatal("uid must use the standard user field")
+	}
+	if _, exists := got.Data["uname"]; exists {
+		t.Fatal("uname must use the standard user field")
+	}
+}
+
 func TestRunningSerializesConcurrentCommands(t *testing.T) {
 	reader, writer := io.Pipe()
 	running := &Running{Stdin: writer}
