@@ -14,10 +14,14 @@ import (
 	"lockchain-base/internal/plugin"
 )
 
+// baseVersion/basePluginAPIVersion 必须与桌面端（cmd/gui-wails/app.go 的
+// appVersion/pluginAPIVersion）和 contracts/protocol.md 保持一致。
+const basePluginAPIVersion = plugin.CurrentPluginAPIVersion
+
 func main() {
 	dir := flag.String("dir", ".", "工作目录")
-	sim := flag.Bool("sim", false, "跑模拟器剧本")
-	live := flag.Bool("live", false, "连接真实 B站（尚未接入）")
+	sim := flag.Bool("sim", false, "运行事件演练剧本")
+	live := flag.Bool("live", false, "已停用；请使用桌面应用连接 B站")
 	flag.Parse()
 	if *dir == "." {
 		if _, err := os.Stat("config.json"); err != nil {
@@ -36,19 +40,39 @@ func main() {
 			os.Exit(2)
 		}
 		src := flag.Arg(1)
-		cfg0, _ := config.Load(filepath.Join(*dir, "config.json"))
+		cfg0, loadErr := config.Load(filepath.Join(*dir, "config.json"))
+		if os.IsNotExist(loadErr) {
+			cfg0 = config.Default()
+		} else if loadErr != nil {
+			fmt.Fprintln(os.Stderr, "配置加载失败：", loadErr)
+			os.Exit(2)
+		}
 		var m plugin.Manifest
 		var err error
+		importPluginsDir := resolvePluginsDir(*dir)
+		if isRootDir(importPluginsDir) {
+			fmt.Fprintln(os.Stderr, "插件目录不能是文件系统根目录")
+			os.Exit(2)
+		}
 		if strings.HasSuffix(strings.ToLower(src), ".zip") {
-			m, err = plugin.ImportZip(src, resolvePluginsDir(*dir, cfg0.PluginsDir))
+			m, err = plugin.ImportZip(src, importPluginsDir)
 		} else {
-			m, err = plugin.ImportDir(src, resolvePluginsDir(*dir, cfg0.PluginsDir))
+			m, err = plugin.ImportDir(src, importPluginsDir)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "导入失败：", err)
 			os.Exit(1)
 		}
+		if cfg0.Enabled == nil {
+			cfg0.Enabled = map[string]bool{}
+		}
+		cfg0.Enabled[m.Name] = false
+		if err := config.Save(filepath.Join(*dir, "config.json"), cfg0); err != nil {
+			fmt.Fprintln(os.Stderr, "插件已导入，但无法保存停用状态：", err)
+			os.Exit(1)
+		}
 		fmt.Printf("已导入插件 %s %s\n", m.Name, m.Version)
+		fmt.Println("插件默认停用，请确认来源后在桌面应用中手动启用")
 		return
 	}
 
@@ -62,13 +86,23 @@ func main() {
 	}
 	cfgPath := filepath.Join(*dir, "config.json")
 	cfg, err := config.Load(cfgPath)
-	if err != nil {
-		cfg = config.Default(*dir)
+	if os.IsNotExist(err) {
+		cfg = config.Default()
+	} else if err != nil {
+		fmt.Fprintln(os.Stderr, "配置加载失败：", err)
+		os.Exit(2)
 	}
-	mans, errs := plugin.Discover(resolvePluginsDir(*dir, cfg.PluginsDir), cfg.Enabled)
+	runPluginsDir := resolvePluginsDir(*dir)
+	if isRootDir(runPluginsDir) {
+		fmt.Fprintln(os.Stderr, "插件目录不能是文件系统根目录")
+		os.Exit(2)
+	}
+	mans, errs := plugin.Discover(runPluginsDir, cfg.Enabled)
 	for _, e := range errs {
-		fmt.Fprintln(os.Stderr, "插件清单错误：", e)
+		fmt.Fprintln(os.Stderr, "插件信息读取异常：", e)
 	}
+	// 与桌面端一致：只启动声明当前插件契约版本的插件。
+	mans = filterCurrentContract(mans)
 	fmt.Printf("发现插件 %d 个\n", len(mans))
 	var runnings []*plugin.Running
 	defer func() {
@@ -86,7 +120,7 @@ func main() {
 		runnings = append(runnings, r)
 	}
 	if *sim {
-		fmt.Println("模拟器：发送 10 条混合事件")
+		fmt.Println("事件演练：发送 10 条混合事件")
 		for _, e := range simScript() {
 			if err := events.Validate(e); err != nil {
 				fmt.Fprintln(os.Stderr, "事件校验失败：", err)
@@ -108,14 +142,33 @@ func main() {
 	<-ch
 }
 
-func resolvePluginsDir(baseDir, pluginsDir string) string {
-	if pluginsDir == "" {
-		pluginsDir = "plugins"
+func resolvePluginsDir(baseDir string) string {
+	return filepath.Join(baseDir, "plugins")
+}
+
+// isRootDir 判断是否为文件系统根目录，根目录禁止作为插件目录。
+func isRootDir(dir string) bool {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return false
 	}
-	if filepath.IsAbs(pluginsDir) {
-		return filepath.Clean(pluginsDir)
+	clean := filepath.Clean(abs)
+	vol := filepath.VolumeName(clean)
+	rest := clean[len(vol):]
+	return rest == "" || rest == string(os.PathSeparator)
+}
+
+// filterCurrentContract 与桌面端保持一致：接口版本不一致的插件不启动。
+func filterCurrentContract(mans []plugin.Manifest) []plugin.Manifest {
+	current := make([]plugin.Manifest, 0, len(mans))
+	for _, m := range mans {
+		if err := plugin.ValidateContract(m, basePluginAPIVersion, events.SchemaVersion); err != nil {
+			fmt.Fprintln(os.Stderr, "插件已跳过：", err)
+			continue
+		}
+		current = append(current, m)
 	}
-	return filepath.Join(baseDir, pluginsDir)
+	return current
 }
 
 func subscribes(items []string, kind string) bool {

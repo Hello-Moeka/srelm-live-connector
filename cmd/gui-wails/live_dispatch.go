@@ -54,6 +54,78 @@ func (a *App) dispatchEventToPlugins(event events.Event) ([]string, []pluginDisp
 	return targets, failures
 }
 
+func (a *App) startEventDispatcher() {
+	a.dispatchStart.Do(func() {
+		if a.dispatchQueue == nil {
+			a.dispatchQueue = make(chan events.Event, 256)
+		}
+		if a.dispatchStop == nil {
+			a.dispatchStop = make(chan struct{})
+		}
+		if a.dispatchDone == nil {
+			a.dispatchDone = make(chan struct{})
+		}
+		a.dispatchActive.Store(true)
+		go func() {
+			defer func() {
+				a.dispatchActive.Store(false)
+				close(a.dispatchDone)
+			}()
+			for {
+				select {
+				case event := <-a.dispatchQueue:
+					a.dispatchAndLog(event)
+				case <-a.dispatchStop:
+					return
+				}
+			}
+		}()
+	})
+}
+
+func (a *App) stopEventDispatcher() {
+	if !a.dispatchActive.Load() {
+		return
+	}
+	a.dispatchStopOnce.Do(func() {
+		if a.dispatchStop != nil {
+			close(a.dispatchStop)
+		}
+		if a.dispatchDone != nil {
+			select {
+			case <-a.dispatchDone:
+			case <-time.After(2 * time.Second):
+			}
+		}
+	})
+}
+
+func (a *App) enqueueDispatch(event events.Event) {
+	if a.dispatchQueue == nil {
+		a.dispatchAndLog(event)
+		return
+	}
+	select {
+	case <-a.dispatchStop:
+		return
+	case a.dispatchQueue <- event:
+	default:
+		a.appendLog("直播事件 " + event.Kind + " 分发队列已满，已丢弃")
+	}
+}
+
+func (a *App) dispatchAndLog(event events.Event) {
+	_, failures := a.dispatchEventToPlugins(event)
+	for _, failure := range failures {
+		a.appendLog(fmt.Sprintf(
+			"直播事件 %s 分发失败：%s（%s）",
+			event.ID,
+			failure.plugin,
+			failure.category,
+		))
+	}
+}
+
 func (a *App) dispatchLiveEvent(generation uint64, event events.Event) {
 	configuredRoom := a.savedLiveRoom()
 	a.liveMu.Lock()
@@ -79,19 +151,11 @@ func (a *App) dispatchLiveEvent(generation uint64, event events.Event) {
 		}
 	}
 	view := a.liveConnectionViewLocked(configuredRoom)
-	_, failures := a.dispatchEventToPlugins(event)
 	a.liveMu.Unlock()
 
+	a.enqueueDispatch(event)
 	if businessEvent {
 		a.emit("live:state", view)
-	}
-	for _, failure := range failures {
-		a.appendLog(fmt.Sprintf(
-			"直播事件 %s 分发失败：%s（%s）",
-			event.ID,
-			failure.plugin,
-			failure.category,
-		))
 	}
 }
 

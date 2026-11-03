@@ -2,13 +2,17 @@
 
 UTF-8，一行一条 JSON，单行上限 1 MiB，必须刷新输出。所有请求和响应都携带 `id`，用于关联操作及其结果。
 
+当前底座版本：`1.2.4`。传输协议版本仍为 `protocol=1`，归一化事件 `schemaVersion=1`，插件 API 版本为 `1`。
+
 ## 底座 -> 插件
 
 握手：
 
 ```json
-{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.0","protocol":1}}
+{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.2.4","protocol":1}}
 ```
+
+`hello` 只声明底座版本与传输协议版本。插件是否可以运行，由 `plugin.json` 中的 `pluginApiVersion`、`eventSchemaVersion` 是否与当前契约完全一致决定，详见 `contracts/plugin.schema.json`。这两个字段必须显式声明；缺失、其他值或已移除字段都会被拒绝。
 
 事件：
 
@@ -37,6 +41,15 @@ UTF-8，一行一条 JSON，单行上限 1 MiB，必须刷新输出。所有请�
 {"v":1,"type":"command","id":"scan-windows","payload":{"cmd":"scan-windows"}}
 ```
 
+事件规则命令：
+
+```json
+{"v":1,"type":"command","id":"event-rules:apply","payload":{"cmd":"reload-rules"}}
+{"v":1,"type":"command","id":"event-rules:test","payload":{"cmd":"test-rules","rule":{"id":"gift-1","title":"人气票","enabled":true,"event":"gift","userFilter":{"enabled":false},"match":{"giftName":"人气票","minQuantity":1},"action":{"type":"add","value":10,"allowNegative":false}},"input":{"giftName":"人气票","quantity":10,"current":0}}}
+```
+
+插件必须在相同 `id` 的 `action` 中返回应用结果或测试结果。测试命令只能计算结果，不得修改真实插件状态。
+
 心跳和退出：
 
 ```json
@@ -44,12 +57,37 @@ UTF-8，一行一条 JSON，单行上限 1 MiB，必须刷新输出。所有请�
 {"v":1,"type":"shutdown","id":"bye"}
 ```
 
+### 写入队列与健康检查
+
+底座与每个插件之间使用独立的异步有界写入队列：
+
+- 每个插件的队列容量默认为 `128` 条消息。
+- 队列已满时，入队最多等待 `5` 秒；超时后该条事件会被丢弃并计入运行统计，不会阻塞直播事件或其他插件。
+- 单次写入插件 stdin 的超时上限为 `5` 秒。
+- 同一插件的所有消息经同一队列串行写入，保证事件到达顺序与分发顺序一致。插件不需要处理并发行，只需要保证逐行读取、逐行解析。
+- 底座默认每 `10` 秒向已启动的插件发送一次 `ping`。插件必须返回相同 `id` 的 `pong`。
+- 超过 `30` 秒没有收到任何 `pong`（约连续 `3` 次 ping 无应答）时，底座判定该插件失联并进行隔离，界面中的运行统计会显示心跳失败次数。插件进程本身的存活状态、发送数量、丢弃数量、队列深度和平均写入延迟，都可以在插件页的运行统计中查看。
+
+### 运行环境与数据目录
+
+插件子进程的环境变量经过过滤，只继承定位系统与解释器所需的变量，例如 `PATH`、`SYSTEMROOT`、`TEMP`、`LOCALAPPDATA` 等。`BILI_*`、`SRELM_*` 以及名称中含有 `TOKEN`、`SECRET`、`PASSWORD`、`COOKIE` 的变量不会被继承。登录会话、Cookie 与弹幕认证 token 不会通过环境变量、事件或插件配置发送给插件。
+
+当前插件仍与底座运行在同一 Windows 用户下，不是文件系统沙箱。恶意插件可以尝试直接读取该用户的本地数据文件；底座只应安装可信插件。真正的同用户凭据隔离需要独立安全主体、AppContainer 或专用凭据代理。
+
+底座在启动插件时显式传入一个变量：
+
+```text
+SRELM_PLUGIN_DATA_DIR=<程序目录>/plugin-data/<插件名>
+```
+
+该目录在启动前创建，是插件唯一可写的运行时数据位置。插件应当把配置、缓存和运行时文件写在这里，不要写入插件安装目录。安装目录用于存放插件代码与清单，可能位于程序目录并需要保留为只读使用。
+
 ## 插件 -> 底座
 
 就绪：
 
 ```json
-{"v":1,"type":"ready","id":"r1","payload":{"plugin":"chain","version":"1.0.0"}}
+{"v":1,"type":"ready","id":"r1","payload":{"plugin":"Srelm锁链整蛊","version":"1.0.0"}}
 ```
 
 状态和普通动作：
@@ -71,9 +109,11 @@ UTF-8，一行一条 JSON，单行上限 1 MiB，必须刷新输出。所有请�
 {"v":1,"type":"pong","id":"ping-1"}
 ```
 
+`pong` 必须原样返回 `ping` 的 `id`，用于底座更新该插件的最近心跳时间。
+
 ## 生命周期
 
 - 插件启动后 5 秒内必须发送 `ready`，超时判启动失败。
 - 插件崩溃时底座隔离该进程，不退出其他插件。
-- 底座发给同一插件的并发消息必须串行写成完整 JSON 行。
-- `shutdown` 后 2 秒仍未退出时，底座可以终止插件进程。
+- 底座发给同一插件的并发消息必须串行写成完整 JSON 行，插件按行读取即可。
+- 底座使用 Windows Job Object 管理整棵插件进程树。发送 `shutdown` 后 2 秒仍未退出时，底座终止该插件及其派生的子进程；停止插件或退出底座时同样结束整棵树，不残留子进程。

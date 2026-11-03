@@ -912,6 +912,7 @@ tr:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 20px;
+  flex-wrap: wrap;
   padding: 14px 18px;
   border-bottom: 1px solid var(--line);
   background: var(--surface-soft);
@@ -937,6 +938,7 @@ tr:focus-visible {
   display: inline-flex;
   min-height: 24px;
   align-items: center;
+  gap: 6px;
   padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -944,6 +946,18 @@ tr:focus-visible {
   color: var(--ink-soft);
   font-size: 10px;
   white-space: nowrap;
+}
+
+.panel-tag.dirty {
+  border-color: #e5d3ad;
+  background: var(--amber-soft);
+  color: #80521b;
+}
+
+.panel-tag.synced {
+  border-color: #b8ddd3;
+  background: var(--teal-soft);
+  color: #11695f;
 }
 
 .form-grid {
@@ -1117,6 +1131,14 @@ tr:focus-visible {
   color: var(--teal);
 }
 
+.inline-status.dirty {
+  color: #80521b;
+}
+
+.inline-status.dirty svg {
+  color: var(--amber);
+}
+
 .button {
   display: inline-flex;
   min-height: 34px;
@@ -1284,6 +1306,7 @@ tr:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 18px;
+  flex-wrap: wrap;
   padding: 10px 14px;
   border-bottom: 1px solid var(--line);
   background: var(--surface-soft);
@@ -1310,6 +1333,7 @@ tr:focus-visible {
   display: flex;
   align-items: center;
   gap: 7px;
+  flex-wrap: wrap;
 }
 
 .plugin-table-wrap {
@@ -1322,7 +1346,7 @@ tr:focus-visible {
 
 .plugin-table {
   width: 100%;
-  min-width: 760px;
+  min-width: 720px;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -1559,6 +1583,7 @@ tr:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 18px;
+  flex-wrap: wrap;
   padding: 10px 14px;
   border-top: 1px solid var(--line);
   background: #fbfcfd;
@@ -1634,6 +1659,7 @@ tr:focus-visible {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .detail-title-row h2 {
@@ -1803,6 +1829,64 @@ tr:focus-visible {
   border-bottom: 1px solid #edf1f4;
 }
 
+.runtime-stats-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.secret-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.secret-control input {
+  flex: 1;
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border: 1px solid #d8e0e8;
+  border-radius: 8px;
+  background: #fff;
+  color: #526274;
+  cursor: pointer;
+}
+
+.icon-button:hover {
+  border-color: #9eb5c9;
+  color: #163c4a;
+}
+
+.json-config-field {
+  display: grid;
+  gap: 6px;
+}
+
+.json-config-editor {
+  min-height: 150px;
+  resize: vertical;
+}
+
+.json-config-editor.invalid {
+  border-color: #d35b5b;
+}
+
+.field-error {
+  color: #b63c3c;
+}
+
+@media (max-width: 900px) {
+  .runtime-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .config-field:last-child {
   border-bottom: 0;
 }
@@ -1810,19 +1894,14 @@ tr:focus-visible {
 .config-label {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 10px;
   min-height: 36px;
 }
 
-.field-key {
-  color: #98a5b0;
-  font-family: "Cascadia Mono", "Consolas", monospace;
-  font-size: 9px;
-}
-
 .config-field > small,
-.config-field > .scan-result {
+.config-field > .scan-result,
+.browser-source-card {
   grid-column: 2;
 }
 
@@ -1841,9 +1920,138 @@ tr:focus-visible {
   gap: 7px;
 }
 
+.key-capture-control {
+  display: flex;
+  min-width: 0;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.key-capture-button {
+  display: flex;
+  min-width: 0;
+  min-height: 42px;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--ink-soft);
+  text-align: left;
+}
+
+.key-capture-button:hover {
+  border-color: #9eabb8;
+  background: #f8fafb;
+}
+
+.key-capture-button.capturing {
+  border-color: var(--teal);
+  background: var(--teal-soft);
+  color: var(--teal-dark);
+  box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.09);
+}
+
+.key-capture-button > svg {
+  flex: 0 0 auto;
+  color: var(--teal);
+}
+
+.key-capture-button > span {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.key-capture-button strong {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.key-capture-button small {
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.35;
+}
+
+.key-capture-button.capturing strong {
+  color: var(--teal-dark);
+}
+
+.key-capture-cancel {
+  flex: 0 0 auto;
+  min-height: 42px;
+}
+
 .scan-control input {
   min-width: 0;
   flex: 1;
+}
+
+.browser-source-card {
+  display: grid;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid #cfe0df;
+  border-radius: 7px;
+  background: #f4faf8;
+}
+
+.browser-source-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #176d62;
+}
+
+.browser-source-heading > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.browser-source-heading strong {
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.browser-source-heading span {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.browser-source-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.browser-source-row code {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  padding: 9px 10px;
+  border: 1px solid #d7e4e2;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #24404a;
+  font-family: "Cascadia Mono", "Consolas", monospace;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-source-row .button {
+  flex: 0 0 auto;
 }
 
 .inline-alert {
@@ -2212,12 +2420,20 @@ tr:focus-visible {
   line-height: 1.65;
 }
 
+.close-dialog {
+  width: min(540px, 100%);
+}
+
 .confirm-actions {
   display: flex;
   grid-column: 1 / -1;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 7px;
+}
+
+.close-actions {
+  flex-wrap: wrap;
 }
 
 .startup-screen {
@@ -2308,4 +2524,18 @@ tr:focus-visible {
   .status-item:nth-child(4) {
     border-top: 1px solid var(--line);
   }
+}
+
+/* 插件详情“事件规则”tab：未应用改动提示点 */
+.detail-tabs button {
+  position: relative;
+}
+
+.tab-dirty-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--amber);
 }

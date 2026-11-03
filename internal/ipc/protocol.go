@@ -2,6 +2,7 @@ package ipc
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -48,18 +49,77 @@ func DecodeLine(line []byte) (Message, error) {
 }
 
 func ScanLines(r io.Reader, fn func(Message) error) error {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64*1024), MaxLineBytes)
-	for sc.Scan() {
-		m, err := DecodeLine(sc.Bytes())
-		if err != nil {
-			return err
+	return ScanLinesRecovering(r, fn, nil)
+}
+
+// ScanLinesRecovering reads newline-delimited IPC messages and never lets a
+// single malformed line terminate the stream. Bad lines are reported through
+// onBadLine (which may be nil to silently skip them) and the scan continues
+// with the next line. Only I/O errors and errors returned by fn stop the scan.
+//
+// Unlike bufio.Scanner, this reader has no silent stall on over-long lines:
+// lines beyond MaxLineBytes are discarded and reported as bad lines instead
+// of aborting the whole stream.
+func ScanLinesRecovering(r io.Reader, fn func(Message) error, onBadLine func(line []byte, err error)) error {
+	reader := bufio.NewReaderSize(r, 64*1024)
+	for {
+		raw, tooLong, err := readLineBounded(reader)
+		if len(raw) > 0 {
+			line := bytes.TrimRight(raw, "\r\n")
+			if len(bytes.TrimSpace(line)) == 0 {
+				// Blank heartbeat lines carry no message; skip without noise.
+				if len(raw) > 0 && err == nil {
+					continue
+				}
+			} else if tooLong {
+				reportBadLine(onBadLine, nil, fmt.Errorf("line too long: exceeds %d bytes", MaxLineBytes))
+			} else if m, derr := DecodeLine(line); derr != nil {
+				reportBadLine(onBadLine, line, derr)
+			} else if ferr := fn(m); ferr != nil {
+				return ferr
+			}
+		} else if tooLong {
+			reportBadLine(onBadLine, nil, fmt.Errorf("line too long: exceeds %d bytes", MaxLineBytes))
 		}
-		if err := fn(m); err != nil {
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
 			return err
 		}
 	}
-	return sc.Err()
+}
+
+func readLineBounded(reader *bufio.Reader) ([]byte, bool, error) {
+	line := make([]byte, 0, 4096)
+	tooLong := false
+	for {
+		fragment, err := reader.ReadSlice('\n')
+		if !tooLong && len(fragment) > 0 {
+			if len(line)+len(fragment) > MaxLineBytes {
+				tooLong = true
+				line = nil
+			} else {
+				line = append(line, fragment...)
+			}
+		}
+		switch err {
+		case nil:
+			return line, tooLong, nil
+		case bufio.ErrBufferFull:
+			continue
+		default:
+			return line, tooLong, err
+		}
+	}
+}
+
+func reportBadLine(onBadLine func(line []byte, err error), line []byte, err error) {
+	if onBadLine == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	onBadLine(line, err)
 }
 
 func MustPayload(v any) json.RawMessage {

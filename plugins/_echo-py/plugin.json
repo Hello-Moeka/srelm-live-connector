@@ -1,6 +1,8 @@
 {
   "name": "_echo-py",
   "version": "1.0.0",
+  "pluginApiVersion": 1,
+  "eventSchemaVersion": 1,
   "entry": {"command": ["python", "echo.py"]},
   "subscribe": ["danmu", "gift", "guard", "superchat", "interact", "system"],
   "permissions": {},

@@ -1,15 +1,37 @@
-.gocache/
-.npm-cache/
-dist/
-config.local.json
-*.log
-__pycache__/
-.gopath/
+# Go and Node.js caches
+.gocache*/
 .gomodcache/
-.planning/milestone.lock
+.gopath/
+.npm-cache/
+node_modules/
+__pycache__/
+
+# Local build and release outputs
+dist/
+cmd/gui-wails/build/bin/
+cmd/gui-wails/frontend/dist/
+plugins/**/*.exe
+*.syso
+/gui.exe
+
+# Portable runtime data
+/cmd/gui-wails/config.json
+config.local.json
+config.json.bak
+session.dat
+plugin-data/
+logs/
 rules.json
-plugins/_echo-go/echo-go.exe
-plugins/chain/chain.exe
-plugins/chain/rsrc.syso
-plugins/chain/status.json
-cmd/gui/rsrc.syso
+status.json
+*.log
+
+# Internal temporary diagnostics
+.planning/milestone.lock
+.planning/debug/*.png
+.planning/debug/gui-live-frames.json
+
+# Editor and OS metadata
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

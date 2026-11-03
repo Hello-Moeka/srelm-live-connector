@@ -26,7 +26,14 @@ func main() {
 		BackgroundColour:                 &options.RGBA{R: 244, G: 246, B: 248, A: 1},
 		OnStartup:                        app.startup,
 		OnShutdown:                       app.shutdown,
+		OnBeforeClose:                    app.onBeforeClose,
 		EnableFraudulentWebsiteDetection: false,
+		SingleInstanceLock: &options.SingleInstanceLock{
+			UniqueId: singleInstanceID(),
+			OnSecondInstanceLaunch: func(options.SecondInstanceData) {
+				app.showWindow()
+			},
+		},
 		Bind: []interface{}{
 			app,
 		},
@@ -35,4 +42,8 @@ func main() {
 	if err != nil {
 		println("Error:", err.Error())
 	}
+}
+
+func singleInstanceID() string {
+	return "SrelmBilibiliConnector"
 }

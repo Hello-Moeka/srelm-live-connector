@@ -53,3 +53,10 @@ func (s *SessionStore) Load() (StoredSession, error) {
 func (s *SessionStore) Delete() error {
 	return nil
 }
+
+func (s *SessionStore) QuarantineCorrupt() (string, error) {
+	if s == nil || s.Path == "" {
+		return "", errors.New("session path is empty")
+	}
+	return quarantineSessionFile(s.Path)
+}

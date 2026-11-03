@@ -1,3 +1,224 @@
+export namespace eventrules {
+
+	export class Action {
+	    type: string;
+	    value?: number;
+	    allowNegative: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new Action(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.type = source["type"];
+	        this.value = source["value"];
+	        this.allowNegative = source["allowNegative"];
+	    }
+	}
+	export class ConditionResult {
+	    label: string;
+	    passed: boolean;
+	    detail?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ConditionResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.passed = source["passed"];
+	        this.detail = source["detail"];
+	    }
+	}
+	export class Match {
+	    text?: string;
+	    textMode?: string;
+	    giftName?: string;
+	    minQuantity?: number;
+	    guardLevel?: number;
+	    minAmount?: number;
+	    interactType?: number;
+
+	    static createFrom(source: any = {}) {
+	        return new Match(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.text = source["text"];
+	        this.textMode = source["textMode"];
+	        this.giftName = source["giftName"];
+	        this.minQuantity = source["minQuantity"];
+	        this.guardLevel = source["guardLevel"];
+	        this.minAmount = source["minAmount"];
+	        this.interactType = source["interactType"];
+	    }
+	}
+	export class UserFilter {
+	    enabled: boolean;
+	    uids?: number[];
+
+	    static createFrom(source: any = {}) {
+	        return new UserFilter(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.uids = source["uids"];
+	    }
+	}
+	export class Rule {
+	    id: string;
+	    title: string;
+	    enabled: boolean;
+	    event: string;
+	    userFilter: UserFilter;
+	    match: Match;
+	    action: Action;
+
+	    static createFrom(source: any = {}) {
+	        return new Rule(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.enabled = source["enabled"];
+	        this.event = source["event"];
+	        this.userFilter = this.convertValues(source["userFilter"], UserFilter);
+	        this.match = this.convertValues(source["match"], Match);
+	        this.action = this.convertValues(source["action"], Action);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class Document {
+	    schemaVersion: number;
+	    rules: Rule[];
+
+	    static createFrom(source: any = {}) {
+	        return new Document(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.schemaVersion = source["schemaVersion"];
+	        this.rules = this.convertValues(source["rules"], Rule);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+
+	export class TestInput {
+	    uid: number;
+	    uname?: string;
+	    text?: string;
+	    giftName?: string;
+	    blindGiftName?: string;
+	    quantity?: number;
+	    guardLevel?: number;
+	    amount?: number;
+	    interactType?: number;
+	    current?: number;
+
+	    static createFrom(source: any = {}) {
+	        return new TestInput(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.uid = source["uid"];
+	        this.uname = source["uname"];
+	        this.text = source["text"];
+	        this.giftName = source["giftName"];
+	        this.blindGiftName = source["blindGiftName"];
+	        this.quantity = source["quantity"];
+	        this.guardLevel = source["guardLevel"];
+	        this.amount = source["amount"];
+	        this.interactType = source["interactType"];
+	        this.current = source["current"];
+	    }
+	}
+	export class TestResult {
+	    matched: boolean;
+	    conditions: ConditionResult[];
+	    valueBefore: number;
+	    valueAfter: number;
+	    delta: number;
+	    multiplier: number;
+
+	    static createFrom(source: any = {}) {
+	        return new TestResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.matched = source["matched"];
+	        this.conditions = this.convertValues(source["conditions"], ConditionResult);
+	        this.valueBefore = source["valueBefore"];
+	        this.valueAfter = source["valueAfter"];
+	        this.delta = source["delta"];
+	        this.multiplier = source["multiplier"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
 export namespace live {
 
 	export class AuthView {
@@ -40,6 +261,56 @@ export namespace main {
 	        this.name = source["name"];
 	        this.version = source["version"];
 	    }
+	}
+	export class EventRuleEditorView {
+	    available: boolean;
+	    path: string;
+	    resultTitle: string;
+	    resultUnit: string;
+	    defaultValue: number;
+	    applied: eventrules.Document;
+	    draft: eventrules.Document;
+	    dirty: boolean;
+	    errors: string[];
+	    warnings: string[];
+	    draftSavedAt: string;
+
+	    static createFrom(source: any = {}) {
+	        return new EventRuleEditorView(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.available = source["available"];
+	        this.path = source["path"];
+	        this.resultTitle = source["resultTitle"];
+	        this.resultUnit = source["resultUnit"];
+	        this.defaultValue = source["defaultValue"];
+	        this.applied = this.convertValues(source["applied"], eventrules.Document);
+	        this.draft = this.convertValues(source["draft"], eventrules.Document);
+	        this.dirty = source["dirty"];
+	        this.errors = source["errors"];
+	        this.warnings = source["warnings"];
+	        this.draftSavedAt = source["draftSavedAt"];
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class LiveEventView {
 	    schemaVersion: number;
@@ -202,8 +473,39 @@ export namespace main {
 	        this.error = source["error"];
 	    }
 	}
+	export class PluginRuntimeStats {
+	    eventsSent: number;
+	    eventsDropped: number;
+	    queueDepth: number;
+	    queueCapacity: number;
+	    avgWriteLatencyMs: number;
+	    lastHeartbeatAt: string;
+	    heartbeatFailures: number;
+	    heartbeatsSent: number;
+	    heartbeatsAcked: number;
+	    restartCount: number;
+
+	    static createFrom(source: any = {}) {
+	        return new PluginRuntimeStats(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.eventsSent = source["eventsSent"];
+	        this.eventsDropped = source["eventsDropped"];
+	        this.queueDepth = source["queueDepth"];
+	        this.queueCapacity = source["queueCapacity"];
+	        this.avgWriteLatencyMs = source["avgWriteLatencyMs"];
+	        this.lastHeartbeatAt = source["lastHeartbeatAt"];
+	        this.heartbeatFailures = source["heartbeatFailures"];
+	        this.heartbeatsSent = source["heartbeatsSent"];
+	        this.heartbeatsAcked = source["heartbeatsAcked"];
+	        this.restartCount = source["restartCount"];
+	    }
+	}
 	export class PluginView {
 	    name: string;
+	    displayName: string;
 	    version: string;
 	    enabled: boolean;
 	    running: boolean;
@@ -216,6 +518,7 @@ export namespace main {
 	    statusFields: plugin.StatusField[];
 	    editableFiles: plugin.EditableFile[];
 	    state: Record<string, any>;
+	    stats: PluginRuntimeStats;
 
 	    static createFrom(source: any = {}) {
 	        return new PluginView(source);
@@ -224,6 +527,7 @@ export namespace main {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
+	        this.displayName = source["displayName"];
 	        this.version = source["version"];
 	        this.enabled = source["enabled"];
 	        this.running = source["running"];
@@ -236,6 +540,7 @@ export namespace main {
 	        this.statusFields = this.convertValues(source["statusFields"], plugin.StatusField);
 	        this.editableFiles = this.convertValues(source["editableFiles"], plugin.EditableFile);
 	        this.state = source["state"];
+	        this.stats = this.convertValues(source["stats"], PluginRuntimeStats);
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -261,6 +566,7 @@ export namespace main {
 	    config: Record<string, any>;
 	    files: PluginFileView[];
 	    configError: string;
+	    eventRules?: EventRuleEditorView;
 
 	    static createFrom(source: any = {}) {
 	        return new PluginDetail(source);
@@ -272,6 +578,7 @@ export namespace main {
 	        this.config = source["config"];
 	        this.files = this.convertValues(source["files"], PluginFileView);
 	        this.configError = source["configError"];
+	        this.eventRules = this.convertValues(source["eventRules"], EventRuleEditorView);
 	    }
 
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -292,6 +599,7 @@ export namespace main {
 		    return a;
 		}
 	}
+
 
 
 	export class Snapshot {
@@ -427,4 +735,3 @@ export namespace plugin {
 	}
 
 }
-

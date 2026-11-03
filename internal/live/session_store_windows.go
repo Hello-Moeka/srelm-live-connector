@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"lockchain-base/internal/appdirs"
 	"lockchain-base/internal/fsutil"
 )
 
@@ -54,12 +56,12 @@ type SessionStore struct {
 }
 
 func DefaultSessionStore() (*SessionStore, error) {
-	base := os.Getenv("LOCALAPPDATA")
-	if base == "" {
-		return nil, fmt.Errorf("LOCALAPPDATA is unavailable")
+	dirs := appdirs.Default()
+	if strings.TrimSpace(dirs.Root) == "" {
+		return nil, fmt.Errorf("user data directory is unavailable")
 	}
 	return &SessionStore{
-		Path: filepath.Join(base, "SrelmB站玩法连接器", "session.dat"),
+		Path: dirs.SessionPath(),
 	}, nil
 }
 
@@ -97,6 +99,9 @@ func (s *SessionStore) Save(session StoredSession) error {
 	}
 	if err := fsutil.WriteFileAtomic(s.Path, payload, 0600); err != nil {
 		return fmt.Errorf("write session: %w", err)
+	}
+	if err := restrictSessionFileToCurrentUser(s.Path); err != nil {
+		return fmt.Errorf("restrict session ACL: %w", err)
 	}
 	return nil
 }
@@ -141,6 +146,45 @@ func (s *SessionStore) Delete() error {
 		return fmt.Errorf("delete session: %w", err)
 	}
 	return nil
+}
+
+func (s *SessionStore) QuarantineCorrupt() (string, error) {
+	if s == nil || s.Path == "" {
+		return "", fmt.Errorf("session path is empty")
+	}
+	quarantined, err := quarantineSessionFile(s.Path)
+	if err != nil {
+		return "", fmt.Errorf("quarantine session: %w", err)
+	}
+	_ = restrictSessionFileToCurrentUser(quarantined)
+	return quarantined, nil
+}
+
+func restrictSessionFileToCurrentUser(path string) error {
+	token := windows.GetCurrentProcessToken()
+	user, err := token.GetTokenUser()
+	if err != nil {
+		return err
+	}
+	sid := user.User.Sid.String()
+	sddl := fmt.Sprintf("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;%s)", sid)
+	descriptor, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		return err
+	}
+	dacl, _, err := descriptor.DACL()
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(
+		path,
+		windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		nil,
+		nil,
+		dacl,
+		nil,
+	)
 }
 
 func protectData(plain []byte) ([]byte, error) {

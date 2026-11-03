@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="360" viewBox="0 0 1200 360"
+     role="img" aria-labelledby="title desc">
+  <title id="title">Srelm B站玩法连接器</title>
+  <desc id="desc">把 B 站直播事件转换成可组合插件能力的 Windows 桌面底座，右侧展示直播事件、插件和覆盖层之间的数据流。</desc>
+
+  <defs>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#183149" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="360" rx="28" fill="#07111f"/>
+  <rect x="1" y="1" width="1198" height="358" rx="27" fill="none" stroke="#20384e" stroke-width="2"/>
+  <path d="M628 34 H1164 V326 H628" fill="url(#grid)" opacity="0.24"/>
+
+  <g id="title-block">
+    <g transform="translate(64 42)">
+      <rect x="0" y="0" width="282" height="34" rx="17" fill="#0d2233" stroke="#285068"/>
+      <circle cx="18" cy="17" r="5" fill="#31d8c3"/>
+      <text x="34" y="23" fill="#9fb6c8"
+            font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="18" letter-spacing="1">BILIBILI LIVE TOOLKIT</text>
+    </g>
+
+    <text x="64" y="132" fill="#f7fafc"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif"
+          font-size="54" font-weight="700">Srelm B站玩法连接器</text>
+    <text x="64" y="180" fill="#c8d5df"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif"
+          font-size="24">把弹幕、礼物、上舰与互动事件，</text>
+    <text x="64" y="216" fill="#f7fafc"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif"
+          font-size="26" font-weight="600">变成可配置、可扩展的插件能力。</text>
+
+    <g transform="translate(64 274)"
+       font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+       font-size="18">
+      <rect x="0" y="0" width="106" height="34" rx="17" fill="#10283a" stroke="#2c5369"/>
+      <text x="53" y="23" text-anchor="middle" fill="#d7e5ee">WINDOWS</text>
+      <rect x="118" y="0" width="152" height="34" rx="17" fill="#10283a" stroke="#2c5369"/>
+      <text x="194" y="23" text-anchor="middle" fill="#d7e5ee">PLUGIN API 1</text>
+      <rect x="282" y="0" width="188" height="34" rx="17" fill="#10283a" stroke="#2c5369"/>
+      <text x="376" y="23" text-anchor="middle" fill="#d7e5ee">EVENT SCHEMA 1</text>
+    </g>
+  </g>
+
+  <g id="live-event-pipeline">
+    <rect x="682" y="38" width="454" height="284" rx="24" fill="#0a1929" stroke="#28445b" stroke-width="2"/>
+    <text x="710" y="74" fill="#8ea7ba"
+          font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+          font-size="18" letter-spacing="1">LIVE EVENT PIPELINE</text>
+
+    <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif">
+      <g id="event-chips">
+        <rect x="710" y="96" width="118" height="40" rx="12" fill="#112b35" stroke="#2b736e"/>
+        <text x="769" y="123" text-anchor="middle" fill="#d9fffa" font-size="20">弹幕</text>
+        <rect x="710" y="150" width="118" height="40" rx="12" fill="#172536" stroke="#4e5c8f"/>
+        <text x="769" y="177" text-anchor="middle" fill="#eef2ff" font-size="20">礼物</text>
+        <rect x="710" y="204" width="118" height="40" rx="12" fill="#251d38" stroke="#74559b"/>
+        <text x="769" y="231" text-anchor="middle" fill="#f5edff" font-size="20">上舰 / SC</text>
+      </g>
+
+      <path d="M828 116 H858 Q868 116 868 126 V180" fill="none" stroke="#31d8c3" stroke-width="3"/>
+      <path d="M828 170 H858 Q868 170 868 180" fill="none" stroke="#6f8eb2" stroke-width="3"/>
+      <path d="M828 224 H858 Q868 224 868 214 V180" fill="none" stroke="#9a6bff" stroke-width="3"/>
+
+      <rect x="868" y="104" width="118" height="152" rx="18" fill="#f6f9fb" stroke="#d5e0e8" stroke-width="2"/>
+      <circle cx="927" cy="140" r="18" fill="#0d2233"/>
+      <path d="M919 140 H935 M927 132 V148" stroke="#31d8c3" stroke-width="3" stroke-linecap="round"/>
+      <text x="927" y="184" text-anchor="middle" fill="#172435" font-size="21" font-weight="700">Srelm</text>
+      <text x="927" y="210" text-anchor="middle" fill="#637789" font-size="17">归一化事件</text>
+      <text x="927" y="235" text-anchor="middle" fill="#637789" font-size="17">异步队列</text>
+
+      <path d="M986 180 H1008" fill="none" stroke="#31d8c3" stroke-width="3"/>
+      <path d="M1002 174 L1010 180 L1002 186" fill="none" stroke="#31d8c3" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+
+      <rect x="1010" y="124" width="94" height="112" rx="18" fill="#14243c" stroke="#48648a" stroke-width="2"/>
+      <path d="M1037 162 H1077 M1037 180 H1077 M1037 198 H1063"
+            stroke="#a98aff" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="1081" cy="198" r="4" fill="#31d8c3"/>
+      <text x="1057" y="224" text-anchor="middle" fill="#eef5ff" font-size="17">插件</text>
+    </g>
+
+    <rect x="710" y="266" width="394" height="34" rx="17" fill="#10283a" stroke="#2c5369"/>
+    <text x="907" y="289" text-anchor="middle" fill="#c9dce8"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif"
+          font-size="18">全屏 / 窗口 / OBS 浏览器源</text>
+  </g>
+</svg>

@@ -1,5 +1,5 @@
 {
-  "pluginsDir": "plugins",
+  "configVersion": 2,
   "enabled": {
     "_echo-go": false,
     "_echo-py": false

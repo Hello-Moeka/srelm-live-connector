@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,9 +48,9 @@ func (a *App) ConnectLive(room string) (LiveConnectionView, error) {
 	if !nav.IsLogin || nav.UID <= 0 || nav.ImgURL == "" || nav.SubURL == "" {
 		return a.liveConnectionView(), fmt.Errorf("B站账号会话信息不完整，请重新登录")
 	}
-	room = strings.TrimSpace(room)
-	if room == "" {
-		return a.liveConnectionView(), fmt.Errorf("请先填写直播间号")
+	room, err := normalizeLiveRoom(room, false)
+	if err != nil {
+		return a.liveConnectionView(), err
 	}
 	cookies := a.auth.CookiesForURLs([]string{
 		"https://api.live.bilibili.com/",
@@ -94,15 +95,33 @@ func (a *App) ConnectLive(room string) (LiveConnectionView, error) {
 		},
 	})
 	if err != nil {
-		return a.liveConnectionView(), fmt.Errorf("初始化直播连接失败：%w", err)
+		a.liveMu.Lock()
+		if generation == a.liveGeneration {
+			a.liveSupervisor = nil
+			a.liveStatus = live.ConnectionStatus{
+				State:         live.ConnectionError,
+				Room:          room,
+				LastErrorCode: "SUPERVISOR_INIT",
+				StatusDetail:  "无法初始化直播连接",
+				Terminal:      true,
+			}
+		}
+		view = a.liveConnectionViewLocked(configuredRoom)
+		a.liveMu.Unlock()
+		a.emit("live:state", view)
+		return view, fmt.Errorf("初始化直播连接失败：%w", err)
 	}
 
 	a.liveMu.Lock()
 	if generation != a.liveGeneration || a.closing.Load() {
+		view = a.liveConnectionViewLocked(configuredRoom)
 		a.liveMu.Unlock()
-		return a.liveConnectionView(), fmt.Errorf("直播连接已被取消")
+		supervisor.Stop()
+		a.emit("live:state", view)
+		return view, fmt.Errorf("直播连接已被取消")
 	}
 	a.liveSupervisor = supervisor
+	view = a.liveConnectionViewLocked(configuredRoom)
 	a.liveMu.Unlock()
 
 	a.emit("live:state", view)
@@ -280,6 +299,29 @@ func sessionBuvid(cookies []*http.Cookie) string {
 		}
 	}
 	return ""
+}
+
+func normalizeLiveRoom(room string, allowEmpty bool) (string, error) {
+	room = strings.TrimSpace(room)
+	if room == "" {
+		if allowEmpty {
+			return "", nil
+		}
+		return "", fmt.Errorf("请先填写直播间号")
+	}
+	if len(room) > 20 {
+		return "", fmt.Errorf("直播间号格式不正确")
+	}
+	for _, character := range room {
+		if character < '0' || character > '9' {
+			return "", fmt.Errorf("直播间号只能包含数字")
+		}
+	}
+	value, err := strconv.ParseUint(room, 10, 64)
+	if err != nil || value == 0 {
+		return "", fmt.Errorf("直播间号格式不正确")
+	}
+	return room, nil
 }
 
 func safeLiveErrorCode(code string) string {

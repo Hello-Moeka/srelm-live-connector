@@ -46,10 +46,63 @@ func TestSessionStoreDPAPIAndCorruption(t *testing.T) {
 	if _, err := store.Load(); err == nil {
 		t.Fatal("corrupt session was accepted")
 	}
+	quarantined, err := store.QuarantineCorrupt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(quarantined); err != nil {
+		t.Fatalf("quarantined session missing: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("corrupt session still at original path: %v", err)
+	}
 	if err := store.Delete(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("session file still exists after delete")
+	}
+}
+
+func TestDefaultSessionStoreUsesProgramDirectory(t *testing.T) {
+	store, err := DefaultSessionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(filepath.Dir(exe), "session.dat")
+	if store.Path != want {
+		t.Fatalf("DefaultSessionStore path = %q, want %q", store.Path, want)
+	}
+}
+
+func TestAuthRestoreQuarantinesCorruptSession(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.dat")
+	if err := os.WriteFile(path, []byte("corrupt-session"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := NewAuthManager(AuthOptions{
+		Store:  NewSessionStore(path),
+		Getenv: func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := manager.Restore(t.Context())
+	if view.Phase != QrPhaseIdle {
+		t.Fatalf("restore phase = %s, want idle", view.Phase)
+	}
+	matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), "session.corrupt-*.dat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matches) != 1 {
+		t.Fatalf("quarantine files = %v, want one", matches)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("corrupt session still at original path: %v", err)
 	}
 }

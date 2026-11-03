@@ -82,6 +82,7 @@ type AuthManager struct {
 	qrImage    string
 	message    string
 	pollKey    string
+	pollCount  int
 	expiresAt  time.Time
 	uname      string
 	uid        int64
@@ -192,7 +193,13 @@ func (a *AuthManager) Restore(ctx context.Context) AuthView {
 	session, err := a.store.Load()
 	if err != nil {
 		if !errors.Is(err, ErrSessionNotFound) {
-			_ = a.store.Delete()
+			if quarantiner, ok := a.store.(interface {
+				QuarantineCorrupt() (string, error)
+			}); ok {
+				_, _ = quarantiner.QuarantineCorrupt()
+			} else {
+				_ = a.store.Delete()
+			}
 		}
 		return a.restoreEnvironment(ctx)
 	}
@@ -214,6 +221,7 @@ func (a *AuthManager) Restore(ctx context.Context) AuthView {
 		a.source = "session"
 		a.nav = nav
 		a.pollKey = ""
+		a.pollCount = 0
 		a.qrImage = ""
 		a.expiresAt = time.Time{}
 		view := a.viewLocked()
@@ -232,6 +240,7 @@ func (a *AuthManager) Restore(ctx context.Context) AuthView {
 	a.source = ""
 	a.nav = NavData{}
 	a.pollKey = ""
+	a.pollCount = 0
 	a.qrImage = ""
 	a.expiresAt = time.Time{}
 	view := a.viewLocked()
@@ -247,6 +256,7 @@ func (a *AuthManager) StartQrLogin(ctx context.Context) (AuthView, error) {
 	a.qrImage = ""
 	a.message = "正在生成二维码"
 	a.pollKey = ""
+	a.pollCount = 0
 	a.expiresAt = time.Time{}
 	a.uname = ""
 	a.uid = 0
@@ -287,6 +297,7 @@ func (a *AuthManager) StartQrLogin(ctx context.Context) (AuthView, error) {
 	a.qrImage = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
 	a.message = "请使用 B站手机客户端扫码"
 	a.pollKey = payload.Data.QrcodeKey
+	a.pollCount = 0
 	a.expiresAt = a.now().Add(defaultQrExpiry)
 	return a.viewLocked(), nil
 }
@@ -299,10 +310,20 @@ func (a *AuthManager) PollQrLogin(ctx context.Context) (AuthView, error) {
 	generation := a.generation
 	key := a.pollKey
 	phase := a.phase
+	pollCount := a.pollCount
+	expiresAt := a.expiresAt
 	a.mu.RUnlock()
 	if key == "" || phase == QrPhaseSuccess || phase == QrPhaseExpired || phase == QrPhaseError {
 		return a.AuthStatus(), nil
 	}
+	if pollCount >= 150 || (!expiresAt.IsZero() && !a.now().Before(expiresAt)) {
+		return a.updatePoll(generation, QrPhaseExpired, "二维码已过期，请重新生成", true)
+	}
+	a.mu.Lock()
+	if generation == a.generation && a.pollKey == key {
+		a.pollCount++
+	}
+	a.mu.Unlock()
 
 	endpoint, err := url.Parse(a.endpoints.QrPoll)
 	if err != nil {
@@ -396,6 +417,7 @@ func (a *AuthManager) Logout() (AuthView, error) {
 	a.qrImage = ""
 	a.message = "已退出登录"
 	a.pollKey = ""
+	a.pollCount = 0
 	a.expiresAt = time.Time{}
 	a.uname = ""
 	a.uid = 0
@@ -446,6 +468,7 @@ func (a *AuthManager) completeLogin(ctx context.Context, generation uint64) (Aut
 	a.source = "qr"
 	a.nav = nav
 	a.pollKey = ""
+	a.pollCount = 0
 	a.qrImage = ""
 	a.expiresAt = time.Time{}
 	return a.viewLocked(), nil
@@ -507,6 +530,7 @@ func (a *AuthManager) restoreEnvironment(ctx context.Context) AuthView {
 	a.generation++
 	a.qrImage = ""
 	a.pollKey = ""
+	a.pollCount = 0
 	a.expiresAt = time.Time{}
 	if err != nil || !nav.IsLogin {
 		a.jar.Reset()
@@ -543,6 +567,8 @@ func (a *AuthManager) updatePoll(
 	if invalidate {
 		a.generation++
 		a.pollKey = ""
+		a.pollCount = 0
+		a.expiresAt = time.Time{}
 	}
 	return a.viewLocked(), nil
 }
@@ -557,6 +583,7 @@ func (a *AuthManager) fail(generation uint64, message string) (AuthView, error) 
 	a.message = safeText(message, 120)
 	a.qrImage = ""
 	a.pollKey = ""
+	a.pollCount = 0
 	a.expiresAt = time.Time{}
 	return a.viewLocked(), fmt.Errorf("%s", a.message)
 }

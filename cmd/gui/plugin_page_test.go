@@ -10,14 +10,13 @@ import (
 
 func TestSafePluginFileRejectsTraversal(t *testing.T) {
 	root := t.TempDir()
-	m := plugin.Manifest{Dir: root}
 	for _, path := range []string{"../config.json", "rules/../../config.json", filepath.Join(root, "absolute.json")} {
-		if _, err := safePluginFile(m, path); err == nil {
+		if _, err := safePluginFileAt(root, path); err == nil {
 			t.Fatalf("expected traversal rejection for %q", path)
 		}
 	}
 	for _, path := range []string{"config.json", "data/rules.json"} {
-		if _, err := safePluginFile(m, path); err != nil {
+		if _, err := safePluginFileAt(root, path); err != nil {
 			t.Fatalf("valid plugin file %q rejected: %v", path, err)
 		}
 	}
@@ -26,7 +25,8 @@ func TestSafePluginFileRejectsTraversal(t *testing.T) {
 func TestLoadPluginConfigMergesDefaultsAndUnknownFields(t *testing.T) {
 	root := t.TempDir()
 	m := plugin.Manifest{
-		Dir: root,
+		Name: "sample",
+		Dir:  root,
 		ConfigSchema: map[string]any{
 			"properties": map[string]any{
 				"mode": map[string]any{"type": "string", "default": "fullscreen"},
@@ -34,10 +34,14 @@ func TestLoadPluginConfigMergesDefaultsAndUnknownFields(t *testing.T) {
 			},
 		},
 	}
-	if err := os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"mode":"window","future":true}`), 0600); err != nil {
+	path := pluginConfigPath(root, m)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	values := loadPluginConfig(m)
+	if err := os.WriteFile(path, []byte(`{"mode":"window","future":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	values := loadPluginConfig(root, m)
 	if values["mode"] != "window" || values["port"] != "17880" || values["future"] != true {
 		t.Fatalf("unexpected config merge: %#v", values)
 	}

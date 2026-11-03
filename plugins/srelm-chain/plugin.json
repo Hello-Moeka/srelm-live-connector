@@ -1,0 +1,106 @@
+{
+  "name": "Srelm锁链整蛊",
+  "displayName": "Srelm锁链整蛊",
+  "version": "1.1.2",
+  "pluginApiVersion": 1,
+  "eventSchemaVersion": 1,
+  "entry": {"command": ["Srelm锁链整蛊.exe"]},
+  "subscribe": ["danmu", "gift", "guard", "superchat", "interact"],
+  "permissions": {"keyboardMouse": true, "overlay": true},
+  "configSchema": {
+    "type": "object",
+    "required": ["mode", "unlockKey", "emergencyKey", "overlayPort"],
+    "properties": {
+      "mode": {
+        "type": "string",
+        "title": "锁定形态",
+        "x-order": 10,
+        "enum": ["fullscreen", "window", "browser"],
+        "x-enumLabels": {
+          "fullscreen": "全屏覆盖",
+          "window": "窗口跟随",
+          "browser": "仅浏览器源"
+        },
+        "default": "fullscreen",
+        "description": "全屏会接管键鼠；窗口仅在目标为前台（含子窗口）时显示覆盖层并响应减数键与急停键，其余时间普通键鼠直通；浏览器源供直播软件采集，不全局占用键鼠"
+      },
+      "unlockKey": {
+        "type": "string",
+        "title": "减数按键",
+        "x-order": 20,
+        "x-keyCapture": true,
+        "default": "Space",
+        "description": "点击后直接按下要绑定的键盘按键；锁定期间每按一次减少 1 次，不可与急停按键相同",
+        "minLength": 1
+      },
+      "emergencyKey": {
+        "type": "string",
+        "title": "急停按键",
+        "x-order": 30,
+        "x-keyCapture": true,
+        "default": "F12",
+        "description": "立即隐藏覆盖层并停止接管输入，剩余次数保持不变；不可与减数按键相同",
+        "minLength": 1
+      },
+      "overlayPort": {
+        "type": "string",
+        "title": "浏览器源端口",
+        "x-order": 40,
+        "x-copyTitle": "浏览器源",
+        "x-copyUrlTemplate": "http://127.0.0.1:{overlayPort}/overlay?token={overlayToken}",
+        "default": "17880",
+        "description": "浏览器源随插件启动，无需切换锁定形态；本机 1024-65535 端口，修改后需重启插件",
+        "pattern": "^[0-9]{1,5}$"
+      },
+      "targetTitle": {
+        "type": "string",
+        "title": "目标窗口",
+        "x-order": 50,
+        "default": "",
+        "description": "窗口形态使用；仅在目标为前台时显示覆盖层，普通键鼠直通；启动插件后点击“扫描”选择目标窗口",
+        "x-optionsCommand": "scan-windows"
+      }
+    }
+  },
+  "configReloadCommand": "reload-config",
+  "eventRules": {
+    "schemaVersion": 1,
+    "path": "rules.json",
+    "reloadCommand": "reload-rules",
+    "testCommand": "test-rules",
+    "resultTitle": "剩余次数",
+    "resultUnit": "次",
+    "defaultValue": 10,
+    "defaultRules": []
+  },
+  "actions": [
+    {
+      "id": "resume",
+      "label": "继续本轮",
+      "description": "解除紧急隐藏并恢复覆盖层"
+    },
+    {
+      "id": "end",
+      "label": "结束本轮",
+      "description": "清零次数、释放输入并隐藏覆盖层",
+      "confirm": true
+    }
+  ],
+  "status": {
+    "fields": [
+      {
+        "key": "mode",
+        "label": "锁定形态",
+        "values": {
+          "fullscreen": "全屏覆盖",
+          "window": "窗口跟随",
+          "browser": "仅浏览器源"
+        }
+      },
+      {"key": "count", "label": "剩余次数"},
+      {"key": "locked", "label": "输入状态", "values": {"true": "锁定", "false": "放行"}},
+      {"key": "hidden", "label": "覆盖层", "values": {"true": "隐藏", "false": "显示"}}
+    ]
+  },
+  "lifecycle": {"uninstallCleanup": []}
+}

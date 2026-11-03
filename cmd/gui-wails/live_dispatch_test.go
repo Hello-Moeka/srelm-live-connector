@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -10,10 +12,10 @@ import (
 	"time"
 
 	"lockchain-base/internal/config"
+	"lockchain-base/internal/eventrules"
 	"lockchain-base/internal/events"
 	"lockchain-base/internal/live"
 	"lockchain-base/internal/plugin"
-	"lockchain-base/plugins/chain/rules"
 )
 
 func TestLiveDispatchGift(t *testing.T) {
@@ -46,8 +48,8 @@ func TestLiveDispatchGift(t *testing.T) {
 	if event.Kind != "gift" || event.Data["giftName"] == "" {
 		t.Fatalf("unexpected normalized event: %+v", event)
 	}
-	if delta := rules.Apply(rules.Default(), event); delta != 10 {
-		t.Fatalf("chain gift delta = %d, want 10", delta)
+	if got := eventrules.ApplyRules(giftRuleDoc("小心心", 10), event, 0); got != 10 {
+		t.Fatalf("chain gift value = %d, want 10", got)
 	}
 }
 
@@ -60,8 +62,8 @@ func TestLiveDispatchGiftV2DrivesChainRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if delta := rules.Apply(rules.Default(), event); delta != 10 {
-		t.Fatalf("chain gift V2 delta = %d, want 10", delta)
+	if got := eventrules.ApplyRules(giftRuleDoc(event.Data["giftName"].(string), 10), event, 0); got != 10 {
+		t.Fatalf("chain gift V2 value = %d, want 10", got)
 	}
 }
 
@@ -202,6 +204,94 @@ func TestLiveDispatchGenerationAndFailureLogAreRedacted(t *testing.T) {
 			t.Fatalf("dispatch log leaked %q: %s", forbidden, logs)
 		}
 	}
+}
+
+func TestLiveDispatchReleasesConnectionLockBeforePluginWrite(t *testing.T) {
+	supervisor, err := live.NewSupervisor(live.SupervisorOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := newBlockingWriteCloser()
+	running := &plugin.Running{Stdin: writer}
+	manifest := plugin.Manifest{Name: "blocked-plugin", Subscribe: []string{"gift"}}
+	app := newDispatchTestApp(
+		map[string]plugin.Manifest{manifest.Name: manifest},
+		map[string]*plugin.Running{manifest.Name: running},
+	)
+	app.liveGeneration = 9
+	app.liveSupervisor = supervisor
+	app.liveStatus = live.ConnectionStatus{
+		State:        live.ConnectionAuthenticated,
+		Room:         "123456",
+		StatusDetail: "弹幕连接已认证",
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		app.dispatchLiveEvent(9, liveDispatchFixture(t, "../../internal/live/testdata/op5_send_gift.json"))
+	}()
+
+	select {
+	case <-writer.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("plugin write did not start")
+	}
+
+	lockAcquired := make(chan struct{})
+	go func() {
+		app.liveMu.Lock()
+		close(lockAcquired)
+		app.liveMu.Unlock()
+	}()
+	select {
+	case <-lockAcquired:
+	case <-time.After(300 * time.Millisecond):
+		t.Fatal("live connection lock remained held during plugin write")
+	}
+
+	close(writer.release)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("dispatch did not finish after plugin write was released")
+	}
+}
+
+func TestLiveDispatchQueueDoesNotBlockWebSocketCallback(t *testing.T) {
+	supervisor, err := live.NewSupervisor(live.SupervisorOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := newBlockingWriteCloser()
+	running := &plugin.Running{Stdin: writer}
+	manifest := plugin.Manifest{Name: "blocked-plugin", Subscribe: []string{"gift"}}
+	app := newDispatchTestApp(
+		map[string]plugin.Manifest{manifest.Name: manifest},
+		map[string]*plugin.Running{manifest.Name: running},
+	)
+	app.liveGeneration = 9
+	app.liveSupervisor = supervisor
+	app.liveStatus = live.ConnectionStatus{
+		State:        live.ConnectionAuthenticated,
+		Room:         "123456",
+		StatusDetail: "弹幕连接已认证",
+	}
+	app.startEventDispatcher()
+	defer app.stopEventDispatcher()
+
+	startedAt := time.Now()
+	app.dispatchLiveEvent(9, liveDispatchFixture(t, "../../internal/live/testdata/op5_send_gift.json"))
+	if elapsed := time.Since(startedAt); elapsed > 250*time.Millisecond {
+		t.Fatalf("websocket callback blocked for %s", elapsed)
+	}
+
+	select {
+	case <-writer.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("queued plugin write did not start")
+	}
+	close(writer.release)
 }
 
 func TestLiveEventHistoryKeepsIdentityAndWhitelistsFields(t *testing.T) {
@@ -359,12 +449,20 @@ func startGoEchoPlugin(t *testing.T, name string, subscribe []string) (plugin.Ma
 	if err != nil {
 		t.Fatal(err)
 	}
+	pluginDir := t.TempDir()
+	binaryName := "echo-plugin.exe"
+	binaryPath := filepath.Join(pluginDir, binaryName)
+	build := exec.Command("go", "build", "-trimpath", "-o", binaryPath, "./plugins/_echo-go")
+	build.Dir = root
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build echo plugin: %v\n%s", err, output)
+	}
 	manifest := plugin.Manifest{
 		Name:      name,
 		Version:   "test",
-		Entry:     plugin.Entry{Command: []string{"go", "run", "./plugins/_echo-go"}},
+		Entry:     plugin.Entry{Command: []string{binaryName}},
 		Subscribe: subscribe,
-		Dir:       root,
+		Dir:       pluginDir,
 	}
 	running, err := plugin.Start(manifest)
 	if err != nil {
@@ -386,3 +484,39 @@ func liveDispatchFixture(t *testing.T, path string) events.Event {
 	}
 	return event
 }
+
+func giftRuleDoc(name string, value int64) eventrules.Document {
+	return eventrules.Document{
+		SchemaVersion: eventrules.SchemaVersion,
+		Rules: []eventrules.Rule{{
+			ID: "test-gift", Title: name, Enabled: true, Event: eventrules.EventGift,
+			Match:  eventrules.Match{GiftName: name, MinQuantity: 1},
+			Action: eventrules.Action{Type: eventrules.ActionAdd, Value: value},
+		}},
+	}
+}
+
+type blockingWriteCloser struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func newBlockingWriteCloser() *blockingWriteCloser {
+	return &blockingWriteCloser{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+}
+
+func (w *blockingWriteCloser) Write(payload []byte) (int, error) {
+	w.once.Do(func() { close(w.started) })
+	<-w.release
+	return len(payload), nil
+}
+
+func (w *blockingWriteCloser) Close() error {
+	return nil
+}
+
+var _ io.WriteCloser = (*blockingWriteCloser)(nil)

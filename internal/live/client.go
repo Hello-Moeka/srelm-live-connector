@@ -20,6 +20,8 @@ const (
 	defaultHTTPTimeout       = 12 * time.Second
 	defaultAuthTimeout       = 8 * time.Second
 	defaultHeartbeatInterval = 30 * time.Second
+	defaultPongWait          = 75 * time.Second
+	defaultWriteTimeout      = 5 * time.Second
 	maxFrameSize             = 16 << 20
 )
 
@@ -85,6 +87,9 @@ type ClientOptions struct {
 	Cookies           []*http.Cookie
 	HostOffset        int
 	HeartbeatInterval time.Duration
+	PingInterval      time.Duration
+	PongWait          time.Duration
+	ReadTimeout       time.Duration
 	AuthTimeout       time.Duration
 	Now               func() time.Time
 	OnState           func(ConnectionStatus)
@@ -121,8 +126,25 @@ func NewClient(options ClientOptions) (*Client, error) {
 	if options.AuthTimeout <= 0 {
 		options.AuthTimeout = defaultAuthTimeout
 	}
+	if options.PongWait <= 0 {
+		if options.ReadTimeout > 0 {
+			options.PongWait = options.ReadTimeout
+		} else {
+			options.PongWait = defaultPongWait
+		}
+	}
+	if options.ReadTimeout <= 0 {
+		options.ReadTimeout = options.PongWait
+	}
+	if options.PingInterval <= 0 {
+		if options.HeartbeatInterval > 0 {
+			options.PingInterval = options.HeartbeatInterval
+		} else {
+			options.PingInterval = defaultHeartbeatInterval
+		}
+	}
 	if options.HeartbeatInterval <= 0 {
-		options.HeartbeatInterval = defaultHeartbeatInterval
+		options.HeartbeatInterval = options.PingInterval
 	}
 	if options.Now == nil {
 		options.Now = time.Now
@@ -204,6 +226,20 @@ func (c *Client) Run(ctx context.Context) error {
 		return c.finishWithError(NewLiveError(CodeNetwork, "弹幕连接失败，请检查网络", false))
 	}
 	conn.SetReadLimit(maxFrameSize)
+	pongWait := c.effectivePongWait()
+	_ = conn.SetReadDeadline(time.Now().Add(pongWait))
+	conn.SetPongHandler(func(string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(pongWait))
+		return nil
+	})
+	conn.SetPingHandler(func(appData string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(pongWait))
+		c.writeMu.Lock()
+		_ = conn.SetWriteDeadline(time.Now().Add(defaultWriteTimeout))
+		err := conn.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(defaultWriteTimeout))
+		c.writeMu.Unlock()
+		return err
+	})
 	c.mu.Lock()
 	if c.manual {
 		c.mu.Unlock()
@@ -222,10 +258,16 @@ func (c *Client) Run(ctx context.Context) error {
 	}()
 
 	authResult := make(chan error, 1)
+	authReady := make(chan struct{})
+	var authReadyOnce sync.Once
+	releaseAuthReady := func() {
+		authReadyOnce.Do(func() { close(authReady) })
+	}
+	defer releaseAuthReady()
 	readDone := make(chan error, 1)
 	readFinished := make(chan struct{})
 	go func() {
-		readDone <- c.readLoop(runCtx, conn, room.RoomID, authResult)
+		readDone <- c.readLoop(runCtx, conn, room.RoomID, authResult, authReady)
 		close(readFinished)
 	}()
 	go func() {
@@ -267,6 +309,7 @@ func (c *Client) Run(ctx context.Context) error {
 		LastConnectedAt: now,
 		StatusDetail:    "弹幕连接已认证",
 	})
+	releaseAuthReady()
 
 	heartbeatCtx, stopHeartbeat := context.WithCancel(runCtx)
 	heartbeatDone := make(chan struct{})
@@ -436,14 +479,26 @@ func (c *Client) readLoop(
 	conn *websocket.Conn,
 	roomID int64,
 	authResult chan<- error,
+	authReady <-chan struct{},
 ) error {
+	const maxConsecutiveProtocolFailures = 3
+	protocolFailures := 0
+	pongWait := c.effectivePongWait()
+	refreshDeadline := func() {
+		_ = conn.SetReadDeadline(time.Now().Add(pongWait))
+	}
 	for {
 		messageType, frame, err := conn.ReadMessage()
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			liveErr := NewLiveError(CodeNetwork, "弹幕连接读取失败", false)
+			var liveErr *LiveError
+			if isReadTimeout(err) {
+				liveErr = NewLiveError(CodeNetwork, "弹幕连接读超时，请检查网络", false)
+			} else {
+				liveErr = NewLiveError(CodeNetwork, "弹幕连接读取失败", false)
+			}
 			select {
 			case authResult <- liveErr:
 			default:
@@ -451,23 +506,35 @@ func (c *Client) readLoop(
 			return liveErr
 		}
 		if messageType != websocket.BinaryMessage {
+			refreshDeadline()
 			continue
 		}
 		bodies, headers, err := SplitPackets(frame)
 		if err != nil {
-			liveErr := NewLiveError(CodeProtocol, "弹幕协议包无法解码", true)
+			protocolFailures++
+			if protocolFailures < maxConsecutiveProtocolFailures {
+				continue
+			}
+			liveErr := NewLiveError(CodeProtocol, "弹幕协议连续无法解码", true)
 			select {
 			case authResult <- liveErr:
 			default:
 			}
 			return liveErr
 		}
+		protocolFailures = 0
+		refreshDeadline()
 		for index, body := range bodies {
 			switch headers[index].Op {
 			case 8:
 				select {
 				case authResult <- nil:
 				default:
+				}
+				select {
+				case <-authReady:
+				case <-ctx.Done():
+					return ctx.Err()
 				}
 			case 3:
 				if popularity, err := HeartbeatPopularity(body); err == nil {
@@ -488,16 +555,56 @@ func (c *Client) readLoop(
 	}
 }
 
+func (c *Client) effectivePongWait() time.Duration {
+	if c.options.PongWait > 0 {
+		return c.options.PongWait
+	}
+	if c.options.ReadTimeout > 0 {
+		return c.options.ReadTimeout
+	}
+	return defaultPongWait
+}
+
+func (c *Client) effectivePingInterval() time.Duration {
+	if c.options.PingInterval > 0 {
+		return c.options.PingInterval
+	}
+	if c.options.HeartbeatInterval > 0 {
+		return c.options.HeartbeatInterval
+	}
+	return defaultHeartbeatInterval
+}
+
+func isReadTimeout(err error) bool {
+	if err == nil {
+		return false
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "i/o timeout") || strings.Contains(msg, "read timeout")
+}
+
 func (c *Client) writePacket(conn *websocket.Conn, payload []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetWriteDeadline(time.Now().Add(defaultWriteTimeout))
 	return conn.WriteMessage(websocket.BinaryMessage, payload)
+}
+
+func (c *Client) writePing(conn *websocket.Conn) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	deadline := time.Now().Add(defaultWriteTimeout)
+	_ = conn.SetWriteDeadline(deadline)
+	return conn.WriteControl(websocket.PingMessage, nil, deadline)
 }
 
 func (c *Client) heartbeatLoop(ctx context.Context, conn *websocket.Conn, done chan<- struct{}) {
 	defer close(done)
-	interval := c.options.HeartbeatInterval
+	interval := c.effectivePingInterval()
 	if interval <= 0 {
 		interval = defaultHeartbeatInterval
 	}
@@ -508,6 +615,10 @@ func (c *Client) heartbeatLoop(ctx context.Context, conn *websocket.Conn, done c
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if err := c.writePing(conn); err != nil {
+				_ = conn.Close()
+				return
+			}
 			if err := c.writePacket(conn, EncodePacket(1, 2, nil)); err != nil {
 				_ = conn.Close()
 				return

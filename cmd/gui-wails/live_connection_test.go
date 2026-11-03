@@ -101,6 +101,41 @@ func TestConnectLiveRequiresBilibiliLogin(t *testing.T) {
 	}
 }
 
+func TestNormalizeLiveRoom(t *testing.T) {
+	tests := []struct {
+		name       string
+		room       string
+		allowEmpty bool
+		want       string
+		wantErr    bool
+	}{
+		{name: "short room", room: " 123 ", want: "123"},
+		{name: "real room", room: "23617630", want: "23617630"},
+		{name: "empty disabled", room: "", allowEmpty: true, want: ""},
+		{name: "empty required", room: "", wantErr: true},
+		{name: "letters", room: "123a", wantErr: true},
+		{name: "zero", room: "0", wantErr: true},
+		{name: "too long", room: "123456789012345678901", wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := normalizeLiveRoom(test.room, test.allowEmpty)
+			if test.wantErr {
+				if err == nil {
+					t.Fatalf("normalizeLiveRoom(%q) accepted invalid room", test.room)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != test.want {
+				t.Fatalf("normalizeLiveRoom(%q) = %q, want %q", test.room, got, test.want)
+			}
+		})
+	}
+}
+
 func TestLiveStatePreservesLastEventDiagnostics(t *testing.T) {
 	supervisor, err := live.NewSupervisor(live.SupervisorOptions{})
 	if err != nil {

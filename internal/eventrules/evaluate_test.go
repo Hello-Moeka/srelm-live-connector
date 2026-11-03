@@ -1,0 +1,180 @@
+package eventrules
+
+import (
+	"testing"
+
+	"lockchain-base/internal/events"
+)
+
+func TestEvaluateGiftUsesQuantityAndOptionalUserFilter(t *testing.T) {
+	rule := Rule{
+		ID:      "gift",
+		Title:   "人气票",
+		Enabled: true,
+		Event:   EventGift,
+		UserFilter: UserFilter{
+			Enabled: true,
+			UIDs:    []int64{1001, 1002},
+		},
+		Match:  Match{GiftName: "人气票", MinQuantity: 2},
+		Action: Action{Type: ActionAdd, Value: 10},
+	}
+	event := events.Event{
+		Kind: EventGift,
+		User: &events.User{UID: 1002, Uname: "测试用户"},
+		Data: map[string]any{
+			"giftName":  "人气票",
+			"quantity":  10.0,
+			"unitPrice": 0.1,
+		},
+	}
+	result := EvaluateRule(rule, event, 5)
+	if !result.Matched {
+		t.Fatalf("rule did not match: %+v", result.Conditions)
+	}
+	if result.ValueAfter != 105 || result.Multiplier != 10 {
+		t.Fatalf("result = %+v, want after=105 multiplier=10", result)
+	}
+}
+
+func TestEvaluateSuperChatUsesIntegerAmountMultiplier(t *testing.T) {
+	rule := Rule{
+		ID: "sc", Title: "SC", Enabled: true, Event: EventSuperChat,
+		Match:  Match{MinAmount: 30},
+		Action: Action{Type: ActionAdd, Value: 100},
+	}
+	event := events.Event{
+		Kind: EventSuperChat,
+		Data: map[string]any{"text": "留言", "amount": 50.0},
+	}
+	result := EvaluateRule(rule, event, 0)
+	if !result.Matched || result.ValueAfter != 5000 {
+		t.Fatalf("result = %+v, want after=5000", result)
+	}
+}
+
+func TestEvaluateSetIsAbsoluteForBatchedEvents(t *testing.T) {
+	cases := []struct {
+		name  string
+		event events.Event
+		rule  Rule
+	}{
+		{
+			name: "gift quantity",
+			event: events.Event{Kind: EventGift, Data: map[string]any{
+				"giftName": "人气票", "quantity": 5.0, "unitPrice": 0.1,
+			}},
+			rule: Rule{
+				Enabled: true, Event: EventGift,
+				Match:  Match{GiftName: "人气票", MinQuantity: 1},
+				Action: Action{Type: ActionSet, Value: 100},
+			},
+		},
+		{
+			name: "superchat amount",
+			event: events.Event{Kind: EventSuperChat, Data: map[string]any{
+				"text": "留言", "amount": 5.0,
+			}},
+			rule: Rule{
+				Enabled: true, Event: EventSuperChat,
+				Match:  Match{MinAmount: 1},
+				Action: Action{Type: ActionSet, Value: 100},
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			result := EvaluateRule(tc.rule, tc.event, 7)
+			if !result.Matched || result.ValueAfter != 100 {
+				t.Fatalf("result = %+v, want absolute set value 100", result)
+			}
+		})
+	}
+}
+
+func TestEvaluateMultiplicationSaturatesInsteadOfOverflowing(t *testing.T) {
+	rule := Rule{
+		Enabled: true, Event: EventGift,
+		Match:  Match{GiftName: "礼物", MinQuantity: 1},
+		Action: Action{Type: ActionAdd, Value: maxInt64},
+	}
+	event := events.Event{Kind: EventGift, Data: map[string]any{
+		"giftName": "礼物", "quantity": 2.0, "unitPrice": 1.0,
+	}}
+	result := EvaluateRule(rule, event, 1)
+	if !result.Matched || result.ValueAfter != maxInt64 {
+		t.Fatalf("result = %+v, want saturation at maxInt64", result)
+	}
+}
+
+func TestApplyRulesBlindBoxAndRevealedGiftRulesCanBothTrigger(t *testing.T) {
+	event := events.Event{
+		Kind: EventGift,
+		Data: map[string]any{
+			"giftName":      "爱心抱枕",
+			"blindGiftName": "心动盲盒",
+			"quantity":      1.0,
+			"unitPrice":     10.0,
+		},
+	}
+	doc := Document{
+		SchemaVersion: SchemaVersion,
+		Rules: []Rule{
+			{
+				ID: "box", Title: "盲盒名", Enabled: true, Event: EventGift,
+				Match:  Match{GiftName: "心动盲盒", MinQuantity: 1},
+				Action: Action{Type: ActionAdd, Value: 100},
+			},
+			{
+				ID: "revealed", Title: "爆出物", Enabled: true, Event: EventGift,
+				Match:  Match{GiftName: "爱心抱枕", MinQuantity: 1},
+				Action: Action{Type: ActionAdd, Value: 10},
+			},
+		},
+	}
+	if got := ApplyRules(doc, event, 0); got != 110 {
+		t.Fatalf("blind-box value = %d, want both rules to total 110", got)
+	}
+}
+
+func TestApplyRulesOrderAndNegativePolicy(t *testing.T) {
+	doc := Document{
+		SchemaVersion: SchemaVersion,
+		Rules: []Rule{
+			{
+				ID: "add", Title: "关注", Enabled: true, Event: EventInteract,
+				Match:  Match{InteractType: 2},
+				Action: Action{Type: ActionAdd, Value: 10},
+			},
+			{
+				ID: "sub", Title: "扣减", Enabled: true, Event: EventInteract,
+				Match:  Match{InteractType: 2},
+				Action: Action{Type: ActionSubtract, Value: 30, AllowNegative: true},
+			},
+			{
+				ID: "clamp", Title: "最低零", Enabled: true, Event: EventInteract,
+				Match:  Match{InteractType: 2},
+				Action: Action{Type: ActionSubtract, Value: 1},
+			},
+		},
+	}
+	event := events.Event{Kind: EventInteract, Data: map[string]any{"msgType": 2.0}}
+	if got := ApplyRules(doc, event, 5); got != 0 {
+		t.Fatalf("ApplyRules() = %d, want 0", got)
+	}
+}
+
+func TestEvaluateInteractionSingleType(t *testing.T) {
+	rule := Rule{
+		ID: "like", Title: "点赞", Enabled: true, Event: EventInteract,
+		Match:  Match{InteractType: 6},
+		Action: Action{Type: ActionAdd, Value: 1},
+	}
+	result := EvaluateRule(rule, events.Event{
+		Kind: EventInteract,
+		Data: map[string]any{"msgType": 6.0},
+	}, 9)
+	if !result.Matched || result.ValueAfter != 10 {
+		t.Fatalf("result = %+v", result)
+	}
+}

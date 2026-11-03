@@ -17,6 +17,28 @@ func TestLoadManifestOK(t *testing.T) {
 	}
 }
 
+func TestLoadProductionManifest(t *testing.T) {
+	m, err := LoadManifest("../../plugins/srelm-chain/plugin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Name != "Srelm锁链整蛊" || m.PluginApiVersion != CurrentPluginAPIVersion {
+		t.Fatalf("unexpected production manifest: %+v", m)
+	}
+}
+
+func TestLoadManifestAcceptsUTF8BOM(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "plugin.json")
+	data := append([]byte{0xEF, 0xBB, 0xBF}, []byte(`{"name":"sample","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`)...)
+	if err := os.WriteFile(p, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadManifest(p); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLoadManifestBad(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "plugin.json")
@@ -30,7 +52,7 @@ func TestLoadManifestRejectsUnsafeName(t *testing.T) {
 	for _, name := range []string{"../escape", `sub\plugin`, "sub/plugin", "C:escape"} {
 		dir := t.TempDir()
 		p := filepath.Join(dir, "plugin.json")
-		data := []byte(`{"name":"` + name + `","version":"1","entry":{"command":["run.exe"]}}`)
+		data := []byte(`{"name":"` + name + `","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`)
 		if err := os.WriteFile(p, data, 0644); err != nil {
 			t.Fatal(err)
 		}
@@ -41,7 +63,7 @@ func TestLoadManifestRejectsUnsafeName(t *testing.T) {
 }
 
 func TestDiscoverSkipsDisabled(t *testing.T) {
-	mans, _ := Discover("../../plugins", map[string]bool{"_echo-go": false, "_echo-py": false, "chain": false})
+	mans, _ := Discover("../../plugins", map[string]bool{"_echo-go": false, "_echo-py": false, "Srelm锁链整蛊": false})
 	if len(mans) != 0 {
 		t.Fatalf("want 0, got %d", len(mans))
 	}
@@ -53,7 +75,7 @@ func TestDiscoverRejectsManifestDirectoryMismatch(t *testing.T) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	data := []byte(`{"name":"declared-name","version":"1","entry":{"command":["run.exe"]}}`)
+	data := []byte(`{"name":"declared-name","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`)
 	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), data, 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -64,5 +86,57 @@ func TestDiscoverRejectsManifestDirectoryMismatch(t *testing.T) {
 	}
 	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "必须与插件目录名一致") {
 		t.Fatalf("errors = %v", errs)
+	}
+}
+
+func TestLoadManifestRejectsSourceDirField(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "srelm-chain")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(`{"name":"Srelm锁链整蛊","sourceDir":"srelm-chain","version":"1","entry":{"command":["run.exe"]}}`)
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), data, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := LoadManifest(filepath.Join(dir, "plugin.json")); err == nil {
+		t.Fatal("sourceDir field should be rejected")
+	}
+}
+
+func TestLoadManifestRejectsAbsoluteEntry(t *testing.T) {
+	for _, manifest := range []string{
+		`{"name":"demo","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["C:\\Windows\\notepad.exe"]}}`,
+		`{"name":"demo","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["/usr/bin/evil"]}}`,
+		`{"name":"demo","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["../escape.exe"]}}`,
+		`{"name":"demo","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"],"workdir":"C:\\Temp"}}`,
+		`{"name":"demo","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"],"workdir":"../escape"}}`,
+	} {
+		dir := t.TempDir()
+		p := filepath.Join(dir, "plugin.json")
+		if err := os.WriteFile(p, []byte(manifest), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadManifest(p); err == nil {
+			t.Fatalf("absolute/escaping entry was accepted: %s", manifest)
+		}
+	}
+}
+
+func TestLoadManifestRequiresCurrentContractVersions(t *testing.T) {
+	for _, manifest := range []string{
+		`{"name":"demo","version":"1","entry":{"command":["run.exe"]}}`,
+		`{"name":"demo","version":"1","pluginApiVersion":1,"eventSchemaVersion":2,"entry":{"command":["run.exe"]}}`,
+		`{"name":"demo","version":"1","pluginApiVersion":2,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`,
+	} {
+		dir := t.TempDir()
+		p := filepath.Join(dir, "plugin.json")
+		if err := os.WriteFile(p, []byte(manifest), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadManifest(p); err == nil {
+			t.Fatalf("manifest without current contract versions was accepted: %s", manifest)
+		}
 	}
 }

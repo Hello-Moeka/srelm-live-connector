@@ -10,6 +10,11 @@ import (
 	"strings"
 )
 
+const (
+	maxPluginImportFiles = 2048
+	maxPluginImportBytes = int64(256 << 20)
+)
+
 // ImportZip 把插件 zip 装进 pluginsDir。压缩包只能含一个插件根目录，
 // 解包先写到同级临时目录，校验成功后再重命名，避免失败时留下半个插件。
 func ImportZip(zipPath, pluginsDir string) (Manifest, error) {
@@ -20,19 +25,29 @@ func ImportZip(zipPath, pluginsDir string) (Manifest, error) {
 	}
 	defer zr.Close()
 
+	if err := validateZipImport(zr.File); err != nil {
+		return zero, err
+	}
 	root, err := zipPluginRoot(zr.File)
 	if err != nil {
 		return zero, err
 	}
-	if err := os.MkdirAll(pluginsDir, 0755); err != nil {
+	cleanPluginsDir, err := validatePluginsDir(pluginsDir)
+	if err != nil {
 		return zero, err
 	}
-	tempDir, err := os.MkdirTemp(pluginsDir, ".plugin-import-")
+	if err := os.MkdirAll(cleanPluginsDir, 0755); err != nil {
+		return zero, err
+	}
+	tempDir, err := os.MkdirTemp(cleanPluginsDir, ".plugin-import-")
 	if err != nil {
 		return zero, err
 	}
 	defer os.RemoveAll(tempDir)
 
+	// remaining 是实际解压字节的硬预算：头字段可伪造，
+	// 因此每次拷贝都用 LimitReader 按实际字节扣减。
+	var remaining = maxPluginImportBytes
 	for _, file := range zr.File {
 		name, err := cleanZipName(file.Name)
 		if err != nil {
@@ -48,6 +63,9 @@ func ImportZip(zipPath, pluginsDir string) (Manifest, error) {
 		if file.Mode()&os.ModeSymlink != 0 {
 			return zero, fmt.Errorf("zip 不允许符号链接：%s", file.Name)
 		}
+		if !file.FileInfo().IsDir() && !file.FileInfo().Mode().IsRegular() {
+			return zero, fmt.Errorf("zip 含非常规文件：%s", file.Name)
+		}
 		target, err := safeJoin(tempDir, filepath.FromSlash(relative))
 		if err != nil {
 			return zero, err
@@ -61,7 +79,7 @@ func ImportZip(zipPath, pluginsDir string) (Manifest, error) {
 		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 			return zero, err
 		}
-		if err := extractZipFile(file, target); err != nil {
+		if err := extractZipFileLimited(file, target, &remaining); err != nil {
 			return zero, err
 		}
 	}
@@ -70,7 +88,7 @@ func ImportZip(zipPath, pluginsDir string) (Manifest, error) {
 	if err != nil {
 		return zero, err
 	}
-	dest := filepath.Join(pluginsDir, m.Name)
+	dest := filepath.Join(cleanPluginsDir, m.Name)
 	if _, err := os.Stat(dest); err == nil {
 		return zero, fmt.Errorf("插件已存在：%s，先卸载再装", m.Name)
 	} else if !os.IsNotExist(err) {
@@ -135,7 +153,9 @@ func zipPathWithinRoot(name, root string) (string, bool) {
 	return strings.TrimPrefix(name, prefix), true
 }
 
-func extractZipFile(file *zip.File, target string) error {
+// extractZipFileLimited 解压单个文件并按实际字节扣减 remaining 预算。
+// ZIP 头字段可伪造，因此以实际读取字节为准；超出预算时删除半成品并报错。
+func extractZipFileLimited(file *zip.File, target string, remaining *int64) error {
 	source, err := file.Open()
 	if err != nil {
 		return err
@@ -146,11 +166,61 @@ func extractZipFile(file *zip.File, target string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(output, source); err != nil {
-		output.Close()
-		return err
+	n, copyErr := io.Copy(output, io.LimitReader(source, *remaining+1))
+	closeErr := output.Close()
+	if copyErr != nil {
+		_ = os.Remove(target)
+		return copyErr
 	}
-	return output.Close()
+	if closeErr != nil {
+		_ = os.Remove(target)
+		return closeErr
+	}
+	if n > *remaining {
+		_ = os.Remove(target)
+		return fmt.Errorf("插件解压后大小超过上限 %d MB", maxPluginImportBytes>>20)
+	}
+	*remaining -= n
+	return nil
+}
+
+// validatePluginsDir 清洗并约束插件根目录：不能为空，不能是文件系统根目录。
+// 返回绝对路径；调用方一律使用返回值拼接插件子目录。
+func validatePluginsDir(dir string) (string, error) {
+	if dir == "" {
+		return "", fmt.Errorf("插件目录不能为空")
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	clean := filepath.Clean(abs)
+	vol := filepath.VolumeName(clean)
+	rest := clean[len(vol):]
+	if rest == "" || rest == string(os.PathSeparator) {
+		return "", fmt.Errorf("插件目录不能是文件系统根目录")
+	}
+	return clean, nil
+}
+
+func validateZipImport(files []*zip.File) error {
+	var fileCount int
+	var totalBytes uint64
+	for _, file := range files {
+		if file.FileInfo().IsDir() {
+			continue
+		}
+		fileCount++
+		if fileCount > maxPluginImportFiles {
+			return fmt.Errorf("插件文件数量超过上限 %d", maxPluginImportFiles)
+		}
+		if file.UncompressedSize64 > uint64(maxPluginImportBytes) ||
+			totalBytes > uint64(maxPluginImportBytes)-file.UncompressedSize64 {
+			return fmt.Errorf("插件解压后大小超过上限 %d MB", maxPluginImportBytes>>20)
+		}
+		totalBytes += file.UncompressedSize64
+	}
+	return nil
 }
 
 // ImportDir 把文件夹插件拷进 pluginsDir。
@@ -160,7 +230,11 @@ func ImportDir(srcDir, pluginsDir string) (Manifest, error) {
 	if err != nil {
 		return zero, err
 	}
-	dest := filepath.Join(pluginsDir, m.Name)
+	cleanPluginsDir, err := validatePluginsDir(pluginsDir)
+	if err != nil {
+		return zero, err
+	}
+	dest := filepath.Join(cleanPluginsDir, m.Name)
 	if _, err := os.Stat(dest); err == nil {
 		return zero, fmt.Errorf("插件已存在：%s", m.Name)
 	} else if !os.IsNotExist(err) {
@@ -179,6 +253,10 @@ func ImportDir(srcDir, pluginsDir string) (Manifest, error) {
 }
 
 func copyDir(src, dst string) error {
+	var fileCount int
+	// remaining 是实际拷贝字节的硬预算：文件大小在 Walk 与拷贝之间可能变化，
+	// 因此头大小只做快速失败，实际字节以拷贝时 LimitReader 为准。
+	var remaining = maxPluginImportBytes
 	return filepath.Walk(src, func(current string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -197,29 +275,58 @@ func copyDir(src, dst string) error {
 		if info.IsDir() {
 			return os.MkdirAll(target, 0755)
 		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("插件目录含非常规文件：%s", current)
+		}
+		fileCount++
+		if fileCount > maxPluginImportFiles {
+			return fmt.Errorf("插件文件数量超过上限 %d", maxPluginImportFiles)
+		}
+		if info.Size() < 0 || info.Size() > maxPluginImportBytes {
+			return fmt.Errorf("插件总大小超过上限 %d MB", maxPluginImportBytes>>20)
+		}
 		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 			return err
 		}
-		input, err := os.Open(current)
-		if err != nil {
-			return err
-		}
-		output, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
-		if err != nil {
-			input.Close()
-			return err
-		}
-		_, copyErr := io.Copy(output, input)
-		inputErr := input.Close()
-		outputErr := output.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		if inputErr != nil {
-			return inputErr
-		}
-		return outputErr
+		return copyFileBounded(current, target, &remaining)
 	})
+}
+
+// copyFileBounded 按实际字节拷贝并扣减 remaining 预算。
+// 打开后再次确认是常规文件，缩小检查与使用之间的竞态窗口；
+// 同用户场景下 TOCTOU 无法用纯用户态手段完全消除，
+// 预算硬限制保证了最坏情况下的写入上界。
+func copyFileBounded(src, dst string, remaining *int64) error {
+	input, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	if fi, err := input.Stat(); err != nil {
+		return err
+	} else if !fi.Mode().IsRegular() {
+		return fmt.Errorf("插件文件类型异常：%s", src)
+	}
+	output, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	if err != nil {
+		return err
+	}
+	n, copyErr := io.Copy(output, io.LimitReader(input, *remaining+1))
+	closeErr := output.Close()
+	if copyErr != nil {
+		_ = os.Remove(dst)
+		return copyErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(dst)
+		return closeErr
+	}
+	if n > *remaining {
+		_ = os.Remove(dst)
+		return fmt.Errorf("插件总大小超过上限 %d MB", maxPluginImportBytes>>20)
+	}
+	*remaining -= n
+	return nil
 }
 
 func safeJoin(root, relative string) (string, error) {

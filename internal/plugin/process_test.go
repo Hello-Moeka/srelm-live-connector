@@ -15,10 +15,7 @@ import (
 )
 
 func TestRunningDispatchesActionWithMessageID(t *testing.T) {
-	m, err := LoadManifest("../../plugins/_echo-go/plugin.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := buildEchoPluginManifest(t)
 	running, err := Start(m)
 	if err != nil {
 		t.Fatal(err)

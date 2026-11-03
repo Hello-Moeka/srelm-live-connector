@@ -9,7 +9,7 @@ import (
 
 func TestPluginModelSetItemsUpdatesExistingRowsWithoutReset(t *testing.T) {
 	model := &pluginModel{items: []pluginRow{
-		{Name: "chain", Version: "0.1.0", Status: "已启用"},
+		{Name: "Srelm锁链整蛊", Version: "0.1.0", Status: "已启用"},
 		{Name: "echo", Version: "0.1.0", Status: "已停用"},
 	}}
 	resets := 0
@@ -20,7 +20,7 @@ func TestPluginModelSetItemsUpdatesExistingRowsWithoutReset(t *testing.T) {
 	})
 
 	model.setItems([]pluginRow{
-		{Name: "chain", Version: "0.1.0", Status: "运行中"},
+		{Name: "Srelm锁链整蛊", Version: "0.1.0", Status: "运行中"},
 		{Name: "echo", Version: "0.1.0", Status: "已停用"},
 	})
 
@@ -36,7 +36,7 @@ func TestPluginModelSetItemsUpdatesExistingRowsWithoutReset(t *testing.T) {
 }
 
 func TestPluginModelSetItemsResetsWhenPluginIdentityChanges(t *testing.T) {
-	model := &pluginModel{items: []pluginRow{{Name: "chain"}}}
+	model := &pluginModel{items: []pluginRow{{Name: "Srelm锁链整蛊"}}}
 	resets := 0
 	model.RowsReset().Attach(func() { resets++ })
 
@@ -51,14 +51,14 @@ func TestPluginModelSetItemsResetsWhenPluginIdentityChanges(t *testing.T) {
 }
 
 func TestUpdatePluginRowsOnlyPublishesChangedRange(t *testing.T) {
-	m := plugin.Manifest{Name: "chain", Version: "0.1.0", Subscribe: []string{"gift"}}
+	m := plugin.Manifest{Name: "Srelm锁链整蛊", Version: "0.1.0", Subscribe: []string{"gift"}}
 	model := &pluginModel{items: []pluginRow{
-		{Name: "chain", Version: "0.1.0", Enabled: false, Status: "已停用", Subscribe: "礼物"},
+		{Name: "Srelm锁链整蛊", Version: "0.1.0", Enabled: false, Status: "已停用", Subscribe: "礼物"},
 		{Name: "echo", Version: "0.1.0", Enabled: false, Status: "已停用", Subscribe: "弹幕"},
 	}}
 	a := &app{
-		mans:   map[string]plugin.Manifest{"chain": m},
-		cfg:    config.Config{Enabled: map[string]bool{"chain": true}},
+		mans:   map[string]plugin.Manifest{"Srelm锁链整蛊": m},
+		cfg:    config.Config{Enabled: map[string]bool{"Srelm锁链整蛊": true}},
 		pModel: model,
 	}
 	resets := 0

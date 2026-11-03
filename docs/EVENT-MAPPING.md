@@ -43,11 +43,11 @@
 | B 站原始命令 | 原始编码 | `kind` | `data` 字段 | 说明 |
 |---|---|---|---|---|
 | `DANMU_MSG` | JSON | `danmu` | `text` | `data.text` 是弹幕原文 |
-| `SEND_GIFT` | JSON | `gift` | `giftName`、`quantity`、`unitPrice` | 兼容旧礼物包 |
+| `SEND_GIFT` | JSON | `gift` | `giftName`、`quantity`、`unitPrice` | 传统 JSON 礼物包 |
 | `SEND_GIFT_V2` | protobuf | `gift` | `giftName`、`quantity`、`unitPrice`，盲盒额外含 `blindGiftName` | 一个 `gift_items` 结果产生一个礼物事件 |
 | `GUARD_BUY` | JSON | `guard` | `guardLevel`、`quantity` | 上舰 |
-| `USER_TOAST_MSG` | JSON | `guard` | `guardLevel`、`quantity` | 上舰提示兼容包 |
-| `USER_TOAST_MSG_V2` | 嵌套 JSON | `guard` | `guardLevel`、`quantity` | 新版上舰提示兼容包 |
+| `USER_TOAST_MSG` | JSON | `guard` | `guardLevel`、`quantity` | 上舰提示 JSON 包 |
+| `USER_TOAST_MSG_V2` | 嵌套 JSON | `guard` | `guardLevel`、`quantity` | 上舰提示 V2 包 |
 | `SUPER_CHAT_MESSAGE` | JSON | `superchat` | `text`、`amount` | SC 原文与人民币金额 |
 | `INTERACT_WORD` | JSON | `interact` | `msgType` | 互动类型 |
 | `INTERACT_WORD_V2` | protobuf | `interact` | `msgType` | 当前主要互动命令 |
@@ -111,18 +111,18 @@
 ## 分发与去重
 
 - 只有已启动且 `plugin.json` 的 `subscribe` 包含对应 `kind` 的插件才会收到事件。
-- `chain` 订阅 `danmu`、`gift`、`guard`、`superchat`、`interact`，不订阅 `system`。
+- `Srelm锁链整蛊` 订阅 `danmu`、`gift`、`guard`、`superchat`、`interact`，不订阅 `system`。
 - `_echo-go` 和 `_echo-py` 订阅全部六类，用于契约联调。
 - 相同事件在 2 分钟窗口内按 `id` 去重。
-- 弹幕和旧 JSON 礼物使用规范化原始包哈希。
+- 弹幕和传统 JSON 礼物包使用规范化原始包哈希。
 - `SEND_GIFT_V2` 每个爆出结果使用独立语义 ID。
 - SC 使用 SC 消息 ID。
 - 互动使用“房间 + UID + 类型 + 时间”。
 - 上舰的新旧命令按“房间 + UID + 等级 + 数量 + 开始时间/流水号”合并。
 
-## 已移除的旧字段
+## 字段约束
 
-定稿初版不再接受以下兼容别名：
+当前契约只接受以下规范字段，不接受别名：
 
 | 旧字段 | v1 字段 |
 |---|---|

@@ -12,15 +12,18 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"lockchain-base/internal/appdirs"
 	"lockchain-base/internal/config"
+	"lockchain-base/internal/events"
 	"lockchain-base/internal/live"
 	"lockchain-base/internal/plugin"
 )
 
 const (
-	appName    = "SrelmB站玩法连接器"
-	appVersion = "1.0.0"
-	maxLogRows = 500
+	appName          = "SrelmB站玩法连接器"
+	appVersion       = "1.2.4"
+	pluginAPIVersion = plugin.CurrentPluginAPIVersion
+	maxLogRows       = 500
 )
 
 type App struct {
@@ -28,16 +31,18 @@ type App struct {
 	ctx   context.Context
 
 	baseDir string
+	dataDir string
 	cfgPath string
 	auth    *live.AuthManager
 
-	mu          sync.RWMutex
-	cfg         config.Config
-	manifests   map[string]plugin.Manifest
-	runnings    map[string]*plugin.Running
-	lastError   map[string]string
-	states      map[string]map[string]any
-	manifestErr string
+	mu            sync.RWMutex
+	cfg           config.Config
+	manifests     map[string]plugin.Manifest
+	runnings      map[string]*plugin.Running
+	lastError     map[string]string
+	states        map[string]map[string]any
+	restartCounts map[string]int
+	manifestErr   string
 
 	logMu sync.Mutex
 	logs  []string
@@ -47,6 +52,15 @@ type App struct {
 
 	lifecycleMu sync.Mutex
 	closing     atomic.Bool
+	quitting    atomic.Bool
+	closePrompt atomic.Bool
+
+	configBroken     bool
+	configBackupPath string
+
+	trayMu     sync.Mutex
+	trayStop   func()
+	trayActive atomic.Bool
 
 	liveLifecycleMu sync.Mutex
 	liveMu          sync.RWMutex
@@ -55,6 +69,13 @@ type App struct {
 	liveStatus      live.ConnectionStatus
 	liveEvents      []LiveEventView
 	liveDeduper     liveEventDeduper
+
+	dispatchQueue    chan events.Event
+	dispatchStop     chan struct{}
+	dispatchDone     chan struct{}
+	dispatchStart    sync.Once
+	dispatchStopOnce sync.Once
+	dispatchActive   atomic.Bool
 }
 
 type AppInfo struct {
@@ -83,6 +104,7 @@ type LiveView struct {
 
 type PluginView struct {
 	Name          string                `json:"name"`
+	DisplayName   string                `json:"displayName"`
 	Version       string                `json:"version"`
 	Enabled       bool                  `json:"enabled"`
 	Running       bool                  `json:"running"`
@@ -95,6 +117,20 @@ type PluginView struct {
 	StatusFields  []plugin.StatusField  `json:"statusFields"`
 	EditableFiles []plugin.EditableFile `json:"editableFiles"`
 	State         map[string]any        `json:"state"`
+	Stats         PluginRuntimeStats    `json:"stats"`
+}
+
+type PluginRuntimeStats struct {
+	EventsSent        uint64  `json:"eventsSent"`
+	EventsDropped     uint64  `json:"eventsDropped"`
+	QueueDepth        int     `json:"queueDepth"`
+	QueueCapacity     int     `json:"queueCapacity"`
+	AvgWriteLatencyMs float64 `json:"avgWriteLatencyMs"`
+	LastHeartbeatAt   string  `json:"lastHeartbeatAt"`
+	HeartbeatFailures uint64  `json:"heartbeatFailures"`
+	HeartbeatsSent    uint64  `json:"heartbeatsSent"`
+	HeartbeatsAcked   uint64  `json:"heartbeatsAcked"`
+	RestartCount      int     `json:"restartCount"`
 }
 
 type Snapshot struct {
@@ -116,10 +152,11 @@ type PluginFileView struct {
 }
 
 type PluginDetail struct {
-	Plugin    PluginView       `json:"plugin"`
-	Config    map[string]any   `json:"config"`
-	Files     []PluginFileView `json:"files"`
-	ConfigErr string           `json:"configError"`
+	Plugin     PluginView           `json:"plugin"`
+	Config     map[string]any       `json:"config"`
+	Files      []PluginFileView     `json:"files"`
+	ConfigErr  string               `json:"configError"`
+	EventRules *EventRuleEditorView `json:"eventRules,omitempty"`
 }
 
 type SimulationResult struct {
@@ -130,14 +167,22 @@ type SimulationResult struct {
 
 func NewApp() *App {
 	baseDir, baseErr := applicationDir()
+	dirs := appdirs.New(baseDir)
+	dirErr := dirs.Ensure()
+	cfgPath := dirs.ConfigPath()
 	a := &App{
-		baseDir:   baseDir,
-		cfgPath:   filepath.Join(baseDir, "config.json"),
-		manifests: map[string]plugin.Manifest{},
-		runnings:  map[string]*plugin.Running{},
-		lastError: map[string]string{},
-		states:    map[string]map[string]any{},
-		pending:   map[string]chan map[string]any{},
+		baseDir:       baseDir,
+		dataDir:       dirs.DataDir(),
+		cfgPath:       cfgPath,
+		manifests:     map[string]plugin.Manifest{},
+		runnings:      map[string]*plugin.Running{},
+		lastError:     map[string]string{},
+		states:        map[string]map[string]any{},
+		restartCounts: map[string]int{},
+		pending:       map[string]chan map[string]any{},
+		dispatchQueue: make(chan events.Event, 256),
+		dispatchStop:  make(chan struct{}),
+		dispatchDone:  make(chan struct{}),
 		liveStatus: live.ConnectionStatus{
 			State:        live.ConnectionIdle,
 			StatusDetail: "尚未连接",
@@ -146,21 +191,44 @@ func NewApp() *App {
 	if baseErr != nil {
 		a.appendLog("工作目录检测失败：" + baseErr.Error())
 	}
+	if dirErr != nil {
+		a.appendLog("程序数据目录初始化失败：" + dirErr.Error())
+	}
 
 	cfg, err := config.Load(a.cfgPath)
-	if err != nil {
-		cfg = config.Default(baseDir)
-		a.appendLog("配置文件未加载，已使用默认值：" + err.Error())
+	cfgLoaded := err == nil
+	switch {
+	case err == nil:
+	case os.IsNotExist(err):
+		cfg = config.Default()
+	default:
+		quarantined, qErr := config.QuarantineCorruptFile(a.cfgPath)
+		if qErr == nil {
+			a.configBackupPath = quarantined
+			a.appendLog("配置文件已损坏，已隔离为 " + quarantined + "，已使用默认值，请检查隔离文件后重新配置")
+		} else {
+			a.configBroken = true
+			a.configBackupPath = a.cfgPath
+			a.appendLog("配置文件已损坏且隔离失败，已使用默认值并暂停自动保存以保护数据：" + qErr.Error())
+		}
+		cfg = config.Default()
+	}
+	if !cfgLoaded {
+		if saveErr := a.saveAppConfig(cfg); saveErr != nil {
+			a.appendLog("便携配置保存失败：" + saveErr.Error())
+		}
 	}
 	a.cfg = cfg
-	auth, authErr := live.NewAuthManager(live.AuthOptions{})
+	auth, authErr := live.NewAuthManager(live.AuthOptions{
+		Store: live.NewSessionStore(dirs.SessionPath()),
+	})
 	if authErr != nil {
 		a.appendLog("B站登录组件初始化失败：" + authErr.Error())
 	} else {
 		a.auth = auth
 	}
 	if _, err := a.refreshPluginManifests(); err != nil {
-		a.appendLog("插件清单加载失败：" + err.Error())
+		a.appendLog("插件信息加载失败：" + err.Error())
 	}
 	return a
 }
@@ -170,6 +238,10 @@ func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.ctxMu.Unlock()
 	a.appendLog(appName + " 已启动")
+	a.startEventDispatcher()
+	if err := a.startTray(); err != nil {
+		a.appendLog("托盘初始化失败：" + err.Error())
+	}
 	if a.auth != nil {
 		go func() {
 			a.auth.Restore(ctx)
@@ -180,17 +252,123 @@ func (a *App) startup(ctx context.Context) {
 
 func (a *App) shutdown(context.Context) {
 	a.closing.Store(true)
+	a.stopTray()
 	a.liveLifecycleMu.Lock()
 	a.stopLive()
 	a.liveLifecycleMu.Unlock()
+	a.stopEventDispatcher()
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
 	a.mu.RLock()
-	runnings := make([]*plugin.Running, 0, len(a.runnings))
-	for _, running := range a.runnings {
-		runnings = append(runnings, running)
+	names := make([]string, 0, len(a.runnings))
+	for name := range a.runnings {
+		names = append(names, name)
 	}
 	a.mu.RUnlock()
-	for _, running := range runnings {
-		running.Stop()
+	if len(names) == 0 {
+		return
+	}
+	sort.Strings(names)
+	var wg sync.WaitGroup
+	for _, name := range names {
+		wg.Add(1)
+		go func(n string) {
+			defer wg.Done()
+			a.stopPluginNoLock(n)
+		}(name)
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		a.appendLog("退出超时：部分插件停止超时，已继续退出")
+	}
+}
+
+func (a *App) onBeforeClose(ctx context.Context) bool {
+	if a.quitting.Load() {
+		return false
+	}
+	if !a.closePrompt.CompareAndSwap(false, true) {
+		return true
+	}
+	trayAvailable := a.trayActive.Load() && IsSystemTrayAlive()
+	a.emit("app:close-request", map[string]any{"trayAvailable": trayAvailable})
+	return true
+}
+
+// ResolveCloseAction 由应用内关闭弹窗调用。Windows 原生 MessageDialog
+// 只能稳定返回“是/否”，无法表达三个业务选项，因此关闭流程由前端弹窗决定。
+func (a *App) ResolveCloseAction(action string) error {
+	a.closePrompt.Store(false)
+	switch strings.TrimSpace(strings.ToLower(action)) {
+	case "exit":
+		a.quitting.Store(true)
+		runtime.Quit(a.ctxOrBackground())
+		return nil
+	case "minimize":
+		trayAvailable := a.trayActive.Load() && IsSystemTrayAlive()
+		if !trayAvailable {
+			return fmt.Errorf("系统托盘当前不可用")
+		}
+		runtime.WindowHide(a.ctxOrBackground())
+		a.appendLog("窗口已最小化到托盘")
+		return nil
+	case "cancel":
+		return nil
+	default:
+		return fmt.Errorf("未知的关闭选项：%s", action)
+	}
+}
+
+func (a *App) showWindow() {
+	a.ctxMu.RLock()
+	ctx := a.ctx
+	a.ctxMu.RUnlock()
+	if ctx == nil {
+		return
+	}
+	runtime.WindowShow(ctx)
+	runtime.WindowUnminimise(ctx)
+}
+
+func (a *App) quitFromTray() {
+	a.quitting.Store(true)
+	runtime.Quit(a.ctxOrBackground())
+}
+
+func (a *App) startTray() error {
+	stop, err := startSystemTray(
+		a.showWindow,
+		func() {
+			go func() {
+				_, _ = a.StopAllPlugins()
+			}()
+		},
+		a.quitFromTray,
+	)
+	if err != nil {
+		return err
+	}
+	a.trayMu.Lock()
+	a.trayStop = stop
+	a.trayMu.Unlock()
+	a.trayActive.Store(true)
+	return nil
+}
+
+func (a *App) stopTray() {
+	a.trayMu.Lock()
+	stop := a.trayStop
+	a.trayStop = nil
+	a.trayMu.Unlock()
+	a.trayActive.Store(false)
+	if stop != nil {
+		stop()
 	}
 }
 
@@ -206,13 +384,18 @@ func (a *App) RefreshPlugins() (Snapshot, error) {
 }
 
 func (a *App) SaveLiveConnection(room string, enabled bool) (Snapshot, error) {
+	room, err := normalizeLiveRoom(room, !enabled)
+	if err != nil {
+		return a.snapshot(), err
+	}
+
 	a.mu.Lock()
-	a.cfg.Live.Room = strings.TrimSpace(room)
+	a.cfg.Live.Room = room
 	a.cfg.Live.Enabled = enabled
-	cfg := a.cfg
+	cfg := cloneConfig(a.cfg)
 	a.mu.Unlock()
 
-	if err := config.Save(a.cfgPath, cfg); err != nil {
+	if err := a.saveAppConfig(cfg); err != nil {
 		return a.snapshot(), fmt.Errorf("保存直播连接失败：%w", err)
 	}
 	a.appendLog("直播连接参数已保存")
@@ -232,7 +415,7 @@ func (a *App) ClearLogs() Snapshot {
 
 func (a *App) snapshot() Snapshot {
 	a.mu.RLock()
-	cfg := a.cfg
+	cfg := cloneConfig(a.cfg)
 	manifests := make(map[string]plugin.Manifest, len(a.manifests))
 	for name, manifest := range a.manifests {
 		manifests[name] = manifest
@@ -248,6 +431,10 @@ func (a *App) snapshot() Snapshot {
 	states := make(map[string]map[string]any, len(a.states))
 	for name, state := range a.states {
 		states[name] = cloneMap(state)
+	}
+	restartCounts := make(map[string]int, len(a.restartCounts))
+	for name, count := range a.restartCounts {
+		restartCounts[name] = count
 	}
 	a.mu.RUnlock()
 
@@ -274,8 +461,24 @@ func (a *App) snapshot() Snapshot {
 		case crashed:
 			status = "异常退出"
 		}
+		stats := PluginRuntimeStats{RestartCount: restartCounts[name]}
+		if isRunning {
+			runtimeStats := running.Stats()
+			stats.EventsSent = runtimeStats.EventsSent
+			stats.EventsDropped = runtimeStats.EventsDropped
+			stats.QueueDepth = runtimeStats.QueueDepth
+			stats.QueueCapacity = runtimeStats.QueueCapacity
+			stats.AvgWriteLatencyMs = float64(runtimeStats.AverageWriteLatency.Microseconds()) / 1000
+			if !runtimeStats.LastHeartbeatAt.IsZero() {
+				stats.LastHeartbeatAt = runtimeStats.LastHeartbeatAt.UTC().Format(time.RFC3339)
+			}
+			stats.HeartbeatFailures = runtimeStats.HeartbeatFailures
+			stats.HeartbeatsSent = runtimeStats.HeartbeatsSent
+			stats.HeartbeatsAcked = runtimeStats.HeartbeatsAcked
+		}
 		plugins = append(plugins, PluginView{
 			Name:          manifest.Name,
+			DisplayName:   manifest.Label(),
 			Version:       manifest.Version,
 			Enabled:       enabled,
 			Running:       isRunning,
@@ -288,6 +491,7 @@ func (a *App) snapshot() Snapshot {
 			StatusFields:  append([]plugin.StatusField(nil), manifest.Status.Fields...),
 			EditableFiles: append([]plugin.EditableFile(nil), manifest.EditableFiles...),
 			State:         cloneMap(states[name]),
+			Stats:         stats,
 		})
 	}
 
@@ -364,8 +568,18 @@ func (a *App) refreshPluginManifests() ([]plugin.Manifest, error) {
 	manifests, errs := plugin.DiscoverAll(a.pluginsDir())
 	sort.Slice(manifests, func(i, j int) bool { return manifests[i].Name < manifests[j].Name })
 	next := make(map[string]plugin.Manifest, len(manifests))
+	compatible := make([]plugin.Manifest, 0, len(manifests))
 	for _, manifest := range manifests {
+		if err := plugin.ValidateContract(
+			manifest,
+			pluginAPIVersion,
+			events.SchemaVersion,
+		); err != nil {
+			errs = append(errs, err)
+			continue
+		}
 		next[manifest.Name] = manifest
+		compatible = append(compatible, manifest)
 	}
 
 	errorText := make([]string, 0, len(errs))
@@ -381,22 +595,20 @@ func (a *App) refreshPluginManifests() ([]plugin.Manifest, error) {
 	a.mu.Unlock()
 
 	if currentError != "" && currentError != previousError {
-		a.appendLog("插件清单错误：" + strings.Join(errorText, "；"))
+		a.appendLog("插件信息读取异常：" + strings.Join(errorText, "；"))
 	}
 	if len(errs) > 0 {
-		return manifests, fmt.Errorf("%s", strings.Join(errorText, "；"))
+		return compatible, fmt.Errorf("%s", strings.Join(errorText, "；"))
 	}
-	return manifests, nil
+	return compatible, nil
 }
 
 func (a *App) pluginsDir() string {
-	a.mu.RLock()
-	dir := a.cfg.PluginsDir
-	a.mu.RUnlock()
-	if filepath.IsAbs(dir) {
-		return filepath.Clean(dir)
-	}
-	return filepath.Join(a.baseDir, dir)
+	return filepath.Join(a.baseDir, "plugins")
+}
+
+func (a *App) pluginDataDir(name string) string {
+	return appdirs.New(a.dataDir).PluginDataDir(name)
 }
 
 func (a *App) pluginsDirLabel() string {
@@ -449,6 +661,44 @@ func cloneMap(values map[string]any) map[string]any {
 	return out
 }
 
+// saveAppConfig 统一落盘应用配置。配置文件损坏且隔离失败时拒绝写入，
+// 避免默认值覆盖损坏原文件，仅保留的隔离文件作为恢复证据。
+func (a *App) saveAppConfig(cfg config.Config) error {
+	if a != nil && a.configBroken {
+		target := a.configBackupPath
+		if target == "" {
+			target = a.cfgPath
+		}
+		return fmt.Errorf("配置文件已损坏（已保留为 %s），为保护数据已阻止自动保存，请手动检查后恢复", target)
+	}
+	return config.Save(a.cfgPath, cfg)
+}
+
+func cloneConfig(cfg config.Config) config.Config {
+	cloned := cfg
+	if cfg.Enabled != nil {
+		cloned.Enabled = make(map[string]bool, len(cfg.Enabled))
+		for name, enabled := range cfg.Enabled {
+			cloned.Enabled[name] = enabled
+		}
+	}
+	return cloned
+}
+
+// executableDir 返回当前可执行文件所在目录。获取失败时返回空字符串，
+// 调用方应视为无便携目录可用，禁止回退到 CWD 祖先。
+func executableDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	dir, err := filepath.Abs(filepath.Dir(exe))
+	if err != nil {
+		return filepath.Dir(exe)
+	}
+	return dir
+}
+
 func applicationDir() (string, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -460,27 +710,6 @@ func applicationDir() (string, error) {
 		return cwd, err
 	}
 	exeDir, _ := filepath.Abs(filepath.Dir(exe))
-
-	candidates := []string{exeDir, cwd}
-	for current := cwd; ; current = filepath.Dir(current) {
-		parent := filepath.Dir(current)
-		if parent == current {
-			break
-		}
-		candidates = append(candidates, parent)
-	}
-	seen := map[string]bool{}
-	for _, candidate := range candidates {
-		candidate = filepath.Clean(candidate)
-		key := strings.ToLower(candidate)
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		if fileExists(filepath.Join(candidate, "config.json")) {
-			return candidate, nil
-		}
-	}
 	if strings.Contains(strings.ToLower(exeDir), "go-build") {
 		return cwd, nil
 	}

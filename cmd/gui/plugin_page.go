@@ -287,7 +287,7 @@ func (p *pluginPage) buildConfigWidgets() ([]Widget, bool) {
 	if len(fields) == 0 {
 		return nil, false
 	}
-	values := loadPluginConfig(p.m)
+	values := loadPluginConfig(p.app.baseDir, p.m)
 	widgets := make([]Widget, 0, len(fields))
 	for _, field := range fields {
 		prop, _ := field.Value.(map[string]any)
@@ -588,7 +588,7 @@ func (p *pluginPage) scanOptions(field string, combo *walk.ComboBox) {
 
 func (p *pluginPage) saveConfig() {
 	fields := schemaFields(p.m.ConfigSchema)
-	values := loadPluginConfig(p.m)
+	values := loadPluginConfig(p.app.baseDir, p.m)
 	for _, field := range fields {
 		input, ok := p.inputs[field.Key]
 		if !ok {
@@ -611,7 +611,12 @@ func (p *pluginPage) saveConfig() {
 		p.setNotice("配置编码失败："+err.Error(), colorDanger)
 		return
 	}
-	if err := fsutil.WriteFileAtomic(pluginConfigPath(p.m), append(data, '\n'), 0644); err != nil {
+	path := pluginConfigPath(p.app.baseDir, p.m)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		p.setNotice("配置目录创建失败："+err.Error(), colorDanger)
+		return
+	}
+	if err := fsutil.WriteFileAtomic(path, append(data, '\n'), 0600); err != nil {
 		p.setNotice("配置写入失败："+err.Error(), colorDanger)
 		return
 	}
@@ -629,9 +634,10 @@ func (p *pluginPage) configReloadHint() string {
 
 func (p *pluginPage) buildFilePages() []TabPage {
 	pages := make([]TabPage, 0, len(p.m.EditableFiles))
+	dataDir := filepath.Dir(pluginConfigPath(p.app.baseDir, p.m))
 	for _, file := range p.m.EditableFiles {
 		file := file
-		path, err := safePluginFile(p.m, file.Path)
+		path, err := safePluginFileAt(dataDir, file.Path)
 		content := ""
 		if err == nil {
 			if data, readErr := os.ReadFile(path); readErr == nil {
@@ -680,12 +686,17 @@ func (p *pluginPage) saveFile(file plugin.EditableFile, editor *walk.TextEdit) {
 		p.setNotice(file.Label+" 不是合法 JSON，未保存。", colorDanger)
 		return
 	}
-	path, err := safePluginFile(p.m, file.Path)
+	dataDir := filepath.Dir(pluginConfigPath(p.app.baseDir, p.m))
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		p.setNotice("插件数据目录创建失败："+err.Error(), colorDanger)
+		return
+	}
+	path, err := safePluginFileAt(dataDir, file.Path)
 	if err != nil {
 		p.setNotice("文件路径非法："+err.Error(), colorDanger)
 		return
 	}
-	if err := fsutil.WriteFileAtomic(path, []byte(content), 0644); err != nil {
+	if err := fsutil.WriteFileAtomic(path, []byte(content), 0600); err != nil {
 		p.setNotice("文件写入失败："+err.Error(), colorDanger)
 		return
 	}
@@ -765,7 +776,7 @@ func formatStatusValue(value any, mappings map[string]string) string {
 	}
 }
 
-func loadPluginConfig(m plugin.Manifest) map[string]any {
+func loadPluginConfig(baseDir string, m plugin.Manifest) map[string]any {
 	values := map[string]any{}
 	for _, field := range schemaFields(m.ConfigSchema) {
 		prop, _ := field.Value.(map[string]any)
@@ -773,7 +784,7 @@ func loadPluginConfig(m plugin.Manifest) map[string]any {
 			values[field.Key] = value
 		}
 	}
-	if data, err := os.ReadFile(pluginConfigPath(m)); err == nil {
+	if data, err := os.ReadFile(pluginConfigPath(baseDir, m)); err == nil {
 		var current map[string]any
 		if json.Unmarshal(data, &current) == nil {
 			for key, value := range current {
@@ -784,8 +795,8 @@ func loadPluginConfig(m plugin.Manifest) map[string]any {
 	return values
 }
 
-func safePluginFile(m plugin.Manifest, relative string) (string, error) {
-	root, err := filepath.Abs(m.Dir)
+func safePluginFileAt(dataDir, relative string) (string, error) {
+	root, err := filepath.Abs(dataDir)
 	if err != nil {
 		return "", err
 	}

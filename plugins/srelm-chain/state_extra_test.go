@@ -1,0 +1,40 @@
+package main
+
+import "testing"
+
+func TestSetCountKeepsNegative(t *testing.T) {
+	var s State
+	s.SetCount(-5)
+	if c, l, _ := s.Snapshot(); c != -5 || l {
+		t.Fatalf("want -5/unlocked, got %d/%v", c, l)
+	}
+	// Existing key logic stays: negative count never triggers a decrement.
+	s.PressUnlock()
+	if c, _, _ := s.Snapshot(); c != -5 {
+		t.Fatalf("negative count must not decrement, got %d", c)
+	}
+}
+
+func TestSetCountLockPolicy(t *testing.T) {
+	var s State
+	s.SetCount(3)
+	if c, l, _ := s.Snapshot(); c != 3 || !l {
+		t.Fatalf("want 3/locked, got %d/%v", c, l)
+	}
+	s.SetCount(0)
+	if c, l, _ := s.Snapshot(); c != 0 || l {
+		t.Fatalf("want 0/idle, got %d/%v", c, l)
+	}
+}
+
+func TestAddStillClampsWhileSetCountAllowsNegative(t *testing.T) {
+	var s State
+	s.Add(-10)
+	if c, _, _ := s.Snapshot(); c != 0 {
+		t.Fatalf("Add must clamp at zero, got %d", c)
+	}
+	s.SetCount(-10)
+	if c, _, _ := s.Snapshot(); c != -10 {
+		t.Fatalf("SetCount must keep negative, got %d", c)
+	}
+}

@@ -152,10 +152,7 @@ func (a *app) setStatus(message string) {
 }
 
 func (a *app) pluginsDir() string {
-	if filepath.IsAbs(a.cfg.PluginsDir) {
-		return filepath.Clean(a.cfg.PluginsDir)
-	}
-	return filepath.Join(a.baseDir, a.cfg.PluginsDir)
+	return filepath.Join(a.baseDir, "plugins")
 }
 
 func (a *app) pluginsDirLabel() string {
@@ -423,7 +420,18 @@ func (a *app) startPlugin(name string, quiet bool) bool {
 		delete(a.states, name)
 		a.closePluginPage(name)
 	}
-	running, err := plugin.Start(m)
+	dataDir := filepath.Join(a.baseDir, "plugin-data", m.Name)
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		a.lastError[name] = err.Error()
+		a.appendLog("插件 " + name + " 数据目录创建失败：" + err.Error())
+		return false
+	}
+	running, err := plugin.StartWithOptions(
+		m,
+		plugin.Options{ExtraEnv: map[string]string{"SRELM_PLUGIN_DATA_DIR": dataDir}},
+		nil,
+		nil,
+	)
 	if err != nil {
 		a.lastError[name] = err.Error()
 		a.appendLog("插件 " + name + " 启动失败：" + err.Error())
@@ -1023,7 +1031,7 @@ func main() {
 	a.cfgPath = filepath.Join(baseDir, "config.json")
 	cfg, err := config.Load(a.cfgPath)
 	if err != nil {
-		cfg = config.Default(baseDir)
+		cfg = config.Default()
 		if a.startupIssue != "" {
 			a.startupIssue += "；"
 		}
@@ -1085,6 +1093,6 @@ func pathExists(path string) bool {
 	return err == nil
 }
 
-func pluginConfigPath(m plugin.Manifest) string {
-	return filepath.Join(m.Dir, "config.json")
+func pluginConfigPath(baseDir string, m plugin.Manifest) string {
+	return filepath.Join(baseDir, "plugin-data", m.Name, "config.json")
 }

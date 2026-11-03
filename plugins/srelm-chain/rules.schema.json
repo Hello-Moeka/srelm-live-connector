@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Srelm锁链整蛊 event rules",
+  "type": "object",
+  "required": ["schemaVersion", "rules"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "enabled", "event", "userFilter", "match", "action"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "title": {"type": "string", "minLength": 1},
+          "enabled": {"type": "boolean"},
+          "event": {"enum": ["danmu", "gift", "guard", "superchat", "interact"]},
+          "userFilter": {
+            "type": "object",
+            "required": ["enabled"],
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {"type": "boolean"},
+              "uids": {
+                "type": "array",
+                "items": {"type": "integer", "minimum": 1}
+              }
+            }
+          },
+          "match": {
+            "type": "object",
+            "properties": {
+              "text": {"type": "string"},
+              "textMode": {"enum": ["contains", "exact"]},
+              "giftName": {"type": "string"},
+              "minQuantity": {"type": "integer", "minimum": 0},
+              "guardLevel": {"type": "integer", "minimum": 1, "maximum": 3},
+              "minAmount": {"type": "integer", "minimum": 0},
+              "interactType": {"type": "integer", "minimum": 1, "maximum": 6}
+            }
+          },
+          "action": {
+            "type": "object",
+            "required": ["type", "allowNegative"],
+            "properties": {
+              "type": {"enum": ["add", "subtract", "set", "reset"]},
+              "value": {"type": "integer"},
+              "allowNegative": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    }
+  }
+}
