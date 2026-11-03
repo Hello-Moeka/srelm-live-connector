@@ -16,7 +16,7 @@
 在底座的“插件”页选择“导入 ZIP”，导入：
 
 ```text
-Srelm锁链整蛊-v1.1.2-plugin.zip
+srelm-chain-prank-v1.1.2-plugin.zip
 ```
 
 导入后插件默认停用。启用并启动插件后，点击“进入插件”调整配置、事件规则和覆盖层。
