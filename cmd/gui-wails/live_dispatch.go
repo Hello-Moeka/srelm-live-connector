@@ -61,20 +61,30 @@ func (a *App) dispatchLiveEvent(generation uint64, event events.Event) {
 		a.liveMu.Unlock()
 		return
 	}
-	a.liveStatus.LastEventKind = event.Kind
-	a.liveStatus.LastEventAt = event.TS
-	if a.liveStatus.LastEventAt == "" {
-		a.liveStatus.LastEventAt = time.Now().UTC().Format(time.RFC3339)
+	now := time.Now()
+	if !a.liveDeduper.Accept(event.ID, now) {
+		a.liveMu.Unlock()
+		return
 	}
-	a.liveEvents = append([]LiveEventView{liveEventView(event)}, a.liveEvents...)
-	if len(a.liveEvents) > maxLiveEventRows {
-		a.liveEvents = a.liveEvents[:maxLiveEventRows]
+	businessEvent := event.Kind != "system"
+	if businessEvent {
+		a.liveStatus.LastEventKind = event.Kind
+		a.liveStatus.LastEventAt = event.TS
+		if a.liveStatus.LastEventAt == "" {
+			a.liveStatus.LastEventAt = now.UTC().Format(time.RFC3339)
+		}
+		a.liveEvents = append([]LiveEventView{liveEventView(event)}, a.liveEvents...)
+		if len(a.liveEvents) > maxLiveEventRows {
+			a.liveEvents = a.liveEvents[:maxLiveEventRows]
+		}
 	}
 	view := a.liveConnectionViewLocked(configuredRoom)
 	_, failures := a.dispatchEventToPlugins(event)
 	a.liveMu.Unlock()
 
-	a.emit("live:state", view)
+	if businessEvent {
+		a.emit("live:state", view)
+	}
 	for _, failure := range failures {
 		a.appendLog(fmt.Sprintf(
 			"直播事件 %s 分发失败：%s（%s）",

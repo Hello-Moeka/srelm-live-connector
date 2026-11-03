@@ -2,7 +2,9 @@ package live
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,7 +54,7 @@ func DispatchOp5(body []byte, room string) (events.Event, error) {
 
 	kind := events.MapBilibiliCmd(cmd)
 	e := events.Event{
-		ID:   fmt.Sprintf("bili-%d", time.Now().UnixNano()),
+		ID:   bilibiliEventID(room, body),
 		Kind: kind, Source: "bilibili", TS: time.Now().UTC().Format(time.RFC3339),
 		Room: strings.TrimSpace(room), Data: map[string]any{},
 	}
@@ -74,6 +76,14 @@ func DispatchOp5(body []byte, room string) (events.Event, error) {
 		e.Text = cmd
 	}
 	return e, events.Validate(e)
+}
+
+func bilibiliEventID(room string, body []byte) string {
+	hash := sha256.New()
+	_, _ = hash.Write([]byte(strings.TrimSpace(room)))
+	_, _ = hash.Write([]byte{0})
+	_, _ = hash.Write(body)
+	return "bili-" + hex.EncodeToString(hash.Sum(nil)[:16])
 }
 
 func ensureJSONEOF(decoder *json.Decoder) error {
@@ -115,7 +125,7 @@ func mapGift(e *events.Event, raw map[string]any) {
 			e.Data["num"] = float64(decoded.Num)
 			e.Data["price"] = giftUnitPriceYuan(
 				decoded.TotalCoin,
-				decoded.DiscountPrice,
+				decoded.CoinField6,
 				decoded.Price,
 				decoded.Num,
 				decoded.CoinType,
@@ -141,19 +151,22 @@ func mapGift(e *events.Event, raw map[string]any) {
 	e.Data["price"] = giftUnitPriceYuan(totalCoin, discountPrice, price, num, coinType)
 }
 
-func giftUnitPriceYuan(totalCoin, discountPrice, unitCoin, quantity int64, coinType string) float64 {
+func giftUnitPriceYuan(totalCoin, fallbackTotalCoin, unitCoin, quantity int64, coinType string) float64 {
 	if strings.EqualFold(strings.TrimSpace(coinType), "silver") {
 		return 0
 	}
 	if quantity <= 0 {
 		quantity = 1
 	}
-	if totalCoin <= 0 {
-		unit := discountPrice
-		if unit <= 0 {
-			unit = unitCoin
+	if totalCoin <= 0 && fallbackTotalCoin > 0 {
+		if unitCoin > 0 && fallbackTotalCoin <= unitCoin {
+			totalCoin = fallbackTotalCoin * quantity
+		} else {
+			totalCoin = fallbackTotalCoin
 		}
-		totalCoin = unit * quantity
+	}
+	if totalCoin <= 0 && unitCoin > 0 {
+		totalCoin = unitCoin * quantity
 	}
 	if totalCoin <= 0 {
 		return 0

@@ -40,7 +40,7 @@ func TestDispatchSendGiftV2Protobuf(t *testing.T) {
 	if event.User == nil || event.User.UID != 10001 || event.User.Uname != "测试用户" {
 		t.Fatalf("gift V2 user = %#v", event.User)
 	}
-	if event.Data["giftName"] != "小心心" {
+	if event.Data["giftName"] != "你真好看" {
 		t.Fatalf("giftName = %#v", event.Data["giftName"])
 	}
 	if quantity, ok := event.Data["num"].(float64); !ok || quantity != 1 {
@@ -56,14 +56,14 @@ func TestDispatchSendGiftV2Protobuf(t *testing.T) {
 
 func TestDispatchSendGiftV2BatchProtobuf(t *testing.T) {
 	event := dispatchFixture(t, "op5_send_gift_v2_batch.json")
-	if event.Kind != "gift" || event.Data["giftName"] != "小电视飞船" {
+	if event.Kind != "gift" || event.Data["giftName"] != "人气票" {
 		t.Fatalf("unexpected gift V2 batch: %+v", event)
 	}
-	if quantity, ok := event.Data["num"].(float64); !ok || quantity != 10 {
-		t.Fatalf("num = %#v, want 10", event.Data["num"])
+	if quantity, ok := event.Data["num"].(float64); !ok || quantity != 2 {
+		t.Fatalf("num = %#v, want 2", event.Data["num"])
 	}
-	if price, ok := event.Data["price"].(float64); !ok || price != 100 {
-		t.Fatalf("price = %#v, want unit price 100 yuan", event.Data["price"])
+	if price, ok := event.Data["price"].(float64); !ok || price != 0.1 {
+		t.Fatalf("price = %#v, want unit price 0.1 yuan", event.Data["price"])
 	}
 }
 
@@ -205,6 +205,28 @@ func TestDispatchAcceptsSuffixedDanmuCommand(t *testing.T) {
 	}
 	if event.Kind != "danmu" || event.Text != "带参数的弹幕" {
 		t.Fatalf("unexpected suffixed command event: %+v", event)
+	}
+}
+
+func TestDispatchEventIDIsStableForSamePacket(t *testing.T) {
+	body := []byte(`{"cmd":"DANMU_MSG","info":[[], "重复测试", [10001, "测试用户"]]}`)
+	first, err := DispatchOp5(body, "123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := DispatchOp5(body, "123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID != second.ID {
+		t.Fatalf("same packet produced different IDs: %q != %q", first.ID, second.ID)
+	}
+	otherRoom, err := DispatchOp5(body, "654321")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == otherRoom.ID {
+		t.Fatal("event ID must include the room")
 	}
 }
 

@@ -6,7 +6,7 @@ status: executing
 stopped_at: 03-04 Task 1-2 complete; awaiting Task 3 real live acceptance
 last_updated: "2026-11-03T14:29:23.599Z"
 last_activity: 2026-11-03
-last_activity_desc: SEND_GIFT_V2 protobuf normalization added; awaiting real gift retest
+last_activity_desc: SEND_GIFT_V2 totals, exact-packet dedupe, and business-only history added; awaiting retest
 state_head: de5b4a512e16c27d903e6f70e8ee93cd89dbed7a
 progress:
   total_phases: 3
@@ -67,6 +67,8 @@ Progress: [█████░░░░░] 50%
 - [Phase 03]: 只要事件包含 user 对象，标准 JSON 契约就同时包含 uid 与 uname；无发送者的 system 事件不带 user。
 - [Phase 03]: SEND_GIFT 批次只转发一次并携带 data.num 与单价 data.price；COMBO_SEND、COMBO_END 和派生汇总包被丢弃。
 - [Phase 03]: 当前房间使用 SEND_GIFT_V2，礼物运行数据位于 data.pb base64 protobuf；V2 与旧 SEND_GIFT 归一化为同一 gift 契约。
+- [Phase 03]: SEND_GIFT_V2 字段 7 作为总价，字段 6 仅作兼容兜底；插件收到的是按数量换算后的单件人民币价格。
+- [Phase 03]: 真实事件历史只保留业务事件；相同原始包在 2 分钟窗口内按稳定哈希去重，系统包不覆盖最近业务事件。
 - [Phase 03]: 插件只接收执行业务所需的最小归一化字段；完整 raw 包、头像和认证材料保留在底座。
 
 ### Pending Todos

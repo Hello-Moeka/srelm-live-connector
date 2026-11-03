@@ -54,6 +54,7 @@ type App struct {
 	liveSupervisor  *live.Supervisor
 	liveStatus      live.ConnectionStatus
 	liveEvents      []LiveEventView
+	liveDeduper     liveEventDeduper
 }
 
 type AppInfo struct {

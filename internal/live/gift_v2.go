@@ -9,14 +9,14 @@ import (
 const maxGiftV2DecodedBytes = 64 << 10
 
 type giftV2Decoded struct {
-	UID           int64
-	Uname         string
-	GiftName      string
-	Num           int64
-	Price         int64
-	TotalCoin     int64
-	DiscountPrice int64
-	CoinType      string
+	UID        int64
+	Uname      string
+	GiftName   string
+	Num        int64
+	Price      int64
+	CoinField6 int64
+	TotalCoin  int64
+	CoinType   string
 }
 
 func decodeGiftV2(pb string) (giftV2Decoded, error) {
@@ -110,13 +110,13 @@ func decodeGiftV2Gift(data []byte, decoded *giftV2Decoded) error {
 			if err != nil {
 				return err
 			}
-			decoded.TotalCoin = int64(value)
+			decoded.CoinField6 = int64(value)
 		case field == 7 && wire == 0:
 			value, err := reader.varint()
 			if err != nil {
 				return err
 			}
-			decoded.DiscountPrice = int64(value)
+			decoded.TotalCoin = int64(value)
 		case field == 8 && wire == 2:
 			value, err := reader.bytes()
 			if err != nil {

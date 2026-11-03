@@ -9,6 +9,50 @@ import (
 
 const maxLiveEventRows = 30
 
+const (
+	liveEventDedupWindow = 2 * time.Minute
+	liveEventDedupMax    = 1024
+)
+
+type liveEventSeen struct {
+	id string
+	at time.Time
+}
+
+type liveEventDeduper struct {
+	seen  map[string]time.Time
+	order []liveEventSeen
+}
+
+func (d *liveEventDeduper) Accept(id string, now time.Time) bool {
+	if id == "" {
+		return true
+	}
+	if d.seen == nil {
+		d.seen = make(map[string]time.Time)
+	}
+	cutoff := now.Add(-liveEventDedupWindow)
+	for len(d.order) > 0 && d.order[0].at.Before(cutoff) {
+		delete(d.seen, d.order[0].id)
+		d.order = d.order[1:]
+	}
+	if _, exists := d.seen[id]; exists {
+		return false
+	}
+	d.seen[id] = now
+	d.order = append(d.order, liveEventSeen{id: id, at: now})
+	for len(d.order) > liveEventDedupMax {
+		delete(d.seen, d.order[0].id)
+		d.order = d.order[1:]
+	}
+	return true
+}
+
+func (d *liveEventDeduper) Reset() {
+	d.seen = nil
+	d.order = nil
+}
+
 type LiveEventView struct {
 	ID    string         `json:"id"`
 	Kind  string         `json:"kind"`

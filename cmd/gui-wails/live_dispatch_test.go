@@ -209,6 +209,48 @@ func TestLiveEventHistoryKeepsIdentityAndWhitelistsFields(t *testing.T) {
 	}
 }
 
+func TestLiveDispatchDeduplicatesExactPacketsAndSkipsSystemHistory(t *testing.T) {
+	supervisor, err := live.NewSupervisor(live.SupervisorOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{
+		liveGeneration: 9,
+		liveSupervisor: supervisor,
+		liveStatus: live.ConnectionStatus{
+			State:        live.ConnectionAuthenticated,
+			Room:         "123456",
+			StatusDetail: "弹幕连接已认证",
+		},
+	}
+	event := liveDispatchFixture(t, "../../internal/live/testdata/op5_send_gift_v2.json")
+
+	app.dispatchLiveEvent(9, event)
+	app.dispatchLiveEvent(9, event)
+	view := app.liveConnectionView()
+	if len(view.Events) != 1 {
+		t.Fatalf("duplicate packet created %d rows, want 1", len(view.Events))
+	}
+	if view.LastEventKind != "gift" {
+		t.Fatalf("last event kind = %q, want gift", view.LastEventKind)
+	}
+
+	app.dispatchLiveEvent(9, events.Event{
+		ID:     "system-rank",
+		Kind:   "system",
+		Source: "bilibili",
+		TS:     "2026-11-03T09:10:08Z",
+		Data:   map[string]any{"command": "ONLINE_RANK_V3"},
+	})
+	view = app.liveConnectionView()
+	if len(view.Events) != 1 || view.Events[0].Kind != "gift" {
+		t.Fatalf("system packet polluted business history: %+v", view.Events)
+	}
+	if view.LastEventKind != "gift" {
+		t.Fatalf("system packet replaced last business event: %+v", view)
+	}
+}
+
 func TestLiveStateHistoryAndSnapshotAreConcurrentSafe(t *testing.T) {
 	supervisor, err := live.NewSupervisor(live.SupervisorOptions{})
 	if err != nil {

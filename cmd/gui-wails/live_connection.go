@@ -68,6 +68,7 @@ func (a *App) ConnectLive(room string) (LiveConnectionView, error) {
 		StatusDetail: "正在连接直播间",
 	}
 	a.liveEvents = nil
+	a.liveDeduper.Reset()
 	view := a.liveConnectionViewLocked(configuredRoom)
 	a.liveMu.Unlock()
 
@@ -263,6 +264,7 @@ func (a *App) stopLive() {
 		StatusDetail: "已断开",
 	}
 	a.liveEvents = nil
+	a.liveDeduper.Reset()
 	a.liveMu.Unlock()
 	if supervisor != nil {
 		supervisor.Stop()
