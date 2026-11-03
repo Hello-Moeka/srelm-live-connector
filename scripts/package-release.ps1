@@ -72,9 +72,9 @@ if ($guiVersionInfo.FileVersion -notlike "$Version*" -or
     throw "主程序版本 $($guiVersionInfo.FileVersion) / $($guiVersionInfo.ProductVersion) 与打包版本 $Version 不一致"
 }
 
-$baseZipName = "$appFolderName-v$Version-base.zip"
-$pluginZipName = "$pluginName-v$pluginVersion-plugin.zip"
-$bundleZipName = "$appFolderName-v$Version-bundle.zip"
+$baseZipName = "srelm-live-connector-v$Version-base.zip"
+$pluginZipName = "srelm-chain-prank-v$pluginVersion-plugin.zip"
+$bundleZipName = "srelm-live-connector-v$Version-bundle.zip"
 $baseZipPath = Join-Path $distDir $baseZipName
 $pluginZipPath = Join-Path $distDir $pluginZipName
 $bundleZipPath = Join-Path $distDir $bundleZipName

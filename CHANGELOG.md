@@ -10,6 +10,9 @@
 - 官方插件 `Srelm锁链整蛊 v1.1.2`
 - 插件 API `1`
 - 事件协议 `schemaVersion=1`
+- `srelm-live-connector-v1.2.4-base.zip`
+- `srelm-chain-prank-v1.1.2-plugin.zip`
+- `srelm-live-connector-v1.2.4-bundle.zip`
 
 ### 主要变更
 

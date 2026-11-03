@@ -94,7 +94,7 @@
 
 使用 `bundle` 时，插件已经预装并启用。进入“插件”页启动 `Srelm锁链整蛊`，再点击“进入插件”调整锁定形态、按键、窗口目标和事件规则。
 
-使用 `base` 时，在“插件 → 导入 ZIP”选择 `Srelm锁链整蛊-v1.1.2-plugin.zip`。新导入插件默认停用，需要手动启用和启动。
+使用 `base` 时，在“插件 → 导入 ZIP”选择 `srelm-chain-prank-v1.1.2-plugin.zip`。新导入插件默认停用，需要手动启用和启动。
 
 > 没有连接真实直播间时，可以使用“事件演练”发送模拟事件；模拟事件不会访问 B 站。
 
@@ -148,9 +148,9 @@ powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1 -Version 1.
 `package-release.ps1` 会生成以下三个发布包，并验证版本、ZIP 根目录、必要文件和敏感运行数据：
 
 ```text
-dist/SrelmB站玩法连接器-v1.2.4-base.zip
-dist/Srelm锁链整蛊-v1.1.2-plugin.zip
-dist/SrelmB站玩法连接器-v1.2.4-bundle.zip
+dist/srelm-live-connector-v1.2.4-base.zip
+dist/srelm-chain-prank-v1.1.2-plugin.zip
+dist/srelm-live-connector-v1.2.4-bundle.zip
 dist/SHA256SUMS.txt
 ```
 
