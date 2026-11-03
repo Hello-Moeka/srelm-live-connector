@@ -165,6 +165,7 @@ func assertStandardUserJSON(t *testing.T, event events.Event) {
 	}
 	var payload struct {
 		User map[string]any `json:"user"`
+		Data map[string]any `json:"data"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		t.Fatal(err)
@@ -177,6 +178,11 @@ func assertStandardUserJSON(t *testing.T, event events.Event) {
 	}
 	if _, ok := payload.User["uname"]; !ok {
 		t.Fatal("standard user.uname missing")
+	}
+	for _, key := range []string{"uid", "uname", "username"} {
+		if _, exists := payload.Data[key]; exists {
+			t.Fatalf("user identity duplicated in data.%s", key)
+		}
 	}
 }
 
