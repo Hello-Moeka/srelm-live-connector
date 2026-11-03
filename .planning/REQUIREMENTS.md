@@ -7,8 +7,8 @@
 
 ### Authentication
 
-- [ ] **LIVE-01**: 用户能够使用 B 站网页二维码扫码登录，并在界面上看到登录中、待确认、成功、过期和失败状态。
-- [ ] **LIVE-02**: 登录成功后，用户能够看到当前账号昵称和 UID；应用重启后能够恢复有效会话，并能够主动退出登录和删除本地登录态。
+- [x] **LIVE-01**: 用户能够使用 B 站网页二维码扫码登录，并在界面上看到登录中、待确认、成功、过期和失败状态。
+- [x] **LIVE-02**: 登录成功后，用户能够看到当前账号昵称和 UID；应用重启后能够恢复有效会话，并能够主动退出登录和删除本地登录态。
 - [ ] **LIVE-03**: B 站 Cookie、二维码轮询凭证、弹幕 token 和 WebSocket 认证 key 不得写入日志、仓库、插件目录或明文配置文件。
 
 ### Live Session
@@ -35,8 +35,8 @@
 
 | Requirement | Phase | Plans | Status |
 |-------------|-------|-------|--------|
-| LIVE-01 | Phase 3 | 03-01 | Pending |
-| LIVE-02 | Phase 3 | 03-01 | Pending |
+| LIVE-01 | Phase 3 | 03-01 | Complete |
+| LIVE-02 | Phase 3 | 03-01 | Complete |
 | LIVE-03 | Phase 3 | 03-01, 03-02, 03-03, 03-04 | Pending |
 | LIVE-04 | Phase 3 | 03-02 | Pending |
 | LIVE-05 | Phase 3 | 03-02 | Pending |
