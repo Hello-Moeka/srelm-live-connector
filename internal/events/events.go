@@ -65,11 +65,11 @@ func MapBilibiliCmd(cmd string) string {
 		return "danmu"
 	case "SEND_GIFT", "SEND_GIFT_V2":
 		return "gift"
-	case "GUARD_BUY":
+	case "GUARD_BUY", "USER_TOAST_MSG", "USER_TOAST_MSG_V2":
 		return "guard"
 	case "SUPER_CHAT_MESSAGE":
 		return "superchat"
-	case "INTERACT_WORD", "WELCOME", "WELCOME_GUARD", "LIKE_INFO_V3_CLICK":
+	case "INTERACT_WORD", "INTERACT_WORD_V2", "WELCOME", "WELCOME_GUARD", "LIKE_INFO_V3_CLICK":
 		return "interact"
 	default:
 		return "system"

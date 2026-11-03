@@ -6,6 +6,8 @@
     "guard_level": 3,
     "num": 1,
     "price": 198000,
-    "gift_name": "舰长"
+    "gift_name": "舰长",
+    "start_time": 1700000000,
+    "end_time": 1702592000
   }
 }

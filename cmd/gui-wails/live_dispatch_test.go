@@ -65,6 +65,42 @@ func TestLiveDispatchGiftV2DrivesChainRules(t *testing.T) {
 	}
 }
 
+func TestLiveDispatchInteractV2ShareReachesHistory(t *testing.T) {
+	supervisor, err := live.NewSupervisor(live.SupervisorOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{
+		liveGeneration: 9,
+		liveSupervisor: supervisor,
+		liveStatus: live.ConnectionStatus{
+			State:        live.ConnectionAuthenticated,
+			Room:         "123456",
+			StatusDetail: "弹幕连接已认证",
+		},
+	}
+	body, err := os.ReadFile("../../internal/live/testdata/op5_interact_v2_share.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, err := live.DispatchOp5(body, "123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.dispatchLiveEvent(9, event)
+	view := app.liveConnectionView()
+	if len(view.Events) != 1 {
+		t.Fatalf("share event count = %d, want 1", len(view.Events))
+	}
+	got := view.Events[0]
+	if got.Kind != "interact" || got.UID != 10001 || got.Uname != "测试用户" {
+		t.Fatalf("unexpected share event: %+v", got)
+	}
+	if got.Data["msg_type"] != float64(events.InteractShareMsgType) {
+		t.Fatalf("share msg_type = %#v", got.Data["msg_type"])
+	}
+}
+
 func TestDispatchFiltersSubscriptions(t *testing.T) {
 	manifest, running := startGoEchoPlugin(t, "danmu-plugin", []string{"danmu"})
 	actions := make(chan string, 2)

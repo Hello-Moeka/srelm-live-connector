@@ -132,7 +132,7 @@ func decodeGiftV2Gift(data []byte, decoded *giftV2Decoded) error {
 	return nil
 }
 
-func giftV2Protobuf(data map[string]any) string {
+func eventV2Protobuf(data map[string]any) string {
 	if value, _ := data["pb"].(string); strings.TrimSpace(value) != "" {
 		return value
 	}

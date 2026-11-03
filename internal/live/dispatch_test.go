@@ -82,6 +82,7 @@ func TestDispatchKnownAndUnknownCommands(t *testing.T) {
 		{file: "op5_send_gift.json", kind: "gift", number: "price", wantNum: 1, uid: 10001, uname: "测试用户"},
 		{file: "op5_send_gift_v2.json", kind: "gift", number: "price", wantNum: 1, uid: 10001, uname: "测试用户"},
 		{file: "op5_guard.json", kind: "guard", number: "guard_level", wantNum: 3, uid: 10001, uname: "测试用户"},
+		{file: "op5_guard_toast_v2.json", kind: "guard", number: "guard_level", wantNum: 3, uid: 10001, uname: "测试用户"},
 		{file: "op5_superchat.json", kind: "superchat", text: "这是一条测试醒目留言", number: "price", wantNum: 30, uid: 10001, uname: "测试用户"},
 		{file: "op5_interact.json", kind: "interact", number: "msg_type", wantNum: 2, uid: 10001, uname: "测试用户"},
 		{file: "op5_like.json", kind: "interact", number: "msg_type", wantNum: events.InteractLikeMsgType, uid: 10001, uname: "测试用户"},
@@ -247,6 +248,50 @@ func TestDispatchInteractionTypesAndIdentity(t *testing.T) {
 
 	like := dispatchFixture(t, "op5_like.json")
 	assertInteractionFields(t, like, events.InteractLikeMsgType)
+}
+
+func TestDispatchInteractV2Share(t *testing.T) {
+	event := dispatchFixture(t, "op5_interact_v2_share.json")
+	assertInteractionFields(t, event, events.InteractShareMsgType)
+	if event.TS != "2026-11-03T09:10:00Z" {
+		t.Fatalf("interact V2 timestamp = %q", event.TS)
+	}
+}
+
+func TestLegacyAndV2ShareProduceSemanticEventID(t *testing.T) {
+	legacy, err := DispatchOp5(
+		[]byte(`{"cmd":"INTERACT_WORD","data":{"uid":10001,"uname":"测试用户","msg_type":3,"timestamp":1793697000}}`),
+		"123456",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2 := dispatchFixture(t, "op5_interact_v2_share.json")
+	if legacy.ID != v2.ID {
+		t.Fatalf("share variants produced different IDs: %q != %q", legacy.ID, v2.ID)
+	}
+}
+
+func TestGuardVariantsShareSemanticEventID(t *testing.T) {
+	guardBuy := dispatchFixture(t, "op5_guard.json")
+	toastV2 := dispatchFixture(t, "op5_guard_toast_v2.json")
+	if guardBuy.ID != toastV2.ID {
+		t.Fatalf("guard variants produced different IDs: %q != %q", guardBuy.ID, toastV2.ID)
+	}
+	if toastV2.TS != "2023-11-14T22:13:20Z" {
+		t.Fatalf("guard toast timestamp = %q", toastV2.TS)
+	}
+}
+
+func TestSuperChatUsesMessageIDForDeduplication(t *testing.T) {
+	first := dispatchFixture(t, "op5_superchat.json")
+	second := dispatchFixture(t, "op5_superchat.json")
+	if first.ID != second.ID {
+		t.Fatalf("same super chat produced different IDs: %q != %q", first.ID, second.ID)
+	}
+	if first.TS != "2026-11-03T05:50:00Z" {
+		t.Fatalf("super chat timestamp = %q", first.TS)
+	}
 }
 
 func assertInteractionFields(t *testing.T, event events.Event, wantType int) {

@@ -6,7 +6,7 @@ status: executing
 stopped_at: 03-04 Task 1-2 complete; awaiting Task 3 real live acceptance
 last_updated: "2026-11-03T14:29:23.599Z"
 last_activity: 2026-11-03
-last_activity_desc: SEND_GIFT_V2 totals, exact-packet dedupe, and business-only history added; awaiting retest
+last_activity_desc: INTERACT_WORD_V2 share and USER_TOAST_MSG_V2 guard compatibility added; awaiting retest
 state_head: de5b4a512e16c27d903e6f70e8ee93cd89dbed7a
 progress:
   total_phases: 3
@@ -69,6 +69,9 @@ Progress: [█████░░░░░] 50%
 - [Phase 03]: 当前房间使用 SEND_GIFT_V2，礼物运行数据位于 data.pb base64 protobuf；V2 与旧 SEND_GIFT 归一化为同一 gift 契约。
 - [Phase 03]: SEND_GIFT_V2 字段 7 作为总价，字段 6 仅作兼容兜底；插件收到的是按数量换算后的单件人民币价格。
 - [Phase 03]: 真实事件历史只保留业务事件；相同原始包在 2 分钟窗口内按稳定哈希去重，系统包不覆盖最近业务事件。
+- [Phase 03]: 当前互动主命令为 INTERACT_WORD_V2，pb 字段 5 为类型（3=分享）；旧 INTERACT_WORD 保留兼容并按 UID+类型+时间合并。
+- [Phase 03]: USER_TOAST_MSG / V2 与 GUARD_BUY 都归为上舰；同一 UID、等级、月份和开始时间在底座按语义身份去重。
+- [Phase 03]: DANMU_MSG、SUPER_CHAT_MESSAGE、LIKE_INFO_V3_CLICK 仍使用 JSON；SC 使用消息 ID 作为稳定身份。
 - [Phase 03]: 插件只接收执行业务所需的最小归一化字段；完整 raw 包、头像和认证材料保留在底座。
 
 ### Pending Todos
@@ -79,6 +82,7 @@ None yet.
 
 - B 站直播接口来自第三方逆向资料，真实字段和压缩协议需要执行阶段用录制包与直播验收确认。
 - 03-04 Task 3 为 blocking-human：真实扫码、真实直播间、断网恢复、事件身份字段和游戏内键鼠效果必须由用户验收。
+- SEND_GIFT_V2 盲盒包可能包含多个 `gift_items`；当前单事件归一化只保留一个结果，盲盒多结果尚未纳入验收。
 
 ## Deferred Items
 

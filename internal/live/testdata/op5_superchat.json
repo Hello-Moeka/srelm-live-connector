@@ -1,6 +1,8 @@
 {
   "cmd": "SUPER_CHAT_MESSAGE",
   "data": {
+    "id": 12345,
+    "ts": 1793685000,
     "message": "这是一条测试醒目留言",
     "price": 30,
     "uid": 10001,

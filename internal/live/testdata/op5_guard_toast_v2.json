@@ -1,0 +1,26 @@
+{
+  "cmd": "USER_TOAST_MSG_V2",
+  "data": {
+    "sender_uinfo": {
+      "uid": 10001,
+      "base": {
+        "name": "测试用户"
+      }
+    },
+    "guard_info": {
+      "guard_level": 3,
+      "role_name": "舰长",
+      "start_time": 1700000000,
+      "end_time": 1702592000
+    },
+    "pay_info": {
+      "num": 1,
+      "price": 198000,
+      "unit": "月",
+      "payflow_id": "fixture-payflow"
+    },
+    "gift_info": {
+      "gift_id": 10003
+    }
+  }
+}

@@ -64,11 +64,11 @@ func DispatchOp5(body []byte, room string) (events.Event, error) {
 		mapDanmu(&e, raw)
 	case "SEND_GIFT", "SEND_GIFT_V2":
 		mapGift(&e, raw)
-	case "GUARD_BUY":
+	case "GUARD_BUY", "USER_TOAST_MSG", "USER_TOAST_MSG_V2":
 		mapGuard(&e, raw)
 	case "SUPER_CHAT_MESSAGE":
 		mapSuperChat(&e, raw)
-	case "INTERACT_WORD", "WELCOME", "WELCOME_GUARD", "LIKE_INFO_V3_CLICK":
+	case "INTERACT_WORD", "INTERACT_WORD_V2", "WELCOME", "WELCOME_GUARD", "LIKE_INFO_V3_CLICK":
 		mapInteract(&e, raw, cmd)
 	default:
 		e.Data["unknown"] = true
@@ -83,6 +83,18 @@ func bilibiliEventID(room string, body []byte) string {
 	_, _ = hash.Write([]byte(strings.TrimSpace(room)))
 	_, _ = hash.Write([]byte{0})
 	_, _ = hash.Write(body)
+	return "bili-" + hex.EncodeToString(hash.Sum(nil)[:16])
+}
+
+func bilibiliSemanticID(kind, room string, parts ...string) string {
+	hash := sha256.New()
+	_, _ = hash.Write([]byte(kind))
+	_, _ = hash.Write([]byte{0})
+	_, _ = hash.Write([]byte(strings.TrimSpace(room)))
+	for _, part := range parts {
+		_, _ = hash.Write([]byte{0})
+		_, _ = hash.Write([]byte(part))
+	}
 	return "bili-" + hex.EncodeToString(hash.Sum(nil)[:16])
 }
 
@@ -118,7 +130,7 @@ func mapDanmu(e *events.Event, raw map[string]any) {
 
 func mapGift(e *events.Event, raw map[string]any) {
 	data := mapValue(raw["data"])
-	if pb := giftV2Protobuf(data); pb != "" {
+	if pb := eventV2Protobuf(data); pb != "" {
 		if decoded, err := decodeGiftV2(pb); err == nil {
 			setEventUser(e, decoded.UID, decoded.Uname)
 			e.Data["giftName"] = decoded.GiftName
@@ -176,14 +188,65 @@ func giftUnitPriceYuan(totalCoin, fallbackTotalCoin, unitCoin, quantity int64, c
 
 func mapGuard(e *events.Event, raw map[string]any) {
 	data := mapValue(raw["data"])
-	uname := textValue(data["username"])
-	if uname == "" {
-		uname = textValue(data["uname"])
+	guardInfo := mapValue(data["guard_info"])
+	payInfo := mapValue(data["pay_info"])
+	senderInfo := mapValue(data["sender_uinfo"])
+	senderBase := mapValue(senderInfo["base"])
+
+	var uid int64
+	var uname string
+	var guardLevel int64
+	var num int64
+	var startTime int64
+	var payflowID string
+	if len(guardInfo) > 0 {
+		uid, _ = int64Value(senderInfo["uid"])
+		uname = textValue(senderBase["name"])
+		if uname == "" {
+			uname = textValue(data["username"])
+		}
+		guardLevel, _ = int64Value(guardInfo["guard_level"])
+		startTime, _ = int64Value(guardInfo["start_time"])
+		num, _ = int64Value(payInfo["num"])
+		payflowID = textValue(payInfo["payflow_id"])
+	} else {
+		uid, _ = int64Value(data["uid"])
+		uname = textValue(data["username"])
+		if uname == "" {
+			uname = textValue(data["uname"])
+		}
+		guardLevel, _ = int64Value(data["guard_level"])
+		num, _ = int64Value(data["num"])
+		startTime, _ = int64Value(data["start_time"])
+		payflowID = textValue(data["payflow_id"])
 	}
-	uid, _ := int64Value(data["uid"])
+
 	setEventUser(e, uid, uname)
-	copyNumericFields(e.Data, data, "guard_level", "num")
-	setDefaultQuantity(e.Data, "num")
+	if guardLevel > 0 {
+		e.Data["guard_level"] = float64(guardLevel)
+	}
+	if num <= 0 {
+		num = 1
+	}
+	e.Data["num"] = float64(num)
+	if startTime > 0 {
+		e.TS = time.Unix(startTime, 0).UTC().Format(time.RFC3339)
+	}
+
+	identityTime := strconv.FormatInt(startTime, 10)
+	if identityTime == "0" {
+		identityTime = payflowID
+	}
+	if identityTime != "" {
+		e.ID = bilibiliSemanticID(
+			"guard",
+			e.Room,
+			strconv.FormatInt(uid, 10),
+			strconv.FormatInt(guardLevel, 10),
+			strconv.FormatInt(num, 10),
+			identityTime,
+		)
+	}
 }
 
 func mapSuperChat(e *events.Event, raw map[string]any) {
@@ -197,10 +260,26 @@ func mapSuperChat(e *events.Event, raw map[string]any) {
 	setEventUser(e, uid, uname)
 	e.Text = textValue(data["message"])
 	copyNumericFields(e.Data, data, "price")
+	if timestamp, _ := int64Value(data["ts"]); timestamp > 0 {
+		e.TS = time.Unix(timestamp, 0).UTC().Format(time.RFC3339)
+	}
+	if eventID := textValue(data["id"]); eventID != "" {
+		e.ID = bilibiliSemanticID("superchat", e.Room, eventID)
+	}
 }
 
 func mapInteract(e *events.Event, raw map[string]any, cmd string) {
 	data := mapValue(raw["data"])
+	if cmd == "INTERACT_WORD_V2" {
+		if pb := eventV2Protobuf(data); pb != "" {
+			if decoded, err := decodeInteractV2(pb); err == nil {
+				setEventUser(e, decoded.UID, decoded.Uname)
+				e.Data["msg_type"] = float64(decoded.MsgType)
+				normalizeInteractionID(e, decoded.Timestamp)
+				return
+			}
+		}
+	}
 	setEventUserFromData(e, data, "uid", "uname")
 	copyNumericFields(e.Data, data, "msg_type")
 	switch cmd {
@@ -211,6 +290,32 @@ func mapInteract(e *events.Event, raw map[string]any, cmd string) {
 			e.Data["msg_type"] = float64(events.InteractEnterMsgType)
 		}
 	}
+	timestamp, _ := int64Value(data["timestamp"])
+	if timestamp <= 0 {
+		timestamp, _ = int64Value(data["click_time"])
+	}
+	normalizeInteractionID(e, timestamp)
+}
+
+func normalizeInteractionID(e *events.Event, timestamp int64) {
+	if timestamp > 0 {
+		e.TS = time.Unix(timestamp, 0).UTC().Format(time.RFC3339)
+	}
+	msgType, _ := e.Data["msg_type"].(float64)
+	uid := int64(0)
+	if e.User != nil {
+		uid = e.User.UID
+	}
+	if msgType <= 0 || timestamp <= 0 {
+		return
+	}
+	e.ID = bilibiliSemanticID(
+		"interact",
+		e.Room,
+		strconv.FormatInt(uid, 10),
+		strconv.FormatInt(int64(msgType), 10),
+		strconv.FormatInt(timestamp, 10),
+	)
 }
 
 func commandBase(value string) string {
