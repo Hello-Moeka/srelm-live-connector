@@ -1,8 +1,8 @@
 ---
-status: verifying
+status: resolved
 trigger: GUI 页面会闪烁；全屏 overlay 丢失置顶；窗口 overlay 覆盖异常；窗口模式解锁键没有被捕获。
 created: 2026-11-03
-updated: 2026-11-03 12:15
+updated: 2026-11-04
 ---
 
 # GUI Flicker And Window Overlay
@@ -29,7 +29,7 @@ updated: 2026-11-03 12:15
 hypothesis: the first Wails migration left the overlay at the normal Z-order band because `WS_EX_TOPMOST` was absent at window creation, and every 32ms refresh was issued from a separate goroutine instead of the overlay's owning window thread. Periodic `SetWindowPos(HWND_TOPMOST)` alone did not produce the requested result.
 test: create the overlay with `WS_EX_TOPMOST`, drive refresh from `WM_TIMER` on the overlay thread, verify the actual extended style after every placement, then have the user retest fullscreen and window modes.
 expecting: both modes expose a real topmost overlay; window mode remains clipped to the foreground target and follows its rectangle.
-next_action: user live verification on `dist/SrelmB站玩法连接器.exe` with the rebuilt `dist/plugins/chain/chain.exe`.
+next_action: none; user completed real-machine acceptance on 2026-11-04.
 
 ## Evidence
 
@@ -81,11 +81,13 @@ next_action: user live verification on `dist/SrelmB站玩法连接器.exe` with 
   note: Root cause was `WM_PAINT` using `GetWindowRect` screen coordinates as if they were client coordinates, so the background clear started at the overlay's desktop position and never covered the full client surface. The handler now uses `GetClientRect`, restores selected GDI objects, suppresses redundant erase, moves with `SWP_NOCOPYBITS`, and only reapplies Z order without moving while geometry is stable.
 - timestamp: 2026-11-03 12:15
   note: Repeated offscreen resize from `626x353` to `886x493` produced clean `PrintWindow` frames before and after the resize. Both frames contained exactly one centered `10` counter box with no old text or dark fragments.
+- timestamp: 2026-11-04
+  note: User confirmed that all real-machine GUI, fullscreen overlay, window-follow, browser-source, and input acceptance checks passed. Session archived as resolved.
 
 ## Resolution
 
 root_cause: Walk 的插件页重绘闪烁通过迁移 Wails/React 解决；覆盖层 Z 序问题来自创建样式缺少 `WS_EX_TOPMOST` 且刷新线程不属于窗口；窗口模式残影来自 `WM_PAINT` 把 `GetWindowRect` 的屏幕坐标直接当成客户区坐标清屏，窗口移动或缩放后旧计数牌像素无法被覆盖。
 fix: 覆盖层创建样式直接包含 `WS_EX_TOPMOST`；跟进逻辑由窗口线程的 `WM_TIMER` 执行并校验实际扩展样式；绘制改用 `GetClientRect` 完整清屏；移动时使用 `SWP_NOCOPYBITS`，稳定跟随时只重设置顶而不移动；几何或计数变化时同步重绘；GDI 选入对象在删除前恢复原对象。键鼠锁定与 keyup 归属逻辑保持不变。
-verification: 全量 Go 测试、`go vet`、前端生产构建和 chain 构建通过；原生探针确认 topmost、layered、transparent、noactivate 样式存在；屏幕外探针确认覆盖层 Z 序高于前台目标；窗口从 `626x353` 缩放到 `886x493` 的前后抓图均只有一个居中的计数牌，无旧黑块或旧文字残留。全屏真实前台窗口和用户桌面视觉效果仍需实测。
+verification: 全量 Go 测试、`go vet`、前端生产构建和 chain 构建通过；原生探针确认 topmost、layered、transparent、noactivate 样式存在；屏幕外探针确认覆盖层 Z 序高于前台目标；窗口从 `626x353` 缩放到 `886x493` 的前后抓图均只有一个居中的计数牌，无旧黑块或旧文字残留。用户于 2026-11-04 确认实机视觉与交互验收通过。
 files_changed: plugins/chain/overlay.go, plugins/chain/overlay_test.go, dist/plugins/chain/chain.exe, .planning/debug/gui-flicker-window-overlay.md, .planning/phases/02-chain/02-PLAN.md, .planning/phases/02-chain/02-CONTEXT.md, README.md
 

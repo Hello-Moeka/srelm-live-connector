@@ -16,13 +16,13 @@
     {
       "number": "3",
       "name": "真实直播接入与联调",
-      "status": "pending"
+      "status": "complete"
     }
   ],
   "next": {
-    "command": "$gsd-progress --next",
-    "label": "Advance to the next step",
-    "reason": "Phase 3 of 3 · 50% · executing"
+    "command": "$gsd-progress",
+    "label": "Show progress",
+    "reason": "Unsure of state — showing progress"
   },
-  "updated_at": "2026-11-03T06:08:04.602Z"
+  "updated_at": "2026-11-03T19:07:10.775Z"
 }
