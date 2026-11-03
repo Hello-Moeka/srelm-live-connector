@@ -6,8 +6,20 @@ export function ClearLogs() {
   return window['go']['main']['App']['ClearLogs']();
 }
 
+export function ConnectLive(arg1) {
+  return window['go']['main']['App']['ConnectLive'](arg1);
+}
+
+export function DisconnectLive() {
+  return window['go']['main']['App']['DisconnectLive']();
+}
+
 export function GetBilibiliAuth() {
   return window['go']['main']['App']['GetBilibiliAuth']();
+}
+
+export function GetLiveConnection() {
+  return window['go']['main']['App']['GetLiveConnection']();
 }
 
 export function GetPluginDetail(arg1) {

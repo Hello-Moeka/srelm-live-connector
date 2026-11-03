@@ -41,11 +41,47 @@ export namespace main {
 	        this.version = source["version"];
 	    }
 	}
+	export class LiveConnectionView {
+	    state: string;
+	    room: string;
+	    realRoom: number;
+	    anchorUid: number;
+	    lastConnectedAt: string;
+	    lastErrorCode: string;
+	    statusDetail: string;
+	    popularity: number;
+	    reconnectCount: number;
+
+	    static createFrom(source: any = {}) {
+	        return new LiveConnectionView(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = source["state"];
+	        this.room = source["room"];
+	        this.realRoom = source["realRoom"];
+	        this.anchorUid = source["anchorUid"];
+	        this.lastConnectedAt = source["lastConnectedAt"];
+	        this.lastErrorCode = source["lastErrorCode"];
+	        this.statusDetail = source["statusDetail"];
+	        this.popularity = source["popularity"];
+	        this.reconnectCount = source["reconnectCount"];
+	    }
+	}
 	export class LiveView {
 	    enabled: boolean;
 	    room: string;
 	    credentialConfigured: boolean;
 	    status: string;
+	    connectionState: string;
+	    realRoom: number;
+	    anchorUid: number;
+	    lastConnectedAt: string;
+	    lastErrorCode: string;
+	    statusDetail: string;
+	    popularity: number;
+	    reconnectCount: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new LiveView(source);
@@ -57,6 +93,14 @@ export namespace main {
 	        this.room = source["room"];
 	        this.credentialConfigured = source["credentialConfigured"];
 	        this.status = source["status"];
+	        this.connectionState = source["connectionState"];
+	        this.realRoom = source["realRoom"];
+	        this.anchorUid = source["anchorUid"];
+	        this.lastConnectedAt = source["lastConnectedAt"];
+	        this.lastErrorCode = source["lastErrorCode"];
+	        this.statusDetail = source["statusDetail"];
+	        this.popularity = source["popularity"];
+	        this.reconnectCount = source["reconnectCount"];
 	    }
 	}
 	export class PluginFileView {

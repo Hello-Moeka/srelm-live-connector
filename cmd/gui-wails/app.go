@@ -64,6 +64,14 @@ type LiveView struct {
 	Room                 string `json:"room"`
 	CredentialConfigured bool   `json:"credentialConfigured"`
 	Status               string `json:"status"`
+	ConnectionState      string `json:"connectionState"`
+	RealRoom             int64  `json:"realRoom"`
+	AnchorUID            int64  `json:"anchorUid"`
+	LastConnectedAt      string `json:"lastConnectedAt"`
+	LastErrorCode        string `json:"lastErrorCode"`
+	StatusDetail         string `json:"statusDetail"`
+	Popularity           uint32 `json:"popularity"`
+	ReconnectCount       int    `json:"reconnectCount"`
 }
 
 type PluginView struct {
@@ -281,19 +289,21 @@ func (a *App) snapshot() Snapshot {
 	if a.auth != nil {
 		authView = a.auth.AuthStatus()
 	}
+	connection := a.liveConnectionViewLocked(cfg.Live.Room)
 	liveView := LiveView{
 		Enabled:              cfg.Live.Enabled,
 		Room:                 cfg.Live.Room,
 		CredentialConfigured: authView.Phase == live.QrPhaseSuccess,
+		ConnectionState:      connection.State,
+		RealRoom:             connection.RealRoom,
+		AnchorUID:            connection.AnchorUID,
+		LastConnectedAt:      connection.LastConnectedAt,
+		LastErrorCode:        connection.LastErrorCode,
+		StatusDetail:         connection.StatusDetail,
+		Popularity:           connection.Popularity,
+		ReconnectCount:       connection.ReconnectCount,
 	}
-	switch {
-	case strings.TrimSpace(liveView.Room) == "":
-		liveView.Status = "尚未配置直播间"
-	case liveView.Enabled:
-		liveView.Status = "连接参数已保存，真实直播接入待完成"
-	default:
-		liveView.Status = "仅保存参数，连接未启用"
-	}
+	liveView.Status = liveViewStatus(liveView)
 
 	return Snapshot{
 		App:        AppInfo{Name: appName, Version: appVersion},
@@ -302,6 +312,38 @@ func (a *App) snapshot() Snapshot {
 		Live:       liveView,
 		Plugins:    plugins,
 		Logs:       a.logSnapshot(),
+	}
+}
+
+func liveViewStatus(view LiveView) string {
+	if !view.CredentialConfigured {
+		return "B站账号未登录"
+	}
+	switch view.ConnectionState {
+	case string(live.ConnectionConnecting):
+		return "正在连接直播间"
+	case string(live.ConnectionAuthenticated):
+		if view.RealRoom > 0 {
+			return fmt.Sprintf("直播连接已认证 · 房间 %d", view.RealRoom)
+		}
+		return "直播连接已认证"
+	case string(live.ConnectionReconnecting):
+		return "直播连接中断，正在重连"
+	case string(live.ConnectionError):
+		if view.LastErrorCode != "" {
+			return view.StatusDetail + "（" + view.LastErrorCode + "）"
+		}
+		return view.StatusDetail
+	case string(live.ConnectionDisconnected):
+		return "直播连接已断开"
+	}
+	switch {
+	case strings.TrimSpace(view.Room) == "":
+		return "尚未配置直播间"
+	case view.Enabled:
+		return "连接参数已保存，等待连接"
+	default:
+		return "仅保存参数，连接未启用"
 	}
 }
 

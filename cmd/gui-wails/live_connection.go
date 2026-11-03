@@ -68,6 +68,7 @@ func (a *App) ConnectLive(room string) (LiveConnectionView, error) {
 	a.liveConn = client
 	a.liveStatus = live.ConnectionStatus{
 		State:        live.ConnectionConnecting,
+		Room:         room,
 		StatusDetail: "正在连接直播间",
 	}
 	view := a.liveConnectionViewLocked(configuredRoom)
@@ -100,6 +101,7 @@ func (a *App) DisconnectLive() (LiveConnectionView, error) {
 	a.liveConn = nil
 	a.liveStatus = live.ConnectionStatus{
 		State:        live.ConnectionIdle,
+		Room:         configuredRoom,
 		StatusDetail: "已断开",
 	}
 	view := a.liveConnectionViewLocked(configuredRoom)
@@ -135,6 +137,7 @@ func (a *App) onLiveState(generation uint64, status live.ConnectionStatus) {
 	configuredRoom := a.savedLiveRoom()
 	view := LiveConnectionView{
 		State:           string(status.State),
+		Room:            status.Room,
 		RealRoom:        status.RealRoom,
 		AnchorUID:       status.AnchorUID,
 		LastConnectedAt: status.LastConnectedAt,
@@ -150,9 +153,12 @@ func (a *App) onLiveState(generation uint64, status live.ConnectionStatus) {
 		return
 	}
 	previous := a.liveStatus.State
-	view.Room = configuredRoom
+	if strings.TrimSpace(view.Room) == "" {
+		view.Room = configuredRoom
+	}
 	a.liveStatus = live.ConnectionStatus{
 		State:           live.ConnectionState(view.State),
+		Room:            view.Room,
 		RealRoom:        view.RealRoom,
 		AnchorUID:       view.AnchorUID,
 		LastConnectedAt: view.LastConnectedAt,
@@ -183,9 +189,13 @@ func (a *App) liveConnectionView() LiveConnectionView {
 
 func (a *App) liveConnectionViewLocked(configuredRoom string) LiveConnectionView {
 	status := a.liveStatus
+	room := strings.TrimSpace(status.Room)
+	if room == "" {
+		room = configuredRoom
+	}
 	return LiveConnectionView{
 		State:           string(status.State),
-		Room:            configuredRoom,
+		Room:            room,
 		RealRoom:        status.RealRoom,
 		AnchorUID:       status.AnchorUID,
 		LastConnectedAt: status.LastConnectedAt,
@@ -209,6 +219,7 @@ func (a *App) stopLive() {
 	a.liveConn = nil
 	a.liveStatus = live.ConnectionStatus{
 		State:        live.ConnectionIdle,
+		Room:         "",
 		StatusDetail: "已断开",
 	}
 	a.liveMu.Unlock()

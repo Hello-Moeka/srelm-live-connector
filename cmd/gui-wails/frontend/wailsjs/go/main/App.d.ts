@@ -5,7 +5,13 @@ import {live} from '../models';
 
 export function ClearLogs():Promise<main.Snapshot>;
 
+export function ConnectLive(arg1:string):Promise<main.LiveConnectionView>;
+
+export function DisconnectLive():Promise<main.LiveConnectionView>;
+
 export function GetBilibiliAuth():Promise<live.AuthView>;
+
+export function GetLiveConnection():Promise<main.LiveConnectionView>;
 
 export function GetPluginDetail(arg1:string):Promise<main.PluginDetail>;
 

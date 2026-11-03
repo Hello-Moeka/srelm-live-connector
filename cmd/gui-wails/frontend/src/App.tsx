@@ -35,6 +35,8 @@ import {
 } from 'lucide-react'
 import {
   ClearLogs,
+  ConnectLive,
+  DisconnectLive,
   GetPluginDetail,
   GetSnapshot,
   ImportPluginFolder,
@@ -152,6 +154,16 @@ export default function App() {
         } as main.PluginDetail
       })
     })
+    const cancelLiveState = EventsOn('live:state', (...data: any[]) => {
+      const payload = eventPayload<main.LiveConnectionView>(data)
+      if (!payload) return
+      setSnapshot((current) => {
+        if (!current) return current
+        const next = main.Snapshot.createFrom(current)
+        next.live = mergeLiveConnection(current.live, payload)
+        return next
+      })
+    })
     const cancelLog = EventsOn('app:log', (...data: any[]) => {
       const line = typeof data[0] === 'string' ? data[0] : ''
       if (!line) return
@@ -165,6 +177,7 @@ export default function App() {
       alive = false
       cancelSnapshot()
       cancelState()
+      cancelLiveState()
       cancelLog()
     }
   }, [])
@@ -209,6 +222,15 @@ export default function App() {
           credentialConfigured: next.phase === 'success',
         },
       } as main.Snapshot
+    })
+  }
+
+  const applyLiveConnection = (next: main.LiveConnectionView) => {
+    setSnapshot((current) => {
+      if (!current) return current
+      const snapshot = main.Snapshot.createFrom(current)
+      snapshot.live = mergeLiveConnection(current.live, next)
+      return snapshot
     })
   }
 
@@ -381,10 +403,10 @@ export default function App() {
         <section className="workspace-body">
           {activePage === 'live' && (
             <LivePage
-              key={snapshot.live.room}
               auth={snapshot.auth}
               live={snapshot.live}
               busy={busy === 'save-live'}
+              connectionBusy={busy === 'connect-live' || busy === 'disconnect-live'}
               authBusy={busy === 'start-qr' || busy === 'logout-bili'}
               onStartLogin={() =>
                 execute(
@@ -426,6 +448,22 @@ export default function App() {
                     applySnapshot(next)
                   },
                   '直播连接参数已保存',
+                )
+              }
+              onConnect={(room) =>
+                execute('connect-live', async () => {
+                  const next = await ConnectLive(room)
+                  applyLiveConnection(next)
+                })
+              }
+              onDisconnect={() =>
+                execute(
+                  'disconnect-live',
+                  async () => {
+                    const next = await DisconnectLive()
+                    applyLiveConnection(next)
+                  },
+                  '直播连接已断开',
                 )
               }
             />
@@ -696,23 +734,32 @@ function LivePage({
   auth,
   live,
   busy,
+  connectionBusy,
   authBusy,
   onStartLogin,
   onRefreshLogin,
   onLogout,
   onSave,
+  onConnect,
+  onDisconnect,
 }: {
   auth: live.AuthView
   live: main.LiveView
   busy: boolean
+  connectionBusy: boolean
   authBusy: boolean
   onStartLogin: () => Promise<void>
   onRefreshLogin: () => Promise<void>
   onLogout: () => void
   onSave: (room: string, enabled: boolean) => Promise<void>
+  onConnect: (room: string) => Promise<void>
+  onDisconnect: () => Promise<void>
 }) {
   const [room, setRoom] = useState(live.room)
   const [enabled, setEnabled] = useState(live.enabled)
+  const activeConnection = ['connecting', 'authenticated', 'reconnecting'].includes(
+    live.connectionState,
+  )
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -847,8 +894,8 @@ function LivePage({
           </label>
           <label className="switch-row">
             <span>
-              <strong>启用连接参数</strong>
-              <small>打开后表示后续连接使用当前直播间。</small>
+              <strong>设为默认直播间</strong>
+              <small>保存后保留；真实连接仍需单独点击。</small>
             </span>
             <input
               checked={enabled}
@@ -874,6 +921,86 @@ function LivePage({
           </button>
         </div>
       </form>
+
+      <section className="work-panel connection-panel">
+        <div className="panel-heading">
+          <div>
+            <h3>真实直播连接</h3>
+            <p>连接成功后只向已启动且订阅对应事件的插件分发归一化事件。</p>
+          </div>
+          <span className={`connection-badge ${live.connectionState || 'idle'}`}>
+            <span className="status-dot" />
+            {connectionStateLabel(live.connectionState)}
+          </span>
+        </div>
+        <div className="connection-facts">
+          <div>
+            <span>连接状态</span>
+            <strong>{connectionStateLabel(live.connectionState)}</strong>
+            <small>{live.statusDetail || live.status}</small>
+          </div>
+          <div>
+            <span>真实直播间</span>
+            <strong>{live.realRoom > 0 ? live.realRoom : room || '—'}</strong>
+            <small>{live.realRoom > 0 ? '短号已解析' : '连接后显示真实房号'}</small>
+          </div>
+          <div>
+            <span>主播 UID</span>
+            <strong>{live.anchorUid > 0 ? live.anchorUid : '—'}</strong>
+            <small>{live.lastConnectedAt ? '连接已建立' : '等待认证'}</small>
+          </div>
+          <div>
+            <span>直播间人气</span>
+            <strong>{live.popularity > 0 ? live.popularity.toLocaleString() : '—'}</strong>
+            <small>{live.reconnectCount > 0 ? `已重连 ${live.reconnectCount} 次` : '实时协议数据'}</small>
+          </div>
+        </div>
+        <div className="panel-footer connection-footer">
+          <div className={`connection-note ${live.connectionState === 'error' ? 'error' : ''}`}>
+            <ShieldCheck size={15} />
+            <span>
+              {live.connectionState === 'error'
+                ? `${live.lastErrorCode || '连接失败'} · ${live.statusDetail || '请检查直播间和网络'}`
+                : 'Cookie、认证 key 与弹幕服务 token 不进入前端或插件。'}
+            </span>
+          </div>
+          <div className="action-row">
+            {activeConnection ? (
+              <button
+                className="button secondary danger-action"
+                disabled={connectionBusy}
+                onClick={() => void onDisconnect()}
+                type="button"
+              >
+                {connectionBusy ? (
+                  <RefreshCw className="spin" size={16} />
+                ) : (
+                  <Square size={15} />
+                )}
+                {live.connectionState === 'connecting' ? '取消连接' : '断开连接'}
+              </button>
+            ) : (
+              <button
+                className="button primary"
+                disabled={
+                  connectionBusy ||
+                  auth.phase !== 'success' ||
+                  room.trim() === ''
+                }
+                onClick={() => void onConnect(room.trim())}
+                type="button"
+              >
+                {connectionBusy ? (
+                  <RefreshCw className="spin" size={16} />
+                ) : (
+                  <Play size={16} />
+                )}
+                {connectionBusy ? '连接中' : '连接直播间'}
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
 
       <section className="boundary-strip">
         <div>
@@ -1737,6 +1864,67 @@ function eventPayload<T>(data: any[]): T | null {
     }
   }
   return value as T
+}
+
+function connectionStateLabel(state: string): string {
+  switch (state) {
+    case 'connecting':
+      return '连接中'
+    case 'authenticated':
+      return '已认证'
+    case 'reconnecting':
+      return '重连中'
+    case 'disconnected':
+      return '已断开'
+    case 'error':
+      return '连接失败'
+    default:
+      return '未连接'
+  }
+}
+
+function mergeLiveConnection(
+  current: main.LiveView,
+  connection: main.LiveConnectionView,
+): main.LiveView {
+  const next = main.LiveView.createFrom(current)
+  next.connectionState = connection.state
+  next.realRoom = connection.realRoom
+  next.anchorUid = connection.anchorUid
+  next.lastConnectedAt = connection.lastConnectedAt
+  next.lastErrorCode = connection.lastErrorCode
+  next.statusDetail = connection.statusDetail
+  next.popularity = connection.popularity
+  next.reconnectCount = connection.reconnectCount
+  if (connection.room) next.room = connection.room
+  next.status = connectionStatusText(next)
+  return next
+}
+
+function connectionStatusText(
+  connection: Pick<
+    main.LiveView,
+    'connectionState' | 'statusDetail' | 'lastErrorCode' | 'realRoom'
+  >,
+): string {
+  switch (connection.connectionState) {
+    case 'connecting':
+      return '正在连接直播间'
+    case 'authenticated':
+      return connection.realRoom > 0
+        ? `直播连接已认证 · 房间 ${connection.realRoom}`
+        : '直播连接已认证'
+    case 'reconnecting':
+      return '直播连接中断，正在重连'
+    case 'error':
+      return connection.lastErrorCode
+        ? `${connection.statusDetail || '直播连接失败'}（${connection.lastErrorCode}）`
+        : connection.statusDetail || '直播连接失败'
+    case 'disconnected':
+      return '直播连接已断开'
+    default:
+      return '直播连接尚未开始'
+  }
 }
 
 function formatError(error: unknown): string {
