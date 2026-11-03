@@ -13,8 +13,8 @@
 
 ### Live Session
 
-- [ ] **LIVE-04**: 用户保存直播间后，底座能够完成短号到真实房号解析、Wbi 请求、`getDanmuInfo`、WSS 连接和 `op=7` 认证。
-- [ ] **LIVE-05**: 底座能够处理 zlib、Brotli、30 秒心跳、服务端认证回复和连接生命周期，并显示明确的连接状态和脱敏错误。
+- [x] **LIVE-04**: 用户保存直播间后，底座能够完成短号到真实房号解析、Wbi 请求、`getDanmuInfo`、WSS 连接和 `op=7` 认证。
+- [x] **LIVE-05**: 底座能够处理 zlib、Brotli、30 秒心跳、服务端认证回复和连接生命周期，并显示明确的连接状态和脱敏错误。
 
 ### Event Integration
 
@@ -38,8 +38,8 @@
 | LIVE-01 | Phase 3 | 03-01 | Complete |
 | LIVE-02 | Phase 3 | 03-01 | Complete |
 | LIVE-03 | Phase 3 | 03-01, 03-02, 03-03, 03-04 | Pending |
-| LIVE-04 | Phase 3 | 03-02 | Pending |
-| LIVE-05 | Phase 3 | 03-02 | Pending |
+| LIVE-04 | Phase 3 | 03-02 | Complete |
+| LIVE-05 | Phase 3 | 03-02 | Complete |
 | LIVE-06 | Phase 3 | 03-03 | Pending |
 | LIVE-07 | Phase 3 | 03-04 | Pending |
 | LIVE-08 | Phase 3 | 03-04 | Pending |

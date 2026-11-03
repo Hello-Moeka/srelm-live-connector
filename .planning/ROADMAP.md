@@ -55,14 +55,14 @@ Plans:
   5. Cookie、二维码凭证、弹幕 token 和认证 key 不出现在日志、配置、插件目录或验收记录中。
   6. 用户使用真实直播间确认真实事件可以驱动锁链次数和 overlay。
 
-**Plans**: 1/4 plans executed
+**Plans**: 2/4 plans executed
 
 Plans:
 **Wave 1**
 - [x] 03-01: 二维码登录与安全会话
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 03-02: 真实房间解析与 WebSocket 会话
+- [x] 03-02: 真实房间解析与 WebSocket 会话
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 03-03: 真实事件归一化与插件分发
@@ -79,4 +79,4 @@ Phases execute in numeric order: 3
 |-------|----------------|--------|-----------|
 | 1. 能力底座 | 1/1 | Complete | 2026-11-03 |
 | 2. 锁链插件 | 1/1 | Complete | 2026-11-03 |
-| 3. 真实直播接入与联调 | 1/4 | Ready to execute | - |
+| 3. 真实直播接入与联调 | 2/4 | Ready to execute | - |
