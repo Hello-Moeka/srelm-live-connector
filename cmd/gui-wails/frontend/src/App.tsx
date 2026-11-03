@@ -2043,9 +2043,11 @@ function liveEventDetail(event: main.LiveEventView): string {
       return event.text || '（空弹幕）'
     case 'gift': {
       const name = String(data.giftName || '礼物')
+      const blindName = String(data.blindGiftName || '')
       const quantity = Number(data.num || 1)
       const price = Number(data.price || 0)
-      return `${name} × ${quantity}${price > 0 ? ` · 单价 ${price} 元` : ''}`
+      const giftLabel = blindName && blindName !== name ? `${blindName} → ${name}` : name
+      return `${giftLabel} × ${quantity}${price > 0 ? ` · 单价 ${price} 元` : ''}`
     }
     case 'guard': {
       const level = Number(data.guard_level || 0)

@@ -221,6 +221,7 @@ func TestLiveEventHistoryKeepsIdentityAndWhitelistsFields(t *testing.T) {
 	event := liveDispatchFixture(t, "../../internal/live/testdata/op5_send_gift.json")
 	event.Data["raw"] = map[string]any{"cookie": "fixture-cookie"}
 	event.Data["token"] = "fixture-token"
+	event.Data["blindGiftName"] = "心动盲盒"
 
 	app.dispatchLiveEvent(9, event)
 	view := app.liveConnectionView()
@@ -233,6 +234,9 @@ func TestLiveEventHistoryKeepsIdentityAndWhitelistsFields(t *testing.T) {
 	}
 	if got.Data["giftName"] != "小心心" || got.Data["price"] != float64(1) || got.Data["num"] != float64(1) {
 		t.Fatalf("unexpected business fields: %+v", got.Data)
+	}
+	if got.Data["blindGiftName"] != "心动盲盒" {
+		t.Fatalf("blind gift name missing: %+v", got.Data)
 	}
 	payload, err := json.Marshal(view)
 	if err != nil {

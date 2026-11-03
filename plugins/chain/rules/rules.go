@@ -65,7 +65,8 @@ func Apply(rules []Rule, event events.Event) int {
 		}
 		if rule.Match.GiftName != "" {
 			name, _ := event.Data["giftName"].(string)
-			if name != rule.Match.GiftName {
+			blindName, _ := event.Data["blindGiftName"].(string)
+			if name != rule.Match.GiftName && blindName != rule.Match.GiftName {
 				continue
 			}
 		}

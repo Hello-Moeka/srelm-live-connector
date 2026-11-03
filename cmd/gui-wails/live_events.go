@@ -82,6 +82,7 @@ func liveEventView(event events.Event) LiveEventView {
 	switch event.Kind {
 	case "gift":
 		copyLiveEventText(view.Data, event.Data, "giftName")
+		copyLiveEventText(view.Data, event.Data, "blindGiftName")
 		copyLiveEventNumber(view.Data, event.Data, "price")
 		copyLiveEventNumber(view.Data, event.Data, "num")
 	case "guard":

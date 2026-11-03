@@ -477,9 +477,11 @@ func (c *Client) readLoop(
 				if c.options.OnEvent == nil {
 					continue
 				}
-				event, err := DispatchOp5(body, strconv.FormatInt(roomID, 10))
+				normalized, err := DispatchOp5Events(body, strconv.FormatInt(roomID, 10))
 				if err == nil {
-					c.options.OnEvent(event)
+					for _, event := range normalized {
+						c.options.OnEvent(event)
+					}
 				}
 			}
 		}

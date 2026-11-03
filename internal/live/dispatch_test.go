@@ -67,6 +67,39 @@ func TestDispatchSendGiftV2BatchProtobuf(t *testing.T) {
 	}
 }
 
+func TestDispatchSendGiftV2BlindBoxEmitsEveryItem(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("testdata", "op5_send_gift_v2_blind.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalized, err := DispatchOp5Events(body, "123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(normalized) != 2 {
+		t.Fatalf("blind box event count = %d, want 2", len(normalized))
+	}
+	names := map[string]bool{}
+	ids := map[string]bool{}
+	for _, event := range normalized {
+		name, _ := event.Data["giftName"].(string)
+		names[name] = true
+		if event.Data["blindGiftName"] != "心动盲盒" {
+			t.Fatalf("blindGiftName = %#v", event.Data["blindGiftName"])
+		}
+		if event.Kind != "gift" || event.User == nil || event.User.UID != 10001 {
+			t.Fatalf("unexpected blind item: %+v", event)
+		}
+		ids[event.ID] = true
+	}
+	if !names["爱心抱枕"] || !names["小花花"] {
+		t.Fatalf("blind result names = %#v", names)
+	}
+	if len(ids) != 2 {
+		t.Fatalf("blind result IDs are not unique: %#v", ids)
+	}
+}
+
 func TestDispatchKnownAndUnknownCommands(t *testing.T) {
 	tests := []struct {
 		file    string

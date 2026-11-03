@@ -27,29 +27,42 @@ var ErrIgnoredEvent = errors.New("忽略重复或派生业务包")
 
 // DispatchOp5 把 op=5 业务包按 cmd 归一化为插件需要的最小事件字段。
 func DispatchOp5(body []byte, room string) (events.Event, error) {
+	normalized, err := DispatchOp5Events(body, room)
+	if err != nil {
+		return events.Event{}, err
+	}
+	if len(normalized) == 0 {
+		return events.Event{}, fmt.Errorf("业务包没有可分发事件")
+	}
+	return normalized[0], nil
+}
+
+// DispatchOp5Events 返回一个 op=5 业务包产生的全部事件。
+// SEND_GIFT_V2 的盲盒批次可能包含多个礼物结果。
+func DispatchOp5Events(body []byte, room string) ([]events.Event, error) {
 	if len(body) == 0 {
-		return events.Event{}, fmt.Errorf("业务包为空")
+		return nil, fmt.Errorf("业务包为空")
 	}
 	if len(body) > maxOp5BodyBytes {
-		return events.Event{}, fmt.Errorf("业务包超过大小上限")
+		return nil, fmt.Errorf("业务包超过大小上限")
 	}
 
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	var raw map[string]any
 	if err := decoder.Decode(&raw); err != nil {
-		return events.Event{}, err
+		return nil, err
 	}
 	if err := ensureJSONEOF(decoder); err != nil {
-		return events.Event{}, err
+		return nil, err
 	}
 	rawCommand, _ := raw["cmd"].(string)
 	cmd := commandBase(rawCommand)
 	if cmd == "" {
-		return events.Event{}, fmt.Errorf("缺少 cmd")
+		return nil, fmt.Errorf("缺少 cmd")
 	}
 	if ignoredBilibiliCmd(cmd) {
-		return events.Event{}, ErrIgnoredEvent
+		return nil, ErrIgnoredEvent
 	}
 
 	kind := events.MapBilibiliCmd(cmd)
@@ -63,6 +76,14 @@ func DispatchOp5(body []byte, room string) (events.Event, error) {
 	case "DANMU_MSG":
 		mapDanmu(&e, raw)
 	case "SEND_GIFT", "SEND_GIFT_V2":
+		if gifts, ok := mapGiftV2Events(e, raw); ok {
+			for _, gift := range gifts {
+				if err := events.Validate(gift); err != nil {
+					return nil, err
+				}
+			}
+			return gifts, nil
+		}
 		mapGift(&e, raw)
 	case "GUARD_BUY", "USER_TOAST_MSG", "USER_TOAST_MSG_V2":
 		mapGuard(&e, raw)
@@ -75,7 +96,10 @@ func DispatchOp5(body []byte, room string) (events.Event, error) {
 		e.Data["command"] = cmd
 		e.Text = cmd
 	}
-	return e, events.Validate(e)
+	if err := events.Validate(e); err != nil {
+		return nil, err
+	}
+	return []events.Event{e}, nil
 }
 
 func bilibiliEventID(room string, body []byte) string {
@@ -130,22 +154,6 @@ func mapDanmu(e *events.Event, raw map[string]any) {
 
 func mapGift(e *events.Event, raw map[string]any) {
 	data := mapValue(raw["data"])
-	if pb := eventV2Protobuf(data); pb != "" {
-		if decoded, err := decodeGiftV2(pb); err == nil {
-			setEventUser(e, decoded.UID, decoded.Uname)
-			e.Data["giftName"] = decoded.GiftName
-			e.Data["num"] = float64(decoded.Num)
-			e.Data["price"] = giftUnitPriceYuan(
-				decoded.TotalCoin,
-				decoded.CoinField6,
-				decoded.Price,
-				decoded.Num,
-				decoded.CoinType,
-			)
-			return
-		}
-	}
-
 	setEventUserFromData(e, data, "uid", "uname")
 	giftName := textValue(data["giftName"])
 	if giftName != "" {
@@ -161,6 +169,52 @@ func mapGift(e *events.Event, raw map[string]any) {
 	coinType, _ := data["coin_type"].(string)
 	e.Data["num"] = float64(num)
 	e.Data["price"] = giftUnitPriceYuan(totalCoin, discountPrice, price, num, coinType)
+}
+
+func mapGiftV2Events(base events.Event, raw map[string]any) ([]events.Event, bool) {
+	data := mapValue(raw["data"])
+	pb := eventV2Protobuf(data)
+	if pb == "" {
+		return nil, false
+	}
+	decoded, err := decodeGiftV2(pb)
+	if err != nil {
+		return nil, false
+	}
+
+	normalized := make([]events.Event, 0, len(decoded.Items))
+	for index, item := range decoded.Items {
+		e := base
+		e.Data = map[string]any{}
+		setEventUser(&e, decoded.UID, decoded.Uname)
+		e.Data["giftName"] = item.GiftName
+		if decoded.BlindGiftName != "" {
+			e.Data["blindGiftName"] = decoded.BlindGiftName
+		}
+		e.Data["num"] = float64(item.Num)
+		e.Data["price"] = giftUnitPriceYuan(
+			item.TotalCoin,
+			item.CoinField6,
+			item.Price,
+			item.Num,
+			item.CoinType,
+		)
+		if item.Timestamp > 0 {
+			e.TS = time.Unix(item.Timestamp, 0).UTC().Format(time.RFC3339)
+		}
+		e.ID = bilibiliSemanticID(
+			"gift",
+			e.Room,
+			strconv.FormatInt(decoded.UID, 10),
+			item.TID,
+			strconv.FormatInt(item.GiftID, 10),
+			item.GiftName,
+			strconv.FormatInt(item.Timestamp, 10),
+			strconv.Itoa(index),
+		)
+		normalized = append(normalized, e)
+	}
+	return normalized, true
 }
 
 func giftUnitPriceYuan(totalCoin, fallbackTotalCoin, unitCoin, quantity int64, coinType string) float64 {

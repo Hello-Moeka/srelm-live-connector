@@ -9,14 +9,23 @@ import (
 const maxGiftV2DecodedBytes = 64 << 10
 
 type giftV2Decoded struct {
-	UID        int64
-	Uname      string
+	UID           int64
+	Uname         string
+	BlindGiftName string
+	Items         []giftV2Item
+}
+
+type giftV2Item struct {
+	GiftID     int64
 	GiftName   string
 	Num        int64
 	Price      int64
 	CoinField6 int64
 	TotalCoin  int64
 	CoinType   string
+	TID        string
+	Timestamp  int64
+	Action     string
 }
 
 func decodeGiftV2(pb string) (giftV2Decoded, error) {
@@ -49,14 +58,24 @@ func decodeGiftV2(pb string) (giftV2Decoded, error) {
 				return giftV2Decoded{}, err
 			}
 			decoded.Uname = strings.TrimSpace(string(value))
+		case field == 9 && wire == 2:
+			value, err := reader.bytes()
+			if err != nil {
+				return giftV2Decoded{}, err
+			}
+			if err := decodeGiftV2Blind(value, &decoded); err != nil {
+				return giftV2Decoded{}, err
+			}
 		case field == 10 && wire == 2:
 			value, err := reader.bytes()
 			if err != nil {
 				return giftV2Decoded{}, err
 			}
-			if err := decodeGiftV2Gift(value, &decoded); err != nil {
+			item, err := decodeGiftV2Gift(value)
+			if err != nil {
 				return giftV2Decoded{}, err
 			}
+			decoded.Items = append(decoded.Items, item)
 		default:
 			if err := reader.skip(wire); err != nil {
 				return giftV2Decoded{}, err
@@ -64,21 +83,107 @@ func decodeGiftV2(pb string) (giftV2Decoded, error) {
 		}
 	}
 
-	if decoded.Num <= 0 {
-		decoded.Num = 1
+	for index := range decoded.Items {
+		item := &decoded.Items[index]
+		if item.Num <= 0 {
+			item.Num = 1
+		}
+		item.GiftName = strings.TrimSpace(item.GiftName)
+		item.CoinType = strings.ToLower(strings.TrimSpace(item.CoinType))
+		if item.CoinType == "" {
+			item.CoinType = "gold"
+		}
+		if item.GiftName == "" {
+			return giftV2Decoded{}, fmt.Errorf("礼物 V2 protobuf 缺少礼物名")
+		}
 	}
-	decoded.GiftName = strings.TrimSpace(decoded.GiftName)
-	decoded.CoinType = strings.ToLower(strings.TrimSpace(decoded.CoinType))
-	if decoded.CoinType == "" {
-		decoded.CoinType = "gold"
-	}
-	if decoded.UID <= 0 || decoded.Uname == "" || decoded.GiftName == "" {
+	decoded.BlindGiftName = strings.TrimSpace(decoded.BlindGiftName)
+	if decoded.UID <= 0 || decoded.Uname == "" || len(decoded.Items) == 0 {
 		return giftV2Decoded{}, fmt.Errorf("礼物 V2 protobuf 缺少发送者或礼物名")
 	}
 	return decoded, nil
 }
 
-func decodeGiftV2Gift(data []byte, decoded *giftV2Decoded) error {
+func decodeGiftV2Gift(data []byte) (giftV2Item, error) {
+	reader := protoReader{data: data}
+	var decoded giftV2Item
+	for reader.remaining() > 0 {
+		tag, err := reader.varint()
+		if err != nil {
+			return giftV2Item{}, err
+		}
+		field, wire := int(tag>>3), int(tag&7)
+		switch {
+		case field == 1 && wire == 0:
+			value, err := reader.varint()
+			if err != nil {
+				return giftV2Item{}, err
+			}
+			decoded.GiftID = int64(value)
+		case field == 2 && wire == 2:
+			value, err := reader.bytes()
+			if err != nil {
+				return giftV2Item{}, err
+			}
+			decoded.GiftName = strings.TrimSpace(string(value))
+		case field == 3 && wire == 0:
+			value, err := reader.varint()
+			if err != nil {
+				return giftV2Item{}, err
+			}
+			decoded.Num = int64(value)
+		case field == 5 && wire == 0:
+			value, err := reader.varint()
+			if err != nil {
+				return giftV2Item{}, err
+			}
+			decoded.Price = int64(value)
+		case field == 6 && wire == 0:
+			value, err := reader.varint()
+			if err != nil {
+				return giftV2Item{}, err
+			}
+			decoded.CoinField6 = int64(value)
+		case field == 7 && wire == 0:
+			value, err := reader.varint()
+			if err != nil {
+				return giftV2Item{}, err
+			}
+			decoded.TotalCoin = int64(value)
+		case field == 8 && wire == 2:
+			value, err := reader.bytes()
+			if err != nil {
+				return giftV2Item{}, err
+			}
+			decoded.CoinType = strings.TrimSpace(string(value))
+		case field == 9 && wire == 2:
+			value, err := reader.bytes()
+			if err != nil {
+				return giftV2Item{}, err
+			}
+			decoded.TID = strings.TrimSpace(string(value))
+		case field == 10 && wire == 0:
+			value, err := reader.varint()
+			if err != nil {
+				return giftV2Item{}, err
+			}
+			decoded.Timestamp = int64(value)
+		case field == 18 && wire == 2:
+			value, err := reader.bytes()
+			if err != nil {
+				return giftV2Item{}, err
+			}
+			decoded.Action = strings.TrimSpace(string(value))
+		default:
+			if err := reader.skip(wire); err != nil {
+				return giftV2Item{}, err
+			}
+		}
+	}
+	return decoded, nil
+}
+
+func decodeGiftV2Blind(data []byte, decoded *giftV2Decoded) error {
 	reader := protoReader{data: data}
 	for reader.remaining() > 0 {
 		tag, err := reader.varint()
@@ -87,42 +192,12 @@ func decodeGiftV2Gift(data []byte, decoded *giftV2Decoded) error {
 		}
 		field, wire := int(tag>>3), int(tag&7)
 		switch {
-		case field == 2 && wire == 2:
+		case field == 3 && wire == 2:
 			value, err := reader.bytes()
 			if err != nil {
 				return err
 			}
-			decoded.GiftName = strings.TrimSpace(string(value))
-		case field == 3 && wire == 0:
-			value, err := reader.varint()
-			if err != nil {
-				return err
-			}
-			decoded.Num = int64(value)
-		case field == 5 && wire == 0:
-			value, err := reader.varint()
-			if err != nil {
-				return err
-			}
-			decoded.Price = int64(value)
-		case field == 6 && wire == 0:
-			value, err := reader.varint()
-			if err != nil {
-				return err
-			}
-			decoded.CoinField6 = int64(value)
-		case field == 7 && wire == 0:
-			value, err := reader.varint()
-			if err != nil {
-				return err
-			}
-			decoded.TotalCoin = int64(value)
-		case field == 8 && wire == 2:
-			value, err := reader.bytes()
-			if err != nil {
-				return err
-			}
-			decoded.CoinType = strings.TrimSpace(string(value))
+			decoded.BlindGiftName = strings.TrimSpace(string(value))
 		default:
 			if err := reader.skip(wire); err != nil {
 				return err
