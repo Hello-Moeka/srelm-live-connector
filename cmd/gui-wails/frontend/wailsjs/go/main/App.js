@@ -62,8 +62,16 @@ export function ResolveCloseAction(arg1) {
   return window['go']['main']['App']['ResolveCloseAction'](arg1);
 }
 
+export function RestoreBilibiliSession() {
+  return window['go']['main']['App']['RestoreBilibiliSession']();
+}
+
 export function RunPluginAction(arg1, arg2) {
   return window['go']['main']['App']['RunPluginAction'](arg1, arg2);
+}
+
+export function RunPluginActionWithValue(arg1, arg2, arg3) {
+  return window['go']['main']['App']['RunPluginActionWithValue'](arg1, arg2, arg3);
 }
 
 export function SaveEventRuleDraft(arg1, arg2) {
@@ -86,8 +94,8 @@ export function ScanPluginOptions(arg1, arg2) {
   return window['go']['main']['App']['ScanPluginOptions'](arg1, arg2);
 }
 
-export function SendSimulator(arg1, arg2) {
-  return window['go']['main']['App']['SendSimulator'](arg1, arg2);
+export function SendSimulator(arg1) {
+  return window['go']['main']['App']['SendSimulator'](arg1);
 }
 
 export function SetPluginEnabled(arg1, arg2) {

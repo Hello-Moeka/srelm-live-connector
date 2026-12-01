@@ -294,6 +294,40 @@ func TestLiveDispatchQueueDoesNotBlockWebSocketCallback(t *testing.T) {
 	close(writer.release)
 }
 
+func TestSlowPluginDoesNotBlockHealthyPlugin(t *testing.T) {
+	slowWriter := newBlockingWriteCloser()
+	slowRunning := &plugin.Running{Stdin: slowWriter}
+	slowManifest := plugin.Manifest{Name: "a-slow", Subscribe: []string{"gift"}}
+	fastManifest, fastRunning := startGoEchoPlugin(t, "b-fast", []string{"gift"})
+	actions := make(chan string, 1)
+	fastRunning.OnAction = func(_ string, messageID string, _ []byte) {
+		actions <- messageID
+	}
+	app := newDispatchTestApp(
+		map[string]plugin.Manifest{
+			slowManifest.Name: slowManifest,
+			fastManifest.Name: fastManifest,
+		},
+		map[string]*plugin.Running{
+			slowManifest.Name: slowRunning,
+			fastManifest.Name: fastRunning,
+		},
+	)
+
+	event := liveDispatchFixture(t, "../../internal/live/testdata/op5_send_gift.json")
+	targets, failures := app.dispatchEventToPlugins(event)
+	if len(failures) != 0 || len(targets) != 2 {
+		t.Fatalf("dispatch targets=%v failures=%+v", targets, failures)
+	}
+	select {
+	case <-actions:
+	case <-time.After(2 * time.Second):
+		t.Fatal("healthy plugin was blocked by slow plugin")
+	}
+	close(slowWriter.release)
+	slowRunning.Stop()
+}
+
 func TestLiveEventHistoryKeepsIdentityAndWhitelistsFields(t *testing.T) {
 	supervisor, err := live.NewSupervisor(live.SupervisorOptions{})
 	if err != nil {

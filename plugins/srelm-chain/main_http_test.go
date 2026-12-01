@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 )
 
 func useTestToken(t *testing.T, token string) {
@@ -22,6 +25,7 @@ func TestOverlayHandlersRejectBadMethodAndToken(t *testing.T) {
 	for path, handler := range map[string]http.HandlerFunc{
 		"/overlay": overlayHandler,
 		"/state":   stateHandler,
+		"/events":  stateEventsHandler,
 		"/windows": windowsHandler,
 	} {
 		rec := httptest.NewRecorder()
@@ -34,6 +38,93 @@ func TestOverlayHandlersRejectBadMethodAndToken(t *testing.T) {
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("%s wrong token status = %d, want 403", path, rec.Code)
 		}
+	}
+}
+
+func TestLiveStateHubKeepsSubscriberOrder(t *testing.T) {
+	hub := newLiveStateHub(4)
+	defer hub.close()
+	updates, cancel, ok := hub.subscribe()
+	if !ok {
+		t.Fatal("subscribe failed")
+	}
+	defer cancel()
+	for _, payload := range []string{"one", "two", "three"} {
+		hub.publish([]byte(payload))
+	}
+	for _, want := range []string{"one", "two", "three"} {
+		select {
+		case got := <-updates:
+			if string(got) != want {
+				t.Fatalf("hub order = %q, want %q", got, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("timed out waiting for %q", want)
+		}
+	}
+}
+
+func TestLiveStateHubDisconnectsSlowSubscriber(t *testing.T) {
+	hub := newLiveStateHub(1)
+	updates, cancel, ok := hub.subscribe()
+	if !ok {
+		t.Fatal("subscribe failed")
+	}
+	defer cancel()
+	hub.publish([]byte("first"))
+	hub.publish([]byte("second"))
+	if got := <-updates; string(got) != "first" {
+		t.Fatalf("first queued payload = %q", got)
+	}
+	if _, open := <-updates; open {
+		t.Fatal("slow subscriber channel must close so EventSource reconnects")
+	}
+}
+
+func TestStateEventsStreamSendsInitialState(t *testing.T) {
+	useTestToken(t, "test-token-123")
+	hub := newLiveStateHub(8)
+	defer hub.close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	request := httptest.NewRequest(http.MethodGet, "/events?token=test-token-123", nil).WithContext(ctx)
+	recorder := httptest.NewRecorder()
+	serveStateEvents(recorder, request, hub)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("SSE status = %d, want 200", recorder.Code)
+	}
+	if got := recorder.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/event-stream") {
+		t.Fatalf("SSE content type = %q", got)
+	}
+	if got := recorder.Header().Get("Cache-Control"); !strings.Contains(got, "no-store") {
+		t.Fatalf("SSE cache control = %q", got)
+	}
+	payload := ""
+	for _, line := range strings.Split(recorder.Body.String(), "\n") {
+		if strings.HasPrefix(line, "data: ") {
+			payload = strings.TrimPrefix(line, "data: ")
+			break
+		}
+	}
+	if payload == "" {
+		t.Fatal("SSE stream did not include an initial state event")
+	}
+	var initial browserStateSnapshot
+	if err := json.Unmarshal([]byte(payload), &initial); err != nil {
+		t.Fatalf("decode initial SSE state: %v", err)
+	}
+	if initial.Mode == "" {
+		t.Fatal("initial SSE state must include the current mode")
+	}
+	if initial.Session == "" {
+		t.Fatal("initial SSE state must include a process session for revision resets")
+	}
+	hub.mu.Lock()
+	subscribers := len(hub.subscribers)
+	hub.mu.Unlock()
+	if subscribers != 0 {
+		t.Fatalf("SSE disconnect left %d subscribers registered", subscribers)
 	}
 }
 

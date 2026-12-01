@@ -1,4 +1,10 @@
-import { FormEvent, useEffect, useRef, useState } from 'react'
+import {
+  FormEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import {
   Activity,
   AlertCircle,
@@ -52,7 +58,9 @@ import {
   PollQrLogin,
   RefreshPlugins,
   ResolveCloseAction,
+  RestoreBilibiliSession,
   RunPluginAction,
+  RunPluginActionWithValue,
   SaveLiveConnection,
   SavePluginConfig,
   SavePluginFile,
@@ -69,9 +77,10 @@ import {
   UpdatePluginZip,
 } from '../wailsjs/go/main/App'
 import { live, main, plugin } from '../wailsjs/go/models'
-import { EventsOn } from '../wailsjs/runtime/runtime'
+import { ClipboardSetText, EventsOn } from '../wailsjs/runtime/runtime'
 import { EventRulesEditor } from './EventRulesEditor'
 import type { EventRuleEditorView } from './EventRulesEditor'
+import { formatError, shouldFollowLogs } from './uiUtils'
 import './App.css'
 
 type PageKey = 'live' | 'plugins' | 'simulator' | 'logs'
@@ -82,7 +91,14 @@ type ConfirmRequest = {
   message: string
   confirmLabel: string
   tone: 'danger' | 'primary'
-  action: () => Promise<void>
+  input?: {
+    label: string
+    value: string
+    min?: number
+    max?: number
+    placeholder?: string
+  }
+  action: (value?: number) => Promise<void>
 }
 type CloseRequest = {
   trayAvailable: boolean
@@ -96,7 +112,7 @@ const navigation: Array<{
 }> = [
   { key: 'live', label: '直播连接', caption: 'B站接入', icon: Radio },
   { key: 'plugins', label: '插件', caption: '启动与管理', icon: Blocks },
-  { key: 'simulator', label: '事件演练', caption: '演练事件', icon: FlaskConical },
+  { key: 'simulator', label: '模拟触发', caption: '模拟事件', icon: FlaskConical },
   { key: 'logs', label: '运行日志', caption: '运行记录', icon: ScrollText },
 ]
 
@@ -107,6 +123,47 @@ const eventKinds = [
   { id: 'superchat', label: '醒目留言', defaultText: 'SC 留言' },
   { id: 'interact', label: '互动', defaultText: '关注了' },
 ]
+
+const guardLevels = [
+  { value: 3, label: '舰长' },
+  { value: 2, label: '提督' },
+  { value: 1, label: '总督' },
+]
+
+const interactTypes = [
+  { value: 1, label: '入场' },
+  { value: 2, label: '关注' },
+  { value: 3, label: '分享' },
+  { value: 4, label: '特别关注' },
+  { value: 5, label: '互相关注' },
+  { value: 6, label: '点赞' },
+]
+
+type SimulatorForm = {
+  text: string
+  giftName: string
+  giftQuantity: string
+  giftUnitPrice: string
+  guardLevel: string
+  superchatText: string
+  superchatAmount: string
+  interactType: string
+  uid: string
+  uname: string
+}
+
+const initialSimulatorForm: SimulatorForm = {
+  text: '来了',
+  giftName: '小心心',
+  giftQuantity: '1',
+  giftUnitPrice: '1',
+  guardLevel: '3',
+  superchatText: 'SC 留言',
+  superchatAmount: '30',
+  interactType: '2',
+  uid: '10001',
+  uname: '模拟用户',
+}
 
 const subscriptionLabels: Record<string, string> = {
   danmu: '弹幕',
@@ -130,6 +187,7 @@ export default function App() {
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
   const [closeRequest, setCloseRequest] = useState<CloseRequest | null>(null)
   const [loadError, setLoadError] = useState('')
+  const dialogRef = useRef<HTMLFormElement>(null)
 
   useEffect(() => {
     let alive = true
@@ -186,7 +244,6 @@ export default function App() {
       if (!line) return
       setSnapshot((current) => {
         if (!current) return current
-        if (current.logs[current.logs.length - 1] === line) return current
         return { ...current, logs: [...current.logs, line].slice(-500) } as main.Snapshot
       })
     })
@@ -209,6 +266,61 @@ export default function App() {
     const timer = window.setTimeout(() => setNotice(null), 4200)
     return () => window.clearTimeout(timer)
   }, [notice])
+
+  useEffect(() => {
+    if (!confirmRequest && !closeRequest) return
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const focusableSelector = [
+      'button:not([disabled])',
+      'input:not([disabled])',
+      'select:not([disabled])',
+      'textarea:not([disabled])',
+      '[href]',
+      '[tabindex]:not([tabindex="-1"])',
+    ].join(',')
+    const frame = window.requestAnimationFrame(() => {
+      const surface = dialogRef.current
+      if (!surface) return
+      const first = surface.querySelector<HTMLElement>(focusableSelector)
+      first?.focus()
+    })
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        if (confirmRequest) {
+          setConfirmRequest(null)
+        }
+        if (closeRequest) {
+          setCloseRequest(null)
+          void ResolveCloseAction('cancel')
+        }
+        return
+      }
+      if (event.key !== 'Tab') return
+      const surface = dialogRef.current
+      if (!surface) return
+      const items = Array.from(surface.querySelectorAll<HTMLElement>(focusableSelector))
+      if (items.length === 0) {
+        event.preventDefault()
+        return
+      }
+      const first = items[0]
+      const last = items[items.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      document.removeEventListener('keydown', onKeyDown)
+      previous?.focus()
+    }
+  }, [Boolean(confirmRequest), Boolean(closeRequest)])
 
   useEffect(() => {
     if (!snapshot?.plugins.length) {
@@ -305,6 +417,7 @@ export default function App() {
     key: string,
     operation: () => Promise<unknown>,
     successMessage?: string,
+    options: { refreshOnError?: boolean } = {},
   ) => {
     setBusy(key)
     try {
@@ -312,6 +425,13 @@ export default function App() {
       if (successMessage) showNotice(successMessage)
     } catch (error) {
       showNotice(formatError(error), 'error')
+      if (options.refreshOnError) {
+        try {
+          applySnapshot(await GetSnapshot())
+        } catch {
+          // 保留原始业务错误，刷新失败不覆盖提示。
+        }
+      }
     } finally {
       setBusy('')
     }
@@ -339,6 +459,15 @@ export default function App() {
     setConfigDraft({})
     setScanOptions({})
   }
+
+  const confirmInputText = confirmRequest?.input?.value.trim() ?? ''
+  const confirmInputNumber = Number(confirmInputText)
+  const confirmInputValid =
+    !confirmRequest?.input ||
+    (confirmInputText !== '' &&
+      Number.isInteger(confirmInputNumber) &&
+      (confirmRequest.input.min === undefined || confirmInputNumber >= confirmRequest.input.min) &&
+      (confirmRequest.input.max === undefined || confirmInputNumber <= confirmRequest.input.max))
 
   const selectPage = (page: PageKey) => {
     setActivePage(page)
@@ -444,7 +573,11 @@ export default function App() {
               live={snapshot.live}
               busy={busy === 'save-live'}
               connectionBusy={busy === 'connect-live' || busy === 'disconnect-live'}
-              authBusy={busy === 'start-qr' || busy === 'logout-bili'}
+              authBusy={
+                busy === 'start-qr' ||
+                busy === 'restore-auth' ||
+                busy === 'logout-bili'
+              }
               onStartLogin={() =>
                 execute(
                   'start-qr',
@@ -465,6 +598,19 @@ export default function App() {
                   '二维码已刷新',
                 )
               }
+              onRestoreSession={() =>
+                execute(
+                  'restore-auth',
+                  async () => {
+                    const next = await RestoreBilibiliSession()
+                    applyAuthView(next)
+                    showNotice(
+                      next.phase === 'success' ? '账号会话已恢复' : next.message,
+                      next.phase === 'success' ? 'success' : 'error',
+                    )
+                  },
+                )
+              }
               onLogout={() =>
                 confirmAndRun(
                   '退出 B站登录',
@@ -477,14 +623,14 @@ export default function App() {
                   },
                 )
               }
-              onSave={(room, enabled) =>
+              onSave={(room, autoConnect) =>
                 execute(
                   'save-live',
                   async () => {
-                    const next = await SaveLiveConnection(room, enabled)
+                    const next = await SaveLiveConnection(room, autoConnect)
                     applySnapshot(next)
                   },
-                  '直播连接参数已保存',
+                  '默认直播间已保存',
                 )
               }
               onConnect={(room) =>
@@ -587,6 +733,7 @@ export default function App() {
                         setDetail(null)
                       },
                       `插件 ${pluginLabel(name)} 已更新，请重新启动`,
+                      { refreshOnError: true },
                     )
                   : Promise.resolve()
               }
@@ -600,6 +747,7 @@ export default function App() {
                         setDetail(null)
                       },
                       `插件 ${pluginLabel(name)} 已更新，请重新启动`,
+                      { refreshOnError: true },
                     )
                   : Promise.resolve()
               }
@@ -687,10 +835,30 @@ export default function App() {
                 )
               }
               onAction={(action) => {
-                const run = async () => {
-                  const next = await RunPluginAction(detail.plugin.name, action.id)
+                const run = async (value?: number) => {
+                  const next =
+                    value === undefined
+                      ? await RunPluginAction(detail.plugin.name, action.id)
+                      : await RunPluginActionWithValue(detail.plugin.name, action.id, value)
                   applySnapshot(next)
                   showNotice(`已执行：${action.label}`)
+                }
+                if (action.input) {
+                  setConfirmRequest({
+                    title: action.label,
+                    message: action.description || '请输入操作参数。',
+                    confirmLabel: '确认设置',
+                    tone: 'primary',
+                    input: {
+                      label: action.input.label,
+                      value: '',
+                      min: action.input.min,
+                      max: action.input.max,
+                      placeholder: action.input.placeholder,
+                    },
+                    action: run,
+                  })
+                  return
                 }
                 if (action.confirm) {
                   setConfirmRequest({
@@ -702,7 +870,7 @@ export default function App() {
                   })
                   return
                 }
-                execute(`action:${action.id}`, run)
+                execute(`action:${action.id}`, () => run())
               }}
             />
           )}
@@ -711,9 +879,9 @@ export default function App() {
             <SimulatorPage
               plugins={snapshot.plugins}
               busy={busy === 'simulate'}
-              onSend={(kind, text) =>
+              onSend={(request) =>
                 execute('simulate', async () => {
-                  const result = await SendSimulator(kind, text)
+                  const result = await SendSimulator(request)
                   applySnapshot(result.snapshot)
                   showNotice(result.message, result.targets.length ? 'success' : 'info')
                 })
@@ -736,9 +904,14 @@ export default function App() {
                 )
               }
               onCopy={() => {
-                navigator.clipboard
-                  .writeText(snapshot.logs.join('\n'))
-                  .then(() => showNotice('日志已复制'))
+                const latest = snapshot.logs.slice(-20).join('\n')
+                ClipboardSetText(latest)
+                  .then((copied) =>
+                    showNotice(
+                      copied ? '已复制最新 20 条日志' : '复制日志失败',
+                      copied ? 'success' : 'error',
+                    ),
+                  )
                   .catch((error) => showNotice(formatError(error), 'error'))
               }}
             />
@@ -764,12 +937,23 @@ export default function App() {
 
       {closeRequest && (
         <div className="modal-backdrop" role="presentation">
-          <div className="confirm-dialog close-dialog" role="dialog" aria-modal="true">
+          <form
+            className="confirm-dialog close-dialog"
+            ref={dialogRef}
+            role="dialog"
+            aria-labelledby="close-dialog-title"
+            aria-modal="true"
+            onSubmit={(event) => {
+              event.preventDefault()
+              setCloseRequest(null)
+              void ResolveCloseAction('cancel')
+            }}
+          >
             <div className="confirm-icon">
               <Power size={22} />
             </div>
             <div>
-              <h2>关闭 {snapshot?.app.name || '应用'}</h2>
+              <h2 id="close-dialog-title">关闭 {snapshot?.app.name || '应用'}</h2>
               <p>
                 {closeRequest.trayAvailable
                   ? '选择最小化到托盘，或直接退出应用。'
@@ -814,20 +998,66 @@ export default function App() {
                 直接退出
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
 
       {confirmRequest && (
         <div className="modal-backdrop" role="presentation">
-          <div className="confirm-dialog" role="dialog" aria-modal="true">
+          <form
+            className="confirm-dialog"
+            ref={dialogRef}
+            role="dialog"
+            aria-labelledby="confirm-dialog-title"
+            aria-modal="true"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (!confirmInputValid) return
+              const action = confirmRequest.action
+              const value = confirmRequest.input ? confirmInputNumber : undefined
+              setConfirmRequest(null)
+              execute('confirm-action', () => action(value))
+            }}
+          >
             <div className="confirm-icon">
               <AlertCircle size={22} />
             </div>
             <div>
-              <h2>{confirmRequest.title}</h2>
+              <h2 id="confirm-dialog-title">{confirmRequest.title}</h2>
               <p>{confirmRequest.message}</p>
             </div>
+            {confirmRequest.input && (
+              <label className="field action-input-field">
+                <span>{confirmRequest.input.label}</span>
+                <input
+                  autoFocus
+                  inputMode="numeric"
+                  max={confirmRequest.input.max}
+                  min={confirmRequest.input.min}
+                  placeholder={confirmRequest.input.placeholder}
+                  step={1}
+                  type="number"
+                  value={confirmRequest.input.value}
+                  onChange={(event) =>
+                    setConfirmRequest((current) =>
+                      current?.input
+                        ? { ...current, input: { ...current.input, value: event.target.value } }
+                        : current,
+                    )
+                  }
+                />
+                <small>
+                  请输入
+                  {confirmRequest.input.min !== undefined
+                    ? ` ${confirmRequest.input.min}`
+                    : '整数'}
+                  {confirmRequest.input.max !== undefined
+                    ? ` 到 ${confirmRequest.input.max}`
+                    : ''}
+                  之间的整数。
+                </small>
+              </label>
+            )}
             <div className="confirm-actions">
               <button
                 className="button secondary"
@@ -838,17 +1068,13 @@ export default function App() {
               </button>
               <button
                 className={`button ${confirmRequest.tone === 'danger' ? 'danger' : 'primary'}`}
-                type="button"
-                onClick={() => {
-                  const action = confirmRequest.action
-                  setConfirmRequest(null)
-                  execute('confirm-action', action)
-                }}
+                disabled={!confirmInputValid}
+                type="submit"
               >
                 {confirmRequest.confirmLabel}
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
     </div>
@@ -873,6 +1099,7 @@ function LivePage({
   authBusy,
   onStartLogin,
   onRefreshLogin,
+  onRestoreSession,
   onLogout,
   onSave,
   onConnect,
@@ -885,13 +1112,14 @@ function LivePage({
   authBusy: boolean
   onStartLogin: () => Promise<void>
   onRefreshLogin: () => Promise<void>
+  onRestoreSession: () => Promise<void>
   onLogout: () => void
-  onSave: (room: string, enabled: boolean) => Promise<void>
+  onSave: (room: string, autoConnect: boolean) => Promise<void>
   onConnect: (room: string) => Promise<void>
   onDisconnect: () => Promise<void>
 }) {
   const [room, setRoom] = useState(live.room)
-  const [enabled, setEnabled] = useState(live.enabled)
+  const [autoConnect, setAutoConnect] = useState(live.enabled)
   const liveEvents = live.events ?? []
   const activeConnection = ['connecting', 'authenticated', 'reconnecting'].includes(
     live.connectionState,
@@ -899,7 +1127,7 @@ function LivePage({
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    void onSave(room, enabled)
+    void onSave(room, autoConnect)
   }
 
   return (
@@ -946,7 +1174,7 @@ function LivePage({
             <div className="login-guide">
               <span><strong>1</strong> 用手机 B站客户端扫码</span>
               <span><strong>2</strong> 在手机上确认登录</span>
-              <span><strong>3</strong> 登录成功后可保存直播间</span>
+              <span><strong>3</strong> 登录成功后可配置并自动连接直播间</span>
             </div>
           )}
           <div className="auth-actions">
@@ -960,6 +1188,27 @@ function LivePage({
                 <LogOut size={16} />
                 退出登录
               </button>
+            ) : auth.phase === 'error' && !auth.qrImage ? (
+              <>
+                <button
+                  className="button primary"
+                  disabled={authBusy}
+                  onClick={() => void onRestoreSession()}
+                  type="button"
+                >
+                  <RefreshCw size={16} />
+                  重试会话校验
+                </button>
+                <button
+                  className="button secondary"
+                  disabled={authBusy}
+                  onClick={() => void onLogout()}
+                  type="button"
+                >
+                  <LogOut size={16} />
+                  清除本地登录
+                </button>
+              </>
             ) : (
               <button
                 className="button primary"
@@ -1008,7 +1257,7 @@ function LivePage({
         <div className="panel-heading">
           <div>
             <h3>连接参数</h3>
-            <p>保存后重启应用仍会保留，不会触发真实连接。</p>
+            <p>直播间号会保留；开启自动连接后，下次启动时自动接入。</p>
           </div>
           <span className="panel-tag">B站</span>
         </div>
@@ -1026,19 +1275,19 @@ function LivePage({
             />
             <small>
               {auth.phase === 'success'
-                ? '保存后用于后续真实直播连接。'
+                ? '保存后用于手动连接或下次启动时自动连接。'
                 : '扫码登录后才能配置直播间。'}
             </small>
           </label>
           <label className="switch-row">
             <span>
-              <strong>设为默认直播间</strong>
-              <small>保存后保留；真实连接仍需单独点击。</small>
+              <strong>下次启动自动连接</strong>
+              <small>关闭时仍保留直播间号，但下次启动不会自动连接。</small>
             </span>
             <input
-              checked={enabled}
+              checked={autoConnect}
               disabled={auth.phase !== 'success'}
-              onChange={(event) => setEnabled(event.target.checked)}
+              onChange={(event) => setAutoConnect(event.target.checked)}
               type="checkbox"
             />
             <span className="switch-track" />
@@ -1224,7 +1473,7 @@ function LivePage({
         </div>
         <div>
           <FlaskConical size={18} />
-          <strong>事件演练</strong>
+          <strong>模拟触发</strong>
           <span>可用</span>
         </div>
       </section>
@@ -1544,6 +1793,7 @@ function PluginDetailPage({
   const [fileDrafts, setFileDrafts] = useState<Record<string, string>>(() =>
     Object.fromEntries(detail.files.map((file) => [file.path, file.content])),
   )
+  const [configValidation, setConfigValidation] = useState<Record<string, string>>({})
   const fields = configFields(detail.plugin.configSchema)
   const visibleFields = fields.filter(({ property }) =>
     configFieldVisible(property, configDraft),
@@ -1552,7 +1802,16 @@ function PluginDetailPage({
   const stats = ((detail.plugin as any).stats || {}) as Record<string, any>
   const selectedFile = detail.files.find((file) => file.path === activeFile) ?? detail.files[0]
   const rulesView = (detail as unknown as { eventRules?: EventRuleEditorView }).eventRules ?? null
-  const rulesDirty = Boolean(rulesView?.dirty)
+  const [rulesDirty, setRulesDirty] = useState(Boolean(rulesView?.dirty))
+  const configInvalid = visibleFields.some(({ key }) => Boolean(configValidation[key]))
+
+  useEffect(() => {
+    setRulesDirty(Boolean(rulesView?.dirty))
+  }, [detail.plugin.name, rulesView?.dirty])
+
+  useEffect(() => {
+    setConfigValidation({})
+  }, [detail.plugin.name])
 
   return (
     <div className="page-stack detail-stack">
@@ -1577,20 +1836,30 @@ function PluginDetailPage({
 
       <div className="detail-tabs" role="tablist">
         <button
+          aria-controls="plugin-panel-overview"
           aria-selected={tab === 'overview'}
           className={tab === 'overview' ? 'active' : ''}
+          data-tab="overview"
+          id="plugin-tab-overview"
           onClick={() => onTab('overview')}
+          onKeyDown={(event) => moveRovingTab(event, onTab)}
           role="tab"
+          tabIndex={tab === 'overview' ? 0 : -1}
           type="button"
         >
           <LayoutDashboard size={16} />
           概览
         </button>
         <button
+          aria-controls="plugin-panel-config"
           aria-selected={tab === 'config'}
           className={tab === 'config' ? 'active' : ''}
+          data-tab="config"
+          id="plugin-tab-config"
           onClick={() => onTab('config')}
+          onKeyDown={(event) => moveRovingTab(event, onTab)}
           role="tab"
+          tabIndex={tab === 'config' ? 0 : -1}
           type="button"
         >
           <SlidersHorizontal size={16} />
@@ -1598,10 +1867,15 @@ function PluginDetailPage({
         </button>
         {rulesView && (
           <button
+            aria-controls="plugin-panel-rules"
             aria-selected={tab === 'rules'}
             className={tab === 'rules' ? 'active' : ''}
+            data-tab="rules"
+            id="plugin-tab-rules"
             onClick={() => onTab('rules')}
+            onKeyDown={(event) => moveRovingTab(event, onTab)}
             role="tab"
+            tabIndex={tab === 'rules' ? 0 : -1}
             type="button"
           >
             <Zap size={16} />
@@ -1611,10 +1885,15 @@ function PluginDetailPage({
         )}
         {detail.files.length > 0 && (
           <button
+            aria-controls="plugin-panel-files"
             aria-selected={tab === 'files'}
             className={tab === 'files' ? 'active' : ''}
+            data-tab="files"
+            id="plugin-tab-files"
             onClick={() => onTab('files')}
+            onKeyDown={(event) => moveRovingTab(event, onTab)}
             role="tab"
+            tabIndex={tab === 'files' ? 0 : -1}
             type="button"
           >
             <Files size={16} />
@@ -1624,7 +1903,12 @@ function PluginDetailPage({
       </div>
 
       {tab === 'overview' && (
-        <div className="detail-view">
+        <div
+          aria-labelledby="plugin-tab-overview"
+          className="detail-view"
+          id="plugin-panel-overview"
+          role="tabpanel"
+        >
           <section className="work-panel">
             <div className="panel-heading">
               <div>
@@ -1717,7 +2001,12 @@ function PluginDetailPage({
       )}
 
       {tab === 'config' && (
-        <section className="work-panel config-panel">
+        <section
+          aria-labelledby="plugin-tab-config"
+          className="work-panel config-panel"
+          id="plugin-panel-config"
+          role="tabpanel"
+        >
           <div className="panel-heading">
             <div>
               <h3>插件配置</h3>
@@ -1747,9 +2036,13 @@ function PluginDetailPage({
                 property={property}
                 runtimeUrl={String(detail.plugin.state.browserSourceUrl || '')}
                 value={configDraft[key]}
+                disabled={busy === 'save-config'}
                 onChange={(value) => onConfigChange(key, value)}
                 onScan={() => onScan(key)}
                 onNotice={onNotice}
+                onValidityChange={(message) =>
+                  setConfigValidation((current) => ({ ...current, [key]: message }))
+                }
                 scanning={busy === `scan:${key}`}
               />
             ))}
@@ -1763,15 +2056,26 @@ function PluginDetailPage({
           </div>
           <div className="panel-footer">
             <div className={`inline-status ${configDirty ? 'dirty' : ''}`}>
-              {configDirty ? <CircleDot size={15} /> : <Check size={15} />}
-              <span>{configDirty ? '保存后将立即应用' : '配置已同步'}</span>
+              {configInvalid || configDirty ? (
+                <CircleDot size={15} />
+              ) : (
+                <Check size={15} />
+              )}
+              <span>
+                {configInvalid
+                  ? '存在无效 JSON，修正后才能保存'
+                  : configDirty
+                    ? '保存后将立即应用'
+                    : '配置已同步'}
+              </span>
             </div>
             <button
               className="button primary"
               disabled={
                 busy === 'save-config' ||
                 visibleFields.length === 0 ||
-                !configDirty
+                !configDirty ||
+                configInvalid
               }
               onClick={onSaveConfig}
               type="button"
@@ -1787,20 +2091,33 @@ function PluginDetailPage({
         </section>
       )}
 
-      {tab === 'rules' && rulesView && (
-        <EventRulesEditor
-          key={detail.plugin.name}
-          pluginName={detail.plugin.name}
-          initial={rulesView}
-          onNotice={onNotice}
-        />
+      {rulesView && (
+        <div
+          aria-labelledby="plugin-tab-rules"
+          hidden={tab !== 'rules'}
+          id="plugin-panel-rules"
+          role="tabpanel"
+        >
+          <EventRulesEditor
+            key={detail.plugin.name}
+            pluginName={detail.plugin.name}
+            initial={rulesView}
+            onDirtyChange={setRulesDirty}
+            onNotice={onNotice}
+          />
+        </div>
       )}
       {tab === 'rules' && !rulesView && (
         <div className="empty-inline">该插件未声明事件规则编辑器</div>
       )}
 
       {tab === 'files' && (
-        <section className="file-layout">
+        <section
+          aria-labelledby="plugin-tab-files"
+          className="file-layout"
+          id="plugin-panel-files"
+          role="tabpanel"
+        >
           <aside className="file-list">
             <div className="file-list-title">
               <Files size={16} />
@@ -1885,9 +2202,11 @@ function ConfigField({
   persistedValues,
   runtimeUrl,
   scanning,
+  disabled,
   onChange,
   onScan,
   onNotice,
+  onValidityChange,
 }: {
   fieldKey: string
   property: Record<string, any>
@@ -1896,9 +2215,11 @@ function ConfigField({
   persistedValues: Record<string, any>
   runtimeUrl: string
   scanning: boolean
+  disabled: boolean
   onChange: (value: any) => void
   onScan: () => void
   onNotice: (text: string, tone?: 'success' | 'error' | 'info') => void
+  onValidityChange: (message: string) => void
 }) {
   const title = property.title || humanize(fieldKey)
   const type = String(property.type || 'string').toLowerCase()
@@ -1921,6 +2242,8 @@ function ConfigField({
   const [jsonDraft, setJsonDraft] = useState(() => formatJSONDraft(value))
   const [jsonError, setJsonError] = useState('')
   const lastJSONValue = useRef('')
+  const validityChangeRef = useRef(onValidityChange)
+  validityChangeRef.current = onValidityChange
 
   useEffect(() => {
     const normalized = JSON.stringify(value ?? null)
@@ -1929,6 +2252,10 @@ function ConfigField({
     setJsonDraft(formatJSONDraft(value))
     setJsonError('')
   }, [value])
+
+  useEffect(() => {
+    validityChangeRef.current(type === 'array' || type === 'object' ? jsonError : '')
+  }, [jsonError, type])
 
   useEffect(() => {
     if (!capturingKey) return
@@ -1958,6 +2285,7 @@ function ConfigField({
           <span>{value ? '已启用' : '已关闭'}</span>
           <input
             checked={Boolean(value)}
+            disabled={disabled}
             id={`config-${fieldKey}`}
             onChange={(event) => onChange(event.target.checked)}
             type="checkbox"
@@ -1966,6 +2294,7 @@ function ConfigField({
         </label>
       ) : enumValues.length > 0 ? (
         <select
+          disabled={disabled}
           id={`config-${fieldKey}`}
           value={String(value ?? '')}
           onChange={(event) => onChange(event.target.value)}
@@ -1982,6 +2311,7 @@ function ConfigField({
             aria-label={`${title}，当前为${keyBindingLabel(value)}`}
             aria-pressed={capturingKey}
             className={`key-capture-button ${capturingKey ? 'capturing' : ''}`}
+            disabled={disabled}
             id={`config-${fieldKey}`}
             onClick={() => setCapturingKey(true)}
             type="button"
@@ -1995,6 +2325,7 @@ function ConfigField({
           {capturingKey && (
             <button
               className="button secondary key-capture-cancel"
+              disabled={disabled}
               onClick={() => setCapturingKey(false)}
               type="button"
             >
@@ -2005,6 +2336,7 @@ function ConfigField({
         </div>
       ) : type === 'integer' || type === 'number' ? (
         <input
+          disabled={disabled}
           id={`config-${fieldKey}`}
           max={property.maximum}
           min={property.minimum}
@@ -2023,6 +2355,7 @@ function ConfigField({
         <div className="json-config-field">
           <textarea
             className={`file-editor json-config-editor ${jsonError ? 'invalid' : ''}`}
+            disabled={disabled}
             id={`config-${fieldKey}`}
             spellCheck={false}
             value={jsonDraft}
@@ -2044,13 +2377,14 @@ function ConfigField({
       ) : scanCommand ? (
         <div className="scan-control">
           <input
+            disabled={disabled}
             id={`config-${fieldKey}`}
             value={String(value ?? '')}
             onChange={(event) => onChange(event.target.value)}
           />
           <button
             className="button secondary"
-            disabled={scanning}
+            disabled={disabled || scanning}
             onClick={onScan}
             type="button"
           >
@@ -2061,6 +2395,7 @@ function ConfigField({
       ) : (
         <div className={secret ? 'secret-control' : ''}>
           <input
+            disabled={disabled}
             id={`config-${fieldKey}`}
             maxLength={property.maxLength}
             minLength={property.minLength}
@@ -2072,6 +2407,7 @@ function ConfigField({
             <button
               aria-label={showSecret ? '隐藏密钥' : '显示密钥'}
               className="icon-button"
+              disabled={disabled}
               onClick={() => setShowSecret((current) => !current)}
               title={showSecret ? '隐藏密钥' : '显示密钥'}
               type="button"
@@ -2085,6 +2421,7 @@ function ConfigField({
         <select
           aria-label={`${title}扫描结果`}
           className="scan-result"
+          disabled={disabled}
           value={String(value ?? '')}
           onChange={(event) => onChange(event.target.value)}
         >
@@ -2111,9 +2448,13 @@ function ConfigField({
               className="button secondary"
               disabled={!copyUrl}
               onClick={() => {
-                navigator.clipboard
-                  .writeText(copyUrl)
-                  .then(() => onNotice('浏览器源链接已复制'))
+                ClipboardSetText(copyUrl)
+                  .then((copied) =>
+                    onNotice(
+                      copied ? '浏览器源链接已复制' : '复制浏览器源链接失败',
+                      copied ? 'success' : 'error',
+                    ),
+                  )
                   .catch((error) => onNotice(formatError(error), 'error'))
               }}
               type="button"
@@ -2135,24 +2476,76 @@ function SimulatorPage({
 }: {
   plugins: main.PluginView[]
   busy: boolean
-  onSend: (kind: string, text: string) => Promise<void>
+  onSend: (request: main.SimulatorRequest) => Promise<void>
 }) {
   const [kind, setKind] = useState('gift')
-  const [text, setText] = useState('送了小花')
+  const [form, setForm] = useState<SimulatorForm>({ ...initialSimulatorForm })
   const candidates = plugins.filter((item) => item.running && item.subscribe.includes(kind))
 
   const chooseKind = (next: (typeof eventKinds)[number]) => {
     setKind(next.id)
-    setText(next.defaultText)
+    if (next.id === 'danmu') {
+      setForm((current) => ({ ...current, text: next.defaultText }))
+    }
+    if (next.id === 'superchat') {
+      setForm((current) => ({ ...current, superchatText: next.defaultText }))
+    }
+  }
+
+  const update = (key: keyof SimulatorForm, value: string) => {
+    setForm((current) => ({ ...current, [key]: value }))
+  }
+
+  const integerInRange = (value: string, min: number, max: number) => {
+    if (value.trim() === '') return false
+    const parsed = Number(value)
+    return Number.isInteger(parsed) && parsed >= min && parsed <= max
+  }
+  const numberAtLeast = (value: string, min: number) => {
+    if (value.trim() === '') return false
+    const parsed = Number(value)
+    return Number.isFinite(parsed) && parsed >= min
+  }
+
+  const identityValid =
+    integerInRange(form.uid, 1, Number.MAX_SAFE_INTEGER) && form.uname.trim() !== ''
+  const formValid =
+    identityValid &&
+    (kind === 'danmu'
+      ? form.text.trim() !== ''
+      : kind === 'gift'
+        ? form.giftName.trim() !== '' &&
+          integerInRange(form.giftQuantity, 1, 2147483647) &&
+          numberAtLeast(form.giftUnitPrice, 0)
+        : kind === 'guard'
+          ? ['1', '2', '3'].includes(form.guardLevel)
+          : kind === 'superchat'
+            ? form.superchatText.trim() !== '' && numberAtLeast(form.superchatAmount, 0)
+            : ['1', '2', '3', '4', '5', '6'].includes(form.interactType))
+
+  const buildRequest = (): main.SimulatorRequest => {
+    const quantity = Math.max(1, Number(form.giftQuantity) || 1)
+    return {
+      kind,
+      text: kind === 'danmu' ? form.text : kind === 'superchat' ? form.superchatText : '',
+      uid: Number(form.uid),
+      uname: form.uname.trim(),
+      giftName: kind === 'gift' ? form.giftName : '',
+      quantity,
+      unitPrice: kind === 'gift' ? Number(form.giftUnitPrice) : 0,
+      guardLevel: kind === 'guard' ? Number(form.guardLevel) : 0,
+      amount: kind === 'superchat' ? Number(form.superchatAmount) : 0,
+      interactType: kind === 'interact' ? Number(form.interactType) : 0,
+    } as main.SimulatorRequest
   }
 
   return (
     <div className="page-stack">
       <section className="page-intro compact">
         <div>
-          <p className="section-kicker">演练模式</p>
-          <h2>事件演练</h2>
-          <p>向已启动且订阅对应事件的插件发送演练事件，不连接真实直播间。</p>
+          <p className="section-kicker">模拟模式</p>
+          <h2>模拟触发</h2>
+          <p>向已启动且订阅对应事件的插件发送模拟事件，不连接真实直播间。</p>
         </div>
         <div className="sim-target-summary">
           <strong>{candidates.length}</strong>
@@ -2174,15 +2567,132 @@ function SimulatorPage({
             </button>
           ))}
         </div>
-        <label className="field event-text-field">
-          <span>事件内容</span>
-          <textarea
-            rows={4}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-          />
-          <small>礼物事件默认单价 1 元；上舰和醒目留言使用内置示例数据。</small>
-        </label>
+        <div className="simulator-fields">
+          {kind === 'danmu' && (
+            <label className="field simulator-event-field">
+              <span>弹幕内容</span>
+              <textarea
+                rows={4}
+                value={form.text}
+                onChange={(event) => update('text', event.target.value)}
+              />
+              <small>模拟一条观众发送的弹幕。</small>
+            </label>
+          )}
+          {kind === 'gift' && (
+            <div className="simulator-field-grid">
+              <label className="field">
+                <span>礼物名称</span>
+                <input
+                  value={form.giftName}
+                  onChange={(event) => update('giftName', event.target.value)}
+                  placeholder="例如 小心心"
+                />
+              </label>
+              <label className="field">
+                <span>礼物数量</span>
+                <input
+                  inputMode="numeric"
+                  min={1}
+                  step={1}
+                  type="number"
+                  value={form.giftQuantity}
+                  onChange={(event) => update('giftQuantity', event.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>单件金额（元）</span>
+                <input
+                  inputMode="decimal"
+                  min={0}
+                  step="0.01"
+                  type="number"
+                  value={form.giftUnitPrice}
+                  onChange={(event) => update('giftUnitPrice', event.target.value)}
+                />
+                <small>写入事件契约中的 `unitPrice`。</small>
+              </label>
+            </div>
+          )}
+          {kind === 'guard' && (
+            <div className="simulator-field-grid single-row">
+              <label className="field">
+                <span>上舰等级</span>
+                <select
+                  value={form.guardLevel}
+                  onChange={(event) => update('guardLevel', event.target.value)}
+                >
+                  {guardLevels.map((item) => (
+                    <option key={item.value} value={item.value}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+          {kind === 'superchat' && (
+            <div className="simulator-field-grid">
+              <label className="field simulator-event-field">
+                <span>醒目留言内容</span>
+                <textarea
+                  rows={3}
+                  value={form.superchatText}
+                  onChange={(event) => update('superchatText', event.target.value)}
+                />
+              </label>
+              <label className="field">
+                <span>醒目留言金额（元）</span>
+                <input
+                  inputMode="decimal"
+                  min={0}
+                  step="0.01"
+                  type="number"
+                  value={form.superchatAmount}
+                  onChange={(event) => update('superchatAmount', event.target.value)}
+                />
+              </label>
+            </div>
+          )}
+          {kind === 'interact' && (
+            <div className="simulator-field-grid single-row">
+              <label className="field">
+                <span>互动类型</span>
+                <select
+                  value={form.interactType}
+                  onChange={(event) => update('interactType', event.target.value)}
+                >
+                  {interactTypes.map((item) => (
+                    <option key={item.value} value={item.value}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+          <div className="simulator-identity">
+            <span className="target-list-label">模拟用户</span>
+            <label className="field">
+              <span>UID</span>
+              <input
+                inputMode="numeric"
+                min={1}
+                step={1}
+                type="number"
+                value={form.uid}
+                onChange={(event) => update('uid', event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>昵称</span>
+              <input
+                value={form.uname}
+                onChange={(event) => update('uname', event.target.value)}
+              />
+            </label>
+          </div>
+        </div>
         <div className="target-list">
           <span className="target-list-label">接收插件</span>
           {candidates.length > 0 ? (
@@ -2199,16 +2709,16 @@ function SimulatorPage({
         <div className="panel-footer">
           <div className="inline-status">
             <ScanLine size={15} />
-            <span>演练事件仅发送给已选插件。</span>
+            <span>模拟事件仅发送给当前订阅插件的运行实例。</span>
           </div>
           <button
             className="button primary"
-            disabled={busy}
-            onClick={() => void onSend(kind, text)}
+            disabled={busy || candidates.length === 0 || !formValid}
+            onClick={() => void onSend(buildRequest())}
             type="button"
           >
             {busy ? <RefreshCw className="spin" size={16} /> : <Send size={16} />}
-            发送演练事件
+            发送模拟事件
           </button>
         </div>
       </section>
@@ -2229,15 +2739,16 @@ function LogsPage({
 }) {
   const [query, setQuery] = useState('')
   const logRef = useRef<HTMLDivElement>(null)
+  const followLatestRef = useRef(true)
   const filtered = query
     ? logs.filter((line) => line.toLowerCase().includes(query.toLowerCase()))
     : logs
 
   useEffect(() => {
-    if (logRef.current && !query) {
+    if (logRef.current && !query && followLatestRef.current) {
       logRef.current.scrollTop = logRef.current.scrollHeight
     }
-  }, [logs.length, query])
+  }, [logs, query])
 
   return (
     <div className="page-stack logs-stack">
@@ -2264,9 +2775,14 @@ function LogsPage({
             />
           </label>
           <div className="action-row">
-            <button className="icon-text-button" onClick={onCopy} type="button">
+            <button
+              className="icon-text-button"
+              disabled={logs.length === 0}
+              onClick={onCopy}
+              type="button"
+            >
               <Clipboard size={16} />
-              复制
+              复制最新 20 条
             </button>
             <button
               className="icon-text-button danger-text"
@@ -2279,7 +2795,13 @@ function LogsPage({
             </button>
           </div>
         </div>
-        <div className="log-console" ref={logRef}>
+        <div
+          className="log-console"
+          onScroll={(event) => {
+            followLatestRef.current = shouldFollowLogs(event.currentTarget)
+          }}
+          ref={logRef}
+        >
           {filtered.length > 0 ? (
             filtered.map((line, index) => (
               <div className="log-line" key={`${index}-${line}`}>
@@ -2298,6 +2820,32 @@ function LogsPage({
       </section>
     </div>
   )
+}
+
+function moveRovingTab<T extends string>(
+  event: ReactKeyboardEvent<HTMLButtonElement>,
+  onChange: (tab: T) => void,
+) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  const tabs = Array.from(
+    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]') || [],
+  )
+  const current = tabs.indexOf(event.currentTarget)
+  if (current < 0 || tabs.length === 0) return
+  const next =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? tabs.length - 1
+        : event.key === 'ArrowLeft'
+          ? (current - 1 + tabs.length) % tabs.length
+          : (current + 1) % tabs.length
+  const target = tabs[next]
+  const value = target.dataset.tab as T | undefined
+  if (!value) return
+  event.preventDefault()
+  target.focus()
+  onChange(value)
 }
 
 function StatusBadge({ plugin: item }: { plugin: main.PluginView }) {
@@ -2394,15 +2942,6 @@ function connectionStatusText(
     default:
       return '直播连接尚未开始'
   }
-}
-
-function formatError(error: unknown): string {
-  if (error instanceof Error) return error.message
-  if (typeof error === 'string') return error
-  if (error && typeof error === 'object' && 'message' in error) {
-    return String((error as { message: unknown }).message)
-  }
-  return String(error)
 }
 
 function formatEventTime(value: string): string {

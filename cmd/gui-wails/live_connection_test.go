@@ -136,6 +136,39 @@ func TestNormalizeLiveRoom(t *testing.T) {
 	}
 }
 
+func TestLiveViewStatusDescribesStartupAutoConnect(t *testing.T) {
+	enabled := liveViewStatus(LiveView{
+		CredentialConfigured: true,
+		Enabled:              true,
+		Room:                 "123",
+	})
+	if !strings.Contains(enabled, "下次启动") || !strings.Contains(enabled, "自动连接") {
+		t.Fatalf("enabled status = %q", enabled)
+	}
+	disabled := liveViewStatus(LiveView{
+		CredentialConfigured: true,
+		Room:                 "123",
+	})
+	if !strings.Contains(disabled, "自动连接未启用") {
+		t.Fatalf("disabled status = %q", disabled)
+	}
+}
+
+func TestAutoConnectTargetRequiresEnabledRoom(t *testing.T) {
+	app := &App{cfg: config.Config{
+		Live: config.LiveConfig{Enabled: true, Room: " 123 "},
+	}}
+	room, enabled := app.autoConnectTarget()
+	if !enabled || room != "123" {
+		t.Fatalf("auto-connect target = %q/%v, want 123/true", room, enabled)
+	}
+	app.cfg.Live.Enabled = false
+	room, enabled = app.autoConnectTarget()
+	if enabled || room != "123" {
+		t.Fatalf("disabled auto-connect target = %q/%v, want 123/false", room, enabled)
+	}
+}
+
 func TestLiveStatePreservesLastEventDiagnostics(t *testing.T) {
 	supervisor, err := live.NewSupervisor(live.SupervisorOptions{})
 	if err != nil {

@@ -272,6 +272,36 @@ func (a *App) savedLiveRoom() string {
 	return a.cfg.Live.Room
 }
 
+func (a *App) autoConnectSavedLive() {
+	if a.closing.Load() {
+		return
+	}
+	room, enabled := a.autoConnectTarget()
+	if !enabled || room == "" {
+		return
+	}
+	if a.auth == nil {
+		a.appendLog("自动连接已跳过：B站登录组件未初始化")
+		return
+	}
+	if a.auth.AuthStatus().Phase != live.QrPhaseSuccess {
+		a.appendLog("自动连接已跳过：B站账号尚未登录")
+		return
+	}
+	a.appendLog("正在按默认设置自动连接直播间 " + room)
+	if _, err := a.ConnectLive(room); err != nil {
+		a.appendLog("自动连接直播间失败：" + err.Error())
+	}
+}
+
+func (a *App) autoConnectTarget() (string, bool) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	enabled := a.cfg.Live.Enabled
+	room := strings.TrimSpace(a.cfg.Live.Room)
+	return room, enabled
+}
+
 func (a *App) stopLive() {
 	a.liveMu.Lock()
 	a.liveGeneration++

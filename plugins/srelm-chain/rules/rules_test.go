@@ -115,6 +115,39 @@ func TestLoadLegacyArrayFailsAndKeepsFile(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsUnknownNestedFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.json")
+	raw := `{
+	  "schemaVersion": 1,
+	  "rules": [{
+	    "id": "typo",
+	    "title": "typo",
+	    "enabled": true,
+	    "event": "superchat",
+	    "userFilter": {"enabled": false},
+	    "match": {"minAmout": 10},
+	    "action": {"type": "add", "value": 1, "allowNegative": false}
+	  }]
+	}`
+	if err := os.WriteFile(path, []byte(raw), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Fatal("unknown nested rule field must be rejected")
+	}
+}
+
+func TestLoadRejectsTrailingJSON(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.json")
+	raw := `{"schemaVersion":1,"rules":[]} {"unexpected":true}`
+	if err := os.WriteFile(path, []byte(raw), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Fatal("trailing JSON value must be rejected")
+	}
+}
+
 func TestApplyOrderIsSequential(t *testing.T) {
 	doc := eventrules.Document{
 		SchemaVersion: eventrules.SchemaVersion,

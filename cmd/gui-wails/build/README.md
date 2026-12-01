@@ -1,35 +1,17 @@
 # Build Directory
 
-The build directory is used to house all the build files and assets for your application. 
+此目录保存 Windows 便携版构建所需的资源和产物：
 
-The structure is:
+- `bin/`：构建后的 EXE 输出目录。
+- `windows/icon.ico`：应用图标。
+- `windows/wails.exe.manifest`：Windows 应用清单。
+- `appicon.png`：生成图标时使用的源图。
 
-* bin - Output directory
-* darwin - macOS specific files
-* windows - Windows specific files
+正式发布请从仓库根目录执行：
 
-## Mac
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\build-app.ps1 -Version 1.2.8
+powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version 1.2.8
+```
 
-The `darwin` directory holds files specific to Mac builds.
-These may be customised and used as part of the build. To return these files to the default state, simply delete them
-and
-build with `wails build`.
-
-The directory contains the following files:
-
-- `Info.plist` - the main plist file used for Mac builds. It is used when building using `wails build`.
-- `Info.dev.plist` - same as the main plist file but used when building using `wails dev`.
-
-## Windows
-
-The `windows` directory contains the manifest and rc files used when building with `wails build`.
-These may be customised for your application. To return these files to the default state, simply delete them and
-build with `wails build`.
-
-- `icon.ico` - The icon used for the application. This is used when building using `wails build`. If you wish to
-  use a different icon, simply replace this file with your own. If it is missing, a new `icon.ico` file
-  will be created using the `appicon.png` file in the build directory.
-- `installer/*` - The files used to create the Windows installer. These are used when building using `wails build`.
-- `info.json` - Application details used for Windows builds. The data here will be used by the Windows installer,
-  as well as the application itself (right click the exe -> properties -> details)
-- `wails.exe.manifest` - The main application manifest file.
+不要直接运行裸 `wails build` 作为发布构建，否则可能跳过 Windows 文件版本资源生成和发布包校验。

@@ -676,16 +676,67 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class SimulatorRequest {
+	    kind: string;
+	    text?: string;
+	    uid?: number;
+	    uname?: string;
+	    giftName?: string;
+	    quantity?: number;
+	    unitPrice?: number;
+	    guardLevel?: number;
+	    amount?: number;
+	    interactType?: number;
+
+	    static createFrom(source: any = {}) {
+	        return new SimulatorRequest(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.text = source["text"];
+	        this.uid = source["uid"];
+	        this.uname = source["uname"];
+	        this.giftName = source["giftName"];
+	        this.quantity = source["quantity"];
+	        this.unitPrice = source["unitPrice"];
+	        this.guardLevel = source["guardLevel"];
+	        this.amount = source["amount"];
+	        this.interactType = source["interactType"];
+	    }
+	}
 
 }
 
 export namespace plugin {
 
+	export class ActionInput {
+	    type: string;
+	    label: string;
+	    placeholder?: string;
+	    min?: number;
+	    max?: number;
+
+	    static createFrom(source: any = {}) {
+	        return new ActionInput(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.type = source["type"];
+	        this.label = source["label"];
+	        this.placeholder = source["placeholder"];
+	        this.min = source["min"];
+	        this.max = source["max"];
+	    }
+	}
 	export class Action {
 	    id: string;
 	    label: string;
 	    description?: string;
 	    confirm?: boolean;
+	    input?: ActionInput;
 
 	    static createFrom(source: any = {}) {
 	        return new Action(source);
@@ -697,8 +748,28 @@ export namespace plugin {
 	        this.label = source["label"];
 	        this.description = source["description"];
 	        this.confirm = source["confirm"];
+	        this.input = this.convertValues(source["input"], ActionInput);
 	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
+
 	export class EditableFile {
 	    path: string;
 	    label: string;

@@ -19,6 +19,49 @@ func TestValidateDocumentRejectsIncompleteRules(t *testing.T) {
 	}
 }
 
+func TestValidateDocumentSetActionRequiresNonZeroValue(t *testing.T) {
+	base := Rule{
+		ID:      "set-count",
+		Title:   "设置固定次数",
+		Enabled: true,
+		Event:   EventGift,
+		Match:   Match{GiftName: "人气票", MinQuantity: 1},
+		Action:  Action{Type: ActionSet},
+	}
+
+	tests := []struct {
+		name      string
+		value     int64
+		wantError bool
+	}{
+		{name: "zero is rejected", value: 0, wantError: true},
+		{name: "positive value is accepted", value: 42},
+		{name: "negative value remains allowed", value: -7},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rule := base
+			rule.Action.Value = tc.value
+			errs := ValidateDocument(Document{
+				SchemaVersion: SchemaVersion,
+				Rules:         []Rule{rule},
+			})
+			if tc.wantError {
+				if len(errs) != 1 ||
+					!strings.Contains(errs[0].Error(), "非零整数") ||
+					!strings.Contains(errs[0].Error(), "清零") {
+					t.Fatalf("errors = %v, want one actionable non-zero integer error", errs)
+				}
+				return
+			}
+			if len(errs) != 0 {
+				t.Fatalf("errors = %v, want no validation errors", errs)
+			}
+		})
+	}
+}
+
 func TestWarningsDetectOverlappingRules(t *testing.T) {
 	doc := Document{
 		SchemaVersion: SchemaVersion,

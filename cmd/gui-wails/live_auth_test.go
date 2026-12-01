@@ -8,8 +8,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"lockchain-base/internal/config"
 	"lockchain-base/internal/live"
+	"lockchain-base/internal/plugin"
 )
 
 type testSessionStore struct {
@@ -102,6 +105,53 @@ func TestLiveViewRedaction(t *testing.T) {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("snapshot leaked %q", forbidden)
 		}
+	}
+}
+
+func TestRestoreBilibiliSessionReleasesLifecycleLockBeforeAutoConnect(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":0,"data":{"isLogin":true,"mid":42,"uname":"Tester"}}`))
+	}))
+	defer server.Close()
+
+	manager, err := live.NewAuthManager(live.AuthOptions{
+		HTTPClient: server.Client(),
+		Store:      &testSessionStore{},
+		Endpoints: live.AuthEndpoints{
+			QrGenerate: server.URL + "/generate",
+			QrPoll:     server.URL + "/poll",
+			Nav:        server.URL + "/nav",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Live.Enabled = true
+	cfg.Live.Room = "invalid-room"
+	app := &App{
+		auth:          manager,
+		cfg:           cfg,
+		manifests:     map[string]plugin.Manifest{},
+		runnings:      map[string]*plugin.Running{},
+		lastError:     map[string]string{},
+		states:        map[string]map[string]any{},
+		restartCounts: map[string]int{},
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, restoreErr := app.RestoreBilibiliSession()
+		done <- restoreErr
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("restore returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("RestoreBilibiliSession deadlocked while auto-connecting")
 	}
 }
 

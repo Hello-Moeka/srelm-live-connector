@@ -331,9 +331,11 @@ func TestIsolatedMalformedPacketDoesNotCloseLiveConnection(t *testing.T) {
 	}
 	service.postAuthFrames = [][]byte{
 		{0, 0, 0, 1},
+		EncodePacket(1, 5, []byte("{")),
 		EncodePacket(1, 5, body),
 	}
 	eventsReceived := make(chan events.Event, 1)
+	errorsReceived := make(chan error, 1)
 	client, err := NewClient(ClientOptions{
 		HTTPClient:    service.httpServer.Client(),
 		Dialer:        testWSSDialer(),
@@ -347,6 +349,9 @@ func TestIsolatedMalformedPacketDoesNotCloseLiveConnection(t *testing.T) {
 		AuthTimeout:   500 * time.Millisecond,
 		OnEvent: func(event events.Event) {
 			eventsReceived <- event
+		},
+		OnError: func(err error) {
+			errorsReceived <- err
 		},
 	})
 	if err != nil {
@@ -365,6 +370,17 @@ func TestIsolatedMalformedPacketDoesNotCloseLiveConnection(t *testing.T) {
 	}
 	if client.Status().State != ConnectionAuthenticated {
 		t.Fatalf("status = %+v, want authenticated", client.Status())
+	}
+	if client.EventErrors() != 1 {
+		t.Fatalf("EventErrors = %d, want 1", client.EventErrors())
+	}
+	select {
+	case err := <-errorsReceived:
+		if err == nil {
+			t.Fatal("OnError received nil")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("OnError was not called for malformed op=5")
 	}
 
 	client.Disconnect()

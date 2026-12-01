@@ -12,13 +12,14 @@
 - SC 的结果值乘以整数人民币金额。
 - 互动事件按每次事件执行一次。
 - 动作类型为 `add`、`subtract`、`set`、`reset`。
+- `set` 的目标值必须是非零整数；需要归零时必须使用 `reset`。
 - `allowNegative=false` 时，规则执行后的结果最低为 `0`；为 `true` 时允许插件接收负值。
 
 ## 文件
 
 - 生效规则：`<插件数据目录>/rules.json`
 - 自动保存草稿：`<插件数据目录>/event-rules.draft.json`
-- 首次覆盖旧规则前的备份：`<插件数据目录>/rules.json.bak`
+- 每次覆盖现有规则前的上一版备份：`<插件数据目录>/rules.json.bak`
 
 `rules.json` 只接受本文对应的当前对象格式。数组格式、其他 `schemaVersion` 或未知结构不会被自动转换，也不会作为当前规则加载。
 

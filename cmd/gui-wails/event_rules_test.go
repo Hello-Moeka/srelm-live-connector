@@ -82,3 +82,27 @@ func TestNormalizeDocumentDoesNotMutateUIDSlice(t *testing.T) {
 		t.Fatal("normalizeDocument mutated original UID slice")
 	}
 }
+
+func TestNormalizeEventRuleDocumentKeepsZeroMinimumQuantity(t *testing.T) {
+	doc := eventrules.Document{
+		SchemaVersion: eventrules.SchemaVersion,
+		Rules: []eventrules.Rule{
+			{
+				Event:  eventrules.EventGift,
+				Match:  eventrules.Match{GiftName: "小心心", MinQuantity: 0},
+				Action: eventrules.Action{Type: eventrules.ActionAdd, Value: 1},
+			},
+			{
+				Event:  eventrules.EventGuard,
+				Match:  eventrules.Match{GuardLevel: 3, MinQuantity: 0},
+				Action: eventrules.Action{Type: eventrules.ActionAdd, Value: 1},
+			},
+		},
+	}
+	normalizeEventRuleDocument(&doc)
+	for index, rule := range doc.Rules {
+		if rule.Match.MinQuantity != 0 {
+			t.Fatalf("rule %d minimum quantity = %d, want 0", index, rule.Match.MinQuantity)
+		}
+	}
+}

@@ -88,11 +88,11 @@ func validateRule(rule Rule, index int) []error {
 	switch rule.Action.Type {
 	case ActionAdd, ActionSubtract:
 		if rule.Action.Value <= 0 {
-			errs = append(errs, fmt.Errorf("%s：增加或减少的数值必须大于 0", label))
+			errs = append(errs, fmt.Errorf("%s：增加或减少的数值必须是大于 0 的整数", label))
 		}
 	case ActionSet:
 		if rule.Action.Value == 0 {
-			errs = append(errs, fmt.Errorf("%s：设置固定值不能为 0，请使用清零动作", label))
+			errs = append(errs, fmt.Errorf("%s：设置固定值必须填写非零整数；如需归零请选择清零动作", label))
 		}
 	case ActionReset:
 	default:

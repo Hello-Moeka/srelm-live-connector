@@ -38,3 +38,46 @@ func TestAddStillClampsWhileSetCountAllowsNegative(t *testing.T) {
 		t.Fatalf("SetCount must keep negative, got %d", c)
 	}
 }
+
+func TestRestorePersistedStartsHiddenAndUnlocked(t *testing.T) {
+	var s State
+	s.RestorePersisted(12)
+	if c, l, h := s.Snapshot(); c != 12 || l || !h {
+		t.Fatalf("restored state = %d/%v/%v, want 12/false/true", c, l, h)
+	}
+}
+
+func TestRestorePersistedClearsNonPositiveCount(t *testing.T) {
+	var s State
+	s.RestorePersisted(-4)
+	if c, l, h := s.Snapshot(); c != 0 || l || h {
+		t.Fatalf("negative restore = %d/%v/%v, want clean idle state", c, l, h)
+	}
+}
+
+func TestHoldForResumeCountdownKeepsInputReleased(t *testing.T) {
+	var s State
+	s.SetCount(8)
+	s.HoldForResumeCountdown()
+	if c, l, h := s.Snapshot(); c != 8 || l || !h {
+		t.Fatalf("countdown state = %d/%v/%v, want 8/false/true", c, l, h)
+	}
+}
+
+func TestSnapshotWithRevisionIsConsistent(t *testing.T) {
+	var s State
+	s.SetCount(3)
+	count, locked, hidden, firstRevision := s.SnapshotWithRevision()
+	if count != 3 || !locked || hidden {
+		t.Fatalf("snapshot = %d/%v/%v, want 3/true/false", count, locked, hidden)
+	}
+
+	s.Emergency()
+	count, locked, hidden, secondRevision := s.SnapshotWithRevision()
+	if count != 3 || !locked || !hidden {
+		t.Fatalf("hidden snapshot = %d/%v/%v, want 3/true/true", count, locked, hidden)
+	}
+	if secondRevision <= firstRevision {
+		t.Fatalf("revision did not advance: %d -> %d", firstRevision, secondRevision)
+	}
+}

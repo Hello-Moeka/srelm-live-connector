@@ -262,7 +262,7 @@ func mouseButtonEdge(bound uint32, msg uint32) (down, up bool) {
 
 func mouseProc(nCode int32, wParam, lParam uintptr) uintptr {
 	defer func() { _ = recover() }()
-	if nCode < 0 || !hooksOn.Load() {
+	if nCode < 0 {
 		return callNextHook(nCode, wParam, lParam)
 	}
 	msg := uint32(wParam)
@@ -279,6 +279,9 @@ func mouseProc(nCode int32, wParam, lParam uintptr) uintptr {
 	if emergencyUp && mouseEmergencyHeld {
 		mouseEmergencyHeld = false
 		return 1
+	}
+	if !hooksOn.Load() {
+		return callNextHook(nCode, wParam, lParam)
 	}
 	if !unlockDown && !emergencyDown {
 		// No bound button involved: fullscreen owns the whole mouse, other

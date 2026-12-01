@@ -43,10 +43,10 @@ func UninstallCleanupPaths(m Manifest) ([]string, error) {
 // 4. 删除插件目录与对应数据目录。
 //
 // pluginsDir 是插件根目录（如 <data>/plugins 或仓库 plugins）；
-// pluginDataBaseOrDir 既可传插件数据父目录（<data>/plugin-data），也可直接传
-// 该插件的数据目录（<data>/plugin-data/<name>），函数会自动识别。
+// pluginDataDir 必须直接传入该插件的数据目录（<data>/plugin-data/<name>），
+// 不再根据目录基名推断是父目录还是插件目录，避免保留名造成误删。
 // 路径越界一律拒绝，且在拒绝时不删除任何内容。
-func Uninstall(pluginsDir, pluginDataBaseOrDir string, m Manifest) error {
+func Uninstall(pluginsDir, pluginDataDir string, m Manifest) error {
 	if err := validatePluginName(m.Name); err != nil {
 		return err
 	}
@@ -54,12 +54,20 @@ func Uninstall(pluginsDir, pluginDataBaseOrDir string, m Manifest) error {
 	if err != nil {
 		return err
 	}
-	if pluginDataBaseOrDir == "" {
+	if pluginDataDir == "" {
 		return fmt.Errorf("pluginDataDir 不能为空")
+	}
+	cleanDataDir, err := filepath.Abs(pluginDataDir)
+	if err != nil {
+		return err
+	}
+	cleanDataDir = filepath.Clean(cleanDataDir)
+	if filepath.Base(cleanDataDir) != m.Name {
+		return fmt.Errorf("插件数据目录必须以插件名 %s 结尾", m.Name)
 	}
 	pluginsDir = cleanPluginsDir
 	pluginDir := filepath.Join(pluginsDir, m.Name)
-	dataDir := resolvePluginDataDir(pluginDataBaseOrDir, m.Name)
+	dataDir := cleanDataDir
 
 	cleanups, err := UninstallCleanupPaths(m)
 	if err != nil {
@@ -132,14 +140,6 @@ func isAbsoluteLike(p string) bool {
 		return true
 	}
 	return false
-}
-
-func resolvePluginDataDir(baseOrDir, name string) string {
-	clean := filepath.Clean(baseOrDir)
-	if filepath.Base(clean) == name {
-		return clean
-	}
-	return filepath.Join(clean, name)
 }
 
 func dirExists(path string) bool {

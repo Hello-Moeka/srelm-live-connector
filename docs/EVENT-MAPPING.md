@@ -63,8 +63,8 @@
 | `kind` | 必填业务字段 | 可选字段 | 规则 |
 |---|---|---|---|
 | `danmu` | `data.text` | 无 | 弹幕原文，不能为空 |
-| `gift` | `data.giftName`、`data.quantity`、`data.unitPrice` | `data.blindGiftName` | `quantity` 是本次事件数量；`unitPrice` 是单件人民币价格 |
-| `guard` | `data.guardLevel`、`data.quantity` | 无 | `1=总督`、`2=提督`、`3=舰长`，未知等级为 `0` |
+| `gift` | `data.giftName`、`data.quantity`、`data.unitPrice` | `data.blindGiftName` | `quantity` 是本次事件数量，范围为 `1..2147483647`；`unitPrice` 是单件人民币价格 |
+| `guard` | `data.guardLevel`、`data.quantity` | 无 | `quantity` 范围为 `1..2147483647`；`1=总督`、`2=提督`、`3=舰长`，未知等级为 `0` |
 | `superchat` | `data.text`、`data.amount` | 无 | `amount` 是人民币金额 |
 | `interact` | `data.msgType` | 无 | 见下方互动类型表 |
 | `system` | `data.command`、`data.unknown` | 无 | `unknown=true` 表示未归一的命令 |
@@ -112,9 +112,9 @@
 
 - 只有已启动且 `plugin.json` 的 `subscribe` 包含对应 `kind` 的插件才会收到事件。
 - `Srelm锁链整蛊` 订阅 `danmu`、`gift`、`guard`、`superchat`、`interact`，不订阅 `system`。
-- `_echo-go` 和 `_echo-py` 订阅全部六类，用于契约联调。
-- 相同事件在 2 分钟窗口内按 `id` 去重。
-- 弹幕和传统 JSON 礼物包使用规范化原始包哈希。
+- 仓库中的 `_echo-go` 订阅全部六类，可用于当前入口规则下的契约联调；`_echo-py` 依赖 `PATH` 中的 `python`，不符合 `entry.command[0]` 必须是插件目录内相对文件的规则，不属于受支持的发布或联调示例。
+- 桌面底座的实时分发器会在 2 分钟窗口内按 `id` 去重；`cmd/base -sim` 演练不带同样的时间去重器，插件自身也可以维护独立去重集合。
+- 桌面底座对弹幕和传统 JSON 礼物包使用“房间 + 原始包字节”的 SHA-256 哈希，不进行 JSON 规范化重编码。
 - `SEND_GIFT_V2` 每个爆出结果使用独立语义 ID。
 - SC 使用 SC 消息 ID。
 - 互动使用“房间 + UID + 类型 + 时间”。

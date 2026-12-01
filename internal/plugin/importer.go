@@ -13,6 +13,7 @@ import (
 const (
 	maxPluginImportFiles = 2048
 	maxPluginImportBytes = int64(256 << 20)
+	maxManifestBytes     = int64(4 << 20)
 )
 
 // ImportZip 把插件 zip 装进 pluginsDir。压缩包只能含一个插件根目录，
@@ -98,6 +99,59 @@ func ImportZip(zipPath, pluginsDir string) (Manifest, error) {
 		return zero, err
 	}
 	return LoadManifest(filepath.Join(dest, "plugin.json"))
+}
+
+// InspectZipManifest reads only plugin.json so the UI can validate the source
+// version and plugin identity before stopping or replacing an installed plugin.
+func InspectZipManifest(zipPath string) (Manifest, error) {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer zr.Close()
+	if err := validateZipImport(zr.File); err != nil {
+		return Manifest{}, err
+	}
+	root, err := zipPluginRoot(zr.File)
+	if err != nil {
+		return Manifest{}, err
+	}
+	manifestName := "plugin.json"
+	if root != "" {
+		manifestName = path.Join(root, "plugin.json")
+	}
+	for _, file := range zr.File {
+		name, err := cleanZipName(file.Name)
+		if err != nil {
+			return Manifest{}, err
+		}
+		if name != manifestName {
+			continue
+		}
+		if !file.Mode().IsRegular() {
+			return Manifest{}, fmt.Errorf("plugin.json 不是常规文件")
+		}
+		if file.UncompressedSize64 > uint64(maxManifestBytes) {
+			return Manifest{}, fmt.Errorf("plugin.json 超过大小上限")
+		}
+		reader, err := file.Open()
+		if err != nil {
+			return Manifest{}, err
+		}
+		data, readErr := io.ReadAll(io.LimitReader(reader, maxManifestBytes+1))
+		closeErr := reader.Close()
+		if readErr != nil {
+			return Manifest{}, readErr
+		}
+		if closeErr != nil {
+			return Manifest{}, closeErr
+		}
+		if int64(len(data)) > maxManifestBytes {
+			return Manifest{}, fmt.Errorf("plugin.json 超过大小上限")
+		}
+		return parseManifest(data, ".")
+	}
+	return Manifest{}, fmt.Errorf("zip 缺少 plugin.json")
 }
 
 func zipPluginRoot(files []*zip.File) (string, error) {

@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = "1.2.4"
+    [string]$Version = "1.2.8"
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,6 +15,8 @@ $pluginManifestPath = Join-Path $pluginSourceDir "plugin.json"
 $licensePath = Join-Path $root "LICENSE"
 $readmePath = Join-Path $root "README.md"
 $readmeAssetsDir = Join-Path $root "assets\readme"
+$fontLicensePath = Join-Path $root "OFL.txt"
+$embeddedFontLicensePath = Join-Path $root "cmd\gui-wails\frontend\src\assets\fonts\OFL.txt"
 
 $pluginManifest = Get-Content -LiteralPath $pluginManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($pluginManifest.name -ne $pluginName) {
@@ -48,10 +50,14 @@ if ($processSource -notmatch '"base"\s*:\s*"([^"]+)"' -or $Matches[1] -ne $Versi
     throw "插件握手版本 $found 与打包版本 $Version 不一致"
 }
 
-foreach ($required in @($guiExe, $pluginExe, $licensePath, $readmePath)) {
+foreach ($required in @($guiExe, $pluginExe, $licensePath, $readmePath, $fontLicensePath, $embeddedFontLicensePath)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "缺少发布所需文件：$required"
     }
+}
+if ((Get-FileHash -LiteralPath $fontLicensePath -Algorithm SHA256).Hash -ne
+    (Get-FileHash -LiteralPath $embeddedFontLicensePath -Algorithm SHA256).Hash) {
+    throw "根目录 OFL.txt 与前端字体许可证不一致"
 }
 if (-not (Test-Path -LiteralPath (Join-Path $readmeAssetsDir "hero.svg") -PathType Leaf)) {
     throw "缺少 README 头图：$(Join-Path $readmeAssetsDir 'hero.svg')"
@@ -151,6 +157,7 @@ function Copy-ReleaseDocs {
     )
     Copy-Item -LiteralPath $readmePath -Destination $Destination
     Copy-Item -LiteralPath $licensePath -Destination $Destination
+    Copy-Item -LiteralPath $fontLicensePath -Destination (Join-Path $Destination "OFL.txt")
     Copy-DirectoryContents -Source (Join-Path $root "contracts") -Destination (Join-Path $Destination "contracts")
     Copy-DirectoryContents -Source (Join-Path $root "docs") -Destination (Join-Path $Destination "docs")
     Copy-DirectoryContents -Source $readmeAssetsDir -Destination (Join-Path $Destination "assets\readme")
@@ -252,7 +259,8 @@ try {
     Write-Utf8NoBom -Path (Join-Path $baseAppDir "plugins\README.txt") -Text @"
 插件安装目录
 
-把 Srelm锁链整蛊-v$pluginVersion-plugin.zip 直接导入底座“插件”页即可。
+首次安装：在底座“插件”页使用“导入 ZIP”选择 $pluginZipName。
+已有安装更新：选中已安装插件后使用“更新 ZIP”，包必须同名且目标版本更高。
 底座只会扫描当前目录下的插件文件夹。
 "@
 
@@ -273,7 +281,7 @@ try {
     $bundledPluginRoot = "${appRoot}plugins/$pluginName/"
     Assert-ReleaseZip `
         -Path $baseZipPath `
-        -RequiredEntries @("${appRoot}$appFolderName.exe", "${appRoot}config.json", "${appRoot}README.md", "${appRoot}LICENSE") `
+        -RequiredEntries @("${appRoot}$appFolderName.exe", "${appRoot}config.json", "${appRoot}README.md", "${appRoot}LICENSE", "${appRoot}OFL.txt", "${appRoot}docs/SRELM-CHAIN-PRANK.md") `
         -ForbiddenEntries @("${bundledPluginRoot}plugin.json", "${appRoot}session.dat")
     Assert-ReleaseZip `
         -Path $pluginZipPath `
@@ -281,7 +289,7 @@ try {
         -ForbiddenEntries @("${pluginRoot}session.dat", "${pluginRoot}rules.json")
     Assert-ReleaseZip `
         -Path $bundleZipPath `
-        -RequiredEntries @("${appRoot}$appFolderName.exe", "${bundledPluginRoot}plugin.json", "${bundledPluginRoot}$pluginName.exe") `
+        -RequiredEntries @("${appRoot}$appFolderName.exe", "${appRoot}OFL.txt", "${appRoot}docs/SRELM-CHAIN-PRANK.md", "${bundledPluginRoot}plugin.json", "${bundledPluginRoot}$pluginName.exe") `
         -ForbiddenEntries @("${appRoot}session.dat", "${appRoot}rules.json")
 
     $checksumLines = foreach ($file in @($baseZipPath, $pluginZipPath, $bundleZipPath)) {

@@ -34,7 +34,11 @@ export function RefreshPlugins():Promise<main.Snapshot>;
 
 export function ResolveCloseAction(arg1:string):Promise<void>;
 
+export function RestoreBilibiliSession():Promise<live.AuthView>;
+
 export function RunPluginAction(arg1:string,arg2:string):Promise<main.Snapshot>;
+
+export function RunPluginActionWithValue(arg1:string,arg2:string,arg3:number):Promise<main.Snapshot>;
 
 export function SaveEventRuleDraft(arg1:string,arg2:eventrules.Document):Promise<main.EventRuleEditorView>;
 
@@ -46,7 +50,7 @@ export function SavePluginFile(arg1:string,arg2:string,arg3:string):Promise<main
 
 export function ScanPluginOptions(arg1:string,arg2:string):Promise<Array<string>>;
 
-export function SendSimulator(arg1:string,arg2:string):Promise<main.SimulationResult>;
+export function SendSimulator(arg1:main.SimulatorRequest):Promise<main.SimulationResult>;
 
 export function SetPluginEnabled(arg1:string,arg2:boolean):Promise<main.Snapshot>;
 

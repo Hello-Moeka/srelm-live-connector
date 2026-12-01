@@ -428,9 +428,17 @@ func (a *app) startPlugin(name string, quiet bool) bool {
 	}
 	running, err := plugin.StartWithOptions(
 		m,
-		plugin.Options{ExtraEnv: map[string]string{"SRELM_PLUGIN_DATA_DIR": dataDir}},
-		nil,
-		nil,
+		plugin.Options{
+			ExtraEnv: map[string]string{"SRELM_PLUGIN_DATA_DIR": dataDir},
+			OnExit: func(pluginName string, exitErr error) {
+				if a.closing.Load() {
+					return
+				}
+				a.mw.Synchronize(func() { a.onPluginExit(pluginName, nil, exitErr) })
+			},
+		},
+		a.onPluginAction,
+		a.onPluginLog,
 	)
 	if err != nil {
 		a.lastError[name] = err.Error()
@@ -441,14 +449,6 @@ func (a *app) startPlugin(name string, quiet bool) bool {
 		}
 		a.updatePluginRows()
 		return false
-	}
-	running.OnAction = a.onPluginAction
-	running.OnLog = a.onPluginLog
-	running.OnExit = func(pluginName string, exitErr error) {
-		if a.closing.Load() {
-			return
-		}
-		a.mw.Synchronize(func() { a.onPluginExit(pluginName, running, exitErr) })
 	}
 	a.runnings[name] = running
 	delete(a.lastError, name)
@@ -531,12 +531,16 @@ func (a *app) stopAllPlugins() {
 
 func (a *app) onPluginExit(name string, running *plugin.Running, exitErr error) {
 	current, ok := a.runnings[name]
-	if !ok || current != running {
+	if running == nil {
+		running = current
+	}
+	if !ok || running == nil || current != running {
 		return
 	}
 	delete(a.runnings, name)
 	delete(a.states, name)
 	a.closePluginPage(name)
+	running.StopDispatch()
 	if running.Crashed() {
 		message := running.CrashError()
 		if message == "" && exitErr != nil {

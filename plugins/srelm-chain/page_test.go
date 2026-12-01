@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestPageHTMLUsesValidCSSAndStatePolling(t *testing.T) {
+func TestPageHTMLUsesValidCSSAndLowLatencyStateStream(t *testing.T) {
 	if strings.Contains(pageHTML, "%%") {
 		t.Fatal("page contains escaped percent signs that are not formatted")
 	}
@@ -16,13 +16,19 @@ func TestPageHTMLUsesValidCSSAndStatePolling(t *testing.T) {
 		t.Fatal("page should poll state without reloading")
 	}
 	for _, want := range []string{
-		`class="chain-cross"`,
-		`class="counter-shell"`,
-		`url("/assets/chain-overlay-v1.png")`,
-		`url("/assets/counter-plate-v2.png")`,
+		`class="chain-field"`,
+		`class="lock-plate"`,
+		`url("/assets/chain-generated-seamless-strip-v2.png")`,
+		`background-repeat:repeat-x`,
+		`background-size:auto 100%`,
+		`function splitCounterTextInto`,
+		`function counterLayout`,
 		"prefers-reduced-motion:reduce",
 		`fetch("/state?token="`,
-		"setInterval(refresh, 500)",
+		`new EventSource("/events?token="`,
+		`eventSource.addEventListener("state"`,
+		"setInterval(pollState, 1000)",
+		"startPolling",
 	} {
 		if !strings.Contains(pageHTML, want) {
 			t.Fatalf("page missing %q", want)
@@ -32,8 +38,7 @@ func TestPageHTMLUsesValidCSSAndStatePolling(t *testing.T) {
 
 func TestOverlayAssetsAreEmbeddedPNGs(t *testing.T) {
 	for _, path := range []string{
-		"/assets/chain-overlay-v1.png",
-		"/assets/counter-plate-v2.png",
+		"/assets/chain-generated-seamless-strip-v2.png",
 	} {
 		rec := httptest.NewRecorder()
 		overlayAssetHandler(rec, httptest.NewRequest(http.MethodGet, path, nil))

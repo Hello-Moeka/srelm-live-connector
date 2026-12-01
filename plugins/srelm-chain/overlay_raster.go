@@ -1,8 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"math"
 	"sync"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -10,8 +16,10 @@ import (
 
 const (
 	gdiplusInterpolationHighQualityBicubic = 7
+	gdiplusInterpolationNearestNeighbor    = 5
 	gdiplusPixelOffsetHighQuality          = 4
 	gmemMoveable                           = 0x0002
+	overlayKeyAlphaThreshold               = 32
 )
 
 type gdiplusStartupInput struct {
@@ -25,18 +33,15 @@ type overlayRasterAssets struct {
 	token       uintptr
 	chain       uintptr
 	chainStream uintptr
-	plate       uintptr
-	plateStream uintptr
 	chainWidth  int32
 	chainHeight int32
-	plateWidth  int32
-	plateHeight int32
 	err         error
 }
 
 var (
 	modGdiplus        = windows.NewLazySystemDLL("gdiplus.dll")
 	procGdiplusStart  = modGdiplus.NewProc("GdiplusStartup")
+	procGdiplusStop   = modGdiplus.NewProc("GdiplusShutdown")
 	procGdipLoadImage = modGdiplus.NewProc("GdipLoadImageFromStream")
 	procGdipWidth     = modGdiplus.NewProc("GdipGetImageWidth")
 	procGdipHeight    = modGdiplus.NewProc("GdipGetImageHeight")
@@ -46,6 +51,7 @@ var (
 	procGdipInterp    = modGdiplus.NewProc("GdipSetInterpolationMode")
 	procGdipPixel     = modGdiplus.NewProc("GdipSetPixelOffsetMode")
 	procGdipDrawRect  = modGdiplus.NewProc("GdipDrawImageRectI")
+	procGdipDrawPts   = modGdiplus.NewProc("GdipDrawImagePointsI")
 
 	modOle32         = windows.NewLazySystemDLL("ole32.dll")
 	procCreateStream = modOle32.NewProc("CreateStreamOnHGlobal")
@@ -58,6 +64,36 @@ var (
 	overlayRasterOnce   sync.Once
 	overlayRasterLoaded overlayRasterAssets
 )
+
+func prepareChainImageForColorKey(data []byte) ([]byte, error) {
+	source, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("decode chain PNG: %w", err)
+	}
+	bounds := source.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
+	if width <= 0 || height <= 0 {
+		return nil, fmt.Errorf("chain PNG has invalid bounds %v", bounds)
+	}
+	prepared := image.NewNRGBA(image.Rect(0, 0, width, height))
+	key := color.NRGBA{R: 255, G: 0, B: 255, A: 255}
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			pixel := color.NRGBAModel.Convert(source.At(bounds.Min.X+x, bounds.Min.Y+y)).(color.NRGBA)
+			if pixel.A < overlayKeyAlphaThreshold {
+				pixel = key
+			} else {
+				pixel.A = 255
+			}
+			prepared.SetNRGBA(x, y, pixel)
+		}
+	}
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, prepared); err != nil {
+		return nil, fmt.Errorf("encode color-key chain PNG: %w", err)
+	}
+	return encoded.Bytes(), nil
+}
 
 func ensureOverlayRasterAssets() overlayRasterAssets {
 	overlayRasterOnce.Do(func() {
@@ -72,28 +108,23 @@ func ensureOverlayRasterAssets() overlayRasterAssets {
 			return
 		}
 
-		chainData, err := overlayAssets.ReadFile("assets/chain-overlay-v1.png")
+		rawChainData, err := overlayAssets.ReadFile("assets/chain-generated-seamless-strip-v2.png")
 		if err != nil {
 			overlayRasterLoaded.err = err
 			return
 		}
-		plateData, err := overlayAssets.ReadFile("assets/counter-plate-v2.png")
+		chainData, err := prepareChainImageForColorKey(rawChainData)
 		if err != nil {
 			overlayRasterLoaded.err = err
 			return
 		}
-		var chainStream, plateStream uintptr
+		var chainStream uintptr
 		overlayRasterLoaded.chain, chainStream, overlayRasterLoaded.chainWidth, overlayRasterLoaded.chainHeight, err = loadGdiplusImage(chainData)
 		if err != nil {
 			overlayRasterLoaded.err = err
 			return
 		}
 		overlayRasterLoaded.chainStream = chainStream
-		overlayRasterLoaded.plate, plateStream, overlayRasterLoaded.plateWidth, overlayRasterLoaded.plateHeight, err = loadGdiplusImage(plateData)
-		if err != nil {
-			overlayRasterLoaded.err = err
-		}
-		overlayRasterLoaded.plateStream = plateStream
 	})
 	return overlayRasterLoaded
 }
@@ -101,8 +132,7 @@ func ensureOverlayRasterAssets() overlayRasterAssets {
 // loadGdiplusImage decodes PNG bytes through an in-memory IStream. No
 // temporary files are created, so nothing is left behind in the temp
 // directory. The returned stream must stay alive for as long as the image is
-// used (GDI+ reads from it lazily), so streams are retained for the process
-// lifetime and only the GDI+ image itself is disposed on shutdown.
+// used (GDI+ reads from it lazily), then both are released together.
 func loadGdiplusImage(data []byte) (image, stream uintptr, width, height int32, err error) {
 	if len(data) == 0 {
 		return 0, 0, 0, 0, fmt.Errorf("empty image data")
@@ -121,36 +151,69 @@ func loadGdiplusImage(data []byte) (image, stream uintptr, width, height int32, 
 
 	var stm uintptr
 	if status, _, _ := procCreateStream.Call(held, 1, uintptr(unsafe.Pointer(&stm))); status != 0 || stm == 0 {
-		_, _, _ = procGlobalFree.Call(held)
+		if stm != 0 {
+			releaseCOMStream(stm)
+		} else {
+			_, _, _ = procGlobalFree.Call(held)
+		}
 		return 0, 0, 0, 0, fmt.Errorf("CreateStreamOnHGlobal status 0x%X", uint32(status))
 	}
-	// From here the stream owns the HGLOBAL (DeleteOnRelease). It is kept
-	// for the process lifetime because the GDI+ image reads from it lazily;
-	// the OS reclaims it on exit.
+	// From here the stream owns the HGLOBAL (DeleteOnRelease). It stays alive
+	// with the image because GDI+ may read from it lazily.
 	var img uintptr
 	if status, _, _ := procGdipLoadImage.Call(stm, uintptr(unsafe.Pointer(&img))); int32(status) != 0 || img == 0 {
-		_, _, _ = procGdipDispose.Call(img)
+		if img != 0 {
+			_, _, _ = procGdipDispose.Call(img)
+		}
+		releaseCOMStream(stm)
 		return 0, 0, 0, 0, fmt.Errorf("GdipLoadImageFromStream status %d", int32(status))
 	}
 	var w, h uint32
 	if status, _, _ := procGdipWidth.Call(img, uintptr(unsafe.Pointer(&w))); int32(status) != 0 || w == 0 {
 		_, _, _ = procGdipDispose.Call(img)
+		releaseCOMStream(stm)
 		return 0, 0, 0, 0, fmt.Errorf("GdipGetImageWidth status %d", int32(status))
 	}
 	if status, _, _ := procGdipHeight.Call(img, uintptr(unsafe.Pointer(&h))); int32(status) != 0 || h == 0 {
 		_, _, _ = procGdipDispose.Call(img)
+		releaseCOMStream(stm)
 		return 0, 0, 0, 0, fmt.Errorf("GdipGetImageHeight status %d", int32(status))
 	}
 	return img, stm, int32(w), int32(h), nil
 }
 
-// disposeRasterImage disposes one GDI+ image. The backing stream stays alive
-// (GDI+ requires it for the image lifetime); both are process-lifetime
-// objects reclaimed by the OS on exit.
-func disposeRasterImage(image, _ uintptr) {
+func releaseCOMStream(stream uintptr) {
+	if stream == 0 {
+		return
+	}
+	pointerSize := unsafe.Sizeof(uintptr(0))
+	var vtable uintptr
+	_, _, _ = procMoveMemory.Call(
+		uintptr(unsafe.Pointer(&vtable)),
+		stream,
+		pointerSize,
+	)
+	if vtable == 0 {
+		return
+	}
+	var release uintptr
+	_, _, _ = procMoveMemory.Call(
+		uintptr(unsafe.Pointer(&release)),
+		vtable+2*pointerSize,
+		pointerSize,
+	)
+	if release != 0 {
+		_, _, _ = syscall.SyscallN(release, stream)
+	}
+}
+
+// disposeRasterImage disposes one GDI+ image and its backing stream in the
+// required order.
+func disposeRasterImage(image, stream uintptr) {
 	if image != 0 {
 		_, _, _ = procGdipDispose.Call(image)
 	}
+	releaseCOMStream(stream)
 }
 
 // disposeOverlayRasterAssets releases the process-wide raster images. It is
@@ -158,9 +221,13 @@ func disposeRasterImage(image, _ uintptr) {
 // so a stray repaint cannot use a freed image.
 func disposeOverlayRasterAssets() {
 	disposeRasterImage(overlayRasterLoaded.chain, overlayRasterLoaded.chainStream)
-	disposeRasterImage(overlayRasterLoaded.plate, overlayRasterLoaded.plateStream)
 	overlayRasterLoaded.chain, overlayRasterLoaded.chainStream = 0, 0
-	overlayRasterLoaded.plate, overlayRasterLoaded.plateStream = 0, 0
+	if overlayRasterLoaded.token != 0 {
+		_, _, _ = procGdiplusStop.Call(overlayRasterLoaded.token)
+		overlayRasterLoaded.token = 0
+	}
+	overlayRasterLoaded.chainWidth = 0
+	overlayRasterLoaded.chainHeight = 0
 }
 
 func gdiplusGraphics(hdc uintptr) (uintptr, bool) {
@@ -194,33 +261,71 @@ func drawRasterImageRect(hdc, image uintptr, dst rect) bool {
 	return int32(status) == 0
 }
 
+type gdiplusPoint struct {
+	X int32
+	Y int32
+}
+
+func drawRasterImagePoints(graphics, image uintptr, points *[3]gdiplusPoint) bool {
+	if graphics == 0 || image == 0 || points == nil {
+		return false
+	}
+	status, _, _ := procGdipDrawPts.Call(
+		graphics,
+		image,
+		uintptr(unsafe.Pointer(&points[0])),
+		3,
+	)
+	return int32(status) == 0
+}
+
 func drawRasterOverlay(hdc uintptr, width, height int32) bool {
 	assets := ensureOverlayRasterAssets()
 	if assets.err != nil || assets.chain == 0 || assets.chainWidth <= 0 || assets.chainHeight <= 0 {
 		return false
 	}
-	scaleX := float64(width) / float64(assets.chainWidth)
-	scaleY := float64(height) / float64(assets.chainHeight)
-	scale := scaleX
-	if scaleY > scale {
-		scale = scaleY
-	}
-	drawWidth := int32(float64(assets.chainWidth) * scale)
-	drawHeight := int32(float64(assets.chainHeight) * scale)
-	left := (width - drawWidth) / 2
-	top := (height - drawHeight) / 2
-	return drawRasterImageRect(hdc, assets.chain, rect{
-		Left:   left,
-		Top:    top,
-		Right:  left + drawWidth,
-		Bottom: top + drawHeight,
-	})
-}
-
-func drawRasterCounterPlate(hdc uintptr, dst rect) bool {
-	assets := ensureOverlayRasterAssets()
-	if assets.err != nil || assets.plate == 0 {
+	graphics, ok := gdiplusGraphics(hdc)
+	if !ok {
 		return false
 	}
-	return drawRasterImageRect(hdc, assets.plate, dst)
+	defer func() {
+		_, _, _ = procGdipDeleteDC.Call(graphics)
+	}()
+	_, _, _ = procGdipInterp.Call(graphics, gdiplusInterpolationNearestNeighbor)
+
+	panel := counterPlateRect(width, height)
+	aspect := float64(assets.chainWidth) / float64(assets.chainHeight)
+	drawn := false
+	for _, rail := range chainRails(width, height, panel) {
+		ux := math.Cos(rail.angle)
+		uy := math.Sin(rail.angle)
+		px := -uy
+		py := ux
+		tileWidth := float64(rail.beamHeight) * aspect
+		if tileWidth < 1 {
+			continue
+		}
+		for offset := 0.0; offset < rail.length; offset += tileWidth {
+			centerX := rail.startX + ux*offset
+			centerY := rail.startY + uy*offset
+			halfHeight := float64(rail.beamHeight) / 2
+			topLeft := gdiplusPoint{
+				X: int32(math.Round(centerX - px*halfHeight)),
+				Y: int32(math.Round(centerY - py*halfHeight)),
+			}
+			topRight := gdiplusPoint{
+				X: int32(math.Round(centerX + ux*tileWidth - px*halfHeight)),
+				Y: int32(math.Round(centerY + uy*tileWidth - py*halfHeight)),
+			}
+			bottomLeft := gdiplusPoint{
+				X: int32(math.Round(centerX + px*halfHeight)),
+				Y: int32(math.Round(centerY + py*halfHeight)),
+			}
+			points := [3]gdiplusPoint{topLeft, topRight, bottomLeft}
+			if drawRasterImagePoints(graphics, assets.chain, &points) {
+				drawn = true
+			}
+		}
+	}
+	return drawn
 }

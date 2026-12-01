@@ -2,14 +2,14 @@
 
 UTF-8，一行一条 JSON，单行上限 1 MiB，必须刷新输出。所有请求和响应都携带 `id`，用于关联操作及其结果。
 
-当前底座版本：`1.2.4`。传输协议版本仍为 `protocol=1`，归一化事件 `schemaVersion=1`，插件 API 版本为 `1`。
+当前底座版本：`1.2.8`。传输协议版本仍为 `protocol=1`，归一化事件 `schemaVersion=1`，插件 API 版本为 `1`。
 
 ## 底座 -> 插件
 
 握手：
 
 ```json
-{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.2.4","protocol":1}}
+{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.2.8","protocol":1}}
 ```
 
 `hello` 只声明底座版本与传输协议版本。插件是否可以运行，由 `plugin.json` 中的 `pluginApiVersion`、`eventSchemaVersion` 是否与当前契约完全一致决定，详见 `contracts/plugin.schema.json`。这两个字段必须显式声明；缺失、其他值或已移除字段都会被拒绝。
@@ -41,6 +41,14 @@ UTF-8，一行一条 JSON，单行上限 1 MiB，必须刷新输出。所有请�
 {"v":1,"type":"command","id":"scan-windows","payload":{"cmd":"scan-windows"}}
 ```
 
+带参数操作命令：
+
+```json
+{"v":1,"type":"command","id":"action:Srelm锁链整蛊:set-count:1","payload":{"cmd":"set-count","value":12}}
+```
+
+`plugin.json` 的 `actions[].input` 可声明整数参数；底座负责在发送前校验 `min`、`max` 和整数类型。
+
 事件规则命令：
 
 ```json
@@ -62,7 +70,7 @@ UTF-8，一行一条 JSON，单行上限 1 MiB，必须刷新输出。所有请�
 底座与每个插件之间使用独立的异步有界写入队列：
 
 - 每个插件的队列容量默认为 `128` 条消息。
-- 队列已满时，入队最多等待 `5` 秒；超时后该条事件会被丢弃并计入运行统计，不会阻塞直播事件或其他插件。
+- 队列已满时，入队最多等待 `5` 秒；超时后该条事件会被丢弃并计入运行统计。每个插件拥有独立的事件分发队列，因此某个慢插件不会阻塞其他插件接收事件。
 - 单次写入插件 stdin 的超时上限为 `5` 秒。
 - 同一插件的所有消息经同一队列串行写入，保证事件到达顺序与分发顺序一致。插件不需要处理并发行，只需要保证逐行读取、逐行解析。
 - 底座默认每 `10` 秒向已启动的插件发送一次 `ping`。插件必须返回相同 `id` 的 `pong`。
@@ -87,7 +95,7 @@ SRELM_PLUGIN_DATA_DIR=<程序目录>/plugin-data/<插件名>
 就绪：
 
 ```json
-{"v":1,"type":"ready","id":"r1","payload":{"plugin":"Srelm锁链整蛊","version":"1.0.0"}}
+{"v":1,"type":"ready","id":"r1","payload":{"plugin":"Srelm锁链整蛊","version":"1.1.5"}}
 ```
 
 状态和普通动作：

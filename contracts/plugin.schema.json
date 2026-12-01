@@ -21,6 +21,7 @@
     "entry": {
       "type": "object",
       "required": ["command"],
+      "additionalProperties": false,
       "properties": {
         "command": {"type": "array", "items": {"type": "string"}, "minItems": 1},
         "workdir": {"type": "string"}
@@ -29,6 +30,7 @@
     "subscribe": {"type": "array", "items": {"type": "string"}},
     "permissions": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "keyboardMouse": {"type": "boolean"},
         "overlay": {"type": "boolean"},
@@ -42,22 +44,37 @@
       "items": {
         "type": "object",
         "required": ["id", "label"],
+        "additionalProperties": false,
         "properties": {
           "id": {"type": "string", "minLength": 1},
           "label": {"type": "string", "minLength": 1},
           "description": {"type": "string"},
-          "confirm": {"type": "boolean"}
+          "confirm": {"type": "boolean"},
+          "input": {
+            "type": "object",
+            "required": ["type", "label"],
+            "additionalProperties": false,
+            "properties": {
+              "type": {"const": "integer"},
+              "label": {"type": "string", "minLength": 1},
+              "placeholder": {"type": "string"},
+              "min": {"type": "integer"},
+              "max": {"type": "integer"}
+            }
+          }
         }
       }
     },
     "status": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "fields": {
           "type": "array",
           "items": {
             "type": "object",
             "required": ["key", "label"],
+            "additionalProperties": false,
             "properties": {
               "key": {"type": "string"},
               "label": {"type": "string"},
@@ -75,6 +92,7 @@
       "items": {
         "type": "object",
         "required": ["path", "label"],
+        "additionalProperties": false,
         "properties": {
           "path": {"type": "string"},
           "label": {"type": "string"},
@@ -85,6 +103,7 @@
     },
     "lifecycle": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "uninstallCleanup": {"type": "array", "items": {"type": "string"}}
       }

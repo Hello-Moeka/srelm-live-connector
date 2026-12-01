@@ -1,10 +1,12 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"lockchain-base/internal/config"
 	"lockchain-base/internal/plugin"
 )
 
@@ -39,5 +41,27 @@ func TestFilterCurrentContractMatchesGUI(t *testing.T) {
 	}
 	if got[0].Name != "ok" {
 		t.Fatalf("current contract = %v, want [ok]", got)
+	}
+}
+
+func TestImportPluginPackageRollsBackWhenConfigSaveFails(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(t.TempDir(), "demo")
+	if err := os.MkdirAll(src, 0755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`
+	if err := os.WriteFile(filepath.Join(src, "plugin.json"), []byte(manifest), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := importPluginPackage(root, src, func(string, config.Config) error {
+		return errors.New("forced config save failure")
+	})
+	if err == nil {
+		t.Fatal("import should fail when config save fails")
+	}
+	if _, statErr := os.Stat(filepath.Join(root, "plugins", "demo")); !os.IsNotExist(statErr) {
+		t.Fatalf("imported plugin should be rolled back, stat err = %v", statErr)
 	}
 }

@@ -1,4 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import {
+  KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import {
   AlertCircle,
   AlertTriangle,
@@ -102,6 +107,7 @@ interface EditorProps {
   pluginName: string
   initial: EventRuleEditorView
   onNotice: (text: string, tone?: 'success' | 'error' | 'info') => void
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 const EVENT_TABS: Array<{ id: string; label: string }> = [
@@ -181,6 +187,87 @@ function normalizeDoc(doc: ErDocument): ErDocument {
   }
 }
 
+type RuleNumberField = 'minQuantity' | 'minAmount' | 'actionValue'
+
+function numberDraftKey(ruleID: string, field: RuleNumberField): string {
+  return ruleID + ':' + field
+}
+
+function hasNumberDraft(drafts: Record<string, string>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(drafts, key)
+}
+
+function integerText(value: number | undefined, blankWhenZero: boolean = false): string {
+  if (value === undefined || !Number.isFinite(value) || (blankWhenZero && value === 0)) {
+    return ''
+  }
+  return String(value)
+}
+
+function parseIntegerDraft(value: string, fallback: number = 0): number {
+  const text = value.trim()
+  if (!text || !/^-?\d+$/.test(text)) {
+    return fallback
+  }
+  const parsed = Number(text)
+  return Number.isSafeInteger(parsed) ? parsed : fallback
+}
+
+function materializeNumberDrafts(
+  doc: ErDocument,
+  drafts: Record<string, string>,
+): ErDocument {
+  let documentChanged = false
+  const rules = doc.rules.map((rule) => {
+    let next = rule
+    const minQuantityKey = numberDraftKey(rule.id, 'minQuantity')
+    if ((rule.event === 'gift' || rule.event === 'guard') && hasNumberDraft(drafts, minQuantityKey)) {
+      const minQuantity = parseIntegerDraft(drafts[minQuantityKey])
+      if (next.match.minQuantity !== minQuantity) {
+        next = { ...next, match: { ...next.match, minQuantity: minQuantity } }
+        documentChanged = true
+      }
+    }
+
+    const minAmountKey = numberDraftKey(rule.id, 'minAmount')
+    if (rule.event === 'superchat' && hasNumberDraft(drafts, minAmountKey)) {
+      const minAmount = parseIntegerDraft(drafts[minAmountKey])
+      if (next.match.minAmount !== minAmount) {
+        next = { ...next, match: { ...next.match, minAmount: minAmount } }
+        documentChanged = true
+      }
+    }
+
+    const actionValueKey = numberDraftKey(rule.id, 'actionValue')
+    if (rule.action.type !== 'reset' && hasNumberDraft(drafts, actionValueKey)) {
+      const actionValue = parseIntegerDraft(drafts[actionValueKey])
+      if (next.action.value !== actionValue) {
+        next = { ...next, action: { ...next.action, value: actionValue } }
+        documentChanged = true
+      }
+    }
+
+    return next
+  })
+  return documentChanged ? { ...doc, rules: rules } : doc
+}
+
+function actionValueError(action: ErAction, label: string): string | null {
+  const value = action.value ?? 0
+  if (action.type === 'add' || action.type === 'subtract') {
+    if (!Number.isInteger(value) || value <= 0) {
+      return label + '：增加或减少的数值必须是大于 0 的整数'
+    }
+  } else if (action.type === 'set') {
+    if (!Number.isInteger(value) || value === 0) {
+      return label + '：设置固定值必须填写非零整数；如需归零请选择“清零”动作'
+    }
+  } else if (action.type !== 'reset') {
+    return label + '：不支持的结果动作 ' + action.type
+  }
+  return null
+}
+
 // 与 internal/eventrules/validate.go 对齐的前端校验，用于禁用保存按钮与即时提示。
 export function validateEditorRule(rule: ErRule, index: number): string[] {
   const errs: string[] = []
@@ -220,20 +307,23 @@ export function validateEditorRule(rule: ErRule, index: number): string[] {
     if (!giftName) {
       errs.push(label + '：礼物名称不能为空')
     }
-    if ((match.minQuantity || 0) < 0) {
-      errs.push(label + '：最低数量不能为负数')
+    const minQuantity = match.minQuantity ?? 0
+    if (!Number.isInteger(minQuantity) || minQuantity < 0) {
+      errs.push(label + '：最低数量必须是非负整数')
     }
   } else if (rule.event === 'guard') {
     const level = match.guardLevel || 0
     if (level < 1 || level > 3) {
       errs.push(label + '：必须选择舰长、提督或总督')
     }
-    if ((match.minQuantity || 0) < 0) {
-      errs.push(label + '：最低数量不能为负数')
+    const minQuantity = match.minQuantity ?? 0
+    if (!Number.isInteger(minQuantity) || minQuantity < 0) {
+      errs.push(label + '：最低数量必须是非负整数')
     }
   } else if (rule.event === 'superchat') {
-    if ((match.minAmount || 0) < 0) {
-      errs.push(label + '：最低金额不能为负数')
+    const minAmount = match.minAmount ?? 0
+    if (!Number.isInteger(minAmount) || minAmount < 0) {
+      errs.push(label + '：最低金额必须是非负整数')
     }
   } else if (rule.event === 'interact') {
     const kind = match.interactType || 0
@@ -242,17 +332,9 @@ export function validateEditorRule(rule: ErRule, index: number): string[] {
     }
   }
   const action = rule.action || ({} as ErAction)
-  const value = action.value || 0
-  if (action.type === 'add' || action.type === 'subtract') {
-    if (value <= 0) {
-      errs.push(label + '：增加或减少的数值必须大于 0')
-    }
-  } else if (action.type === 'set') {
-    if (value === 0) {
-      errs.push(label + '：设置固定值不能为 0，请使用清零动作')
-    }
-  } else if (action.type !== 'reset') {
-    errs.push(label + '：不支持的结果动作 ' + action.type)
+  const resultActionError = actionValueError(action, label)
+  if (resultActionError) {
+    errs.push(resultActionError)
   }
   return errs
 }
@@ -311,6 +393,32 @@ export function formatUIDs(uids?: number[]): string {
   return (uids || []).join('\n')
 }
 
+function moveRuleTab(
+  event: ReactKeyboardEvent<HTMLButtonElement>,
+  onChange: (tab: string) => void,
+) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  const tabs = Array.from(
+    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]') || [],
+  )
+  const current = tabs.indexOf(event.currentTarget)
+  if (current < 0 || tabs.length === 0) return
+  const next =
+    event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? tabs.length - 1
+        : event.key === 'ArrowLeft'
+          ? (current - 1 + tabs.length) % tabs.length
+          : (current + 1) % tabs.length
+  const target = tabs[next]
+  const value = target.dataset.tab
+  if (!value) return
+  event.preventDefault()
+  target.focus()
+  onChange(value)
+}
+
 function ruleAutoName(rule: ErRule, index: number): string {
   if (rule.title.trim()) {
     return rule.title.trim()
@@ -341,15 +449,24 @@ function matchSummary(rule: ErRule): string {
 
 function actionSummary(rule: ErRule, unit: string): string {
   const action = rule.action || ({} as ErAction)
-  const value = action.value || 0
+  const value = action.value
   const suffix = unit ? ' ' + unit : ''
   if (action.type === 'add') {
+    if (value === undefined || value <= 0) {
+      return '未填写'
+    }
     return '+' + value + suffix
   }
   if (action.type === 'subtract') {
+    if (value === undefined || value <= 0) {
+      return '未填写'
+    }
     return '-' + value + suffix
   }
   if (action.type === 'set') {
+    if (value === undefined || value === 0) {
+      return '未填写'
+    }
     return '=' + value + suffix
   }
   if (action.type === 'reset') {
@@ -383,6 +500,7 @@ export function EventRulesEditor(props: EditorProps) {
   const pluginName = props.pluginName
   const initial = props.initial
   const onNotice = props.onNotice
+  const onDirtyChange = props.onDirtyChange
   const [meta, setMeta] = useState({
     available: initial.available,
     path: initial.path,
@@ -398,6 +516,8 @@ export function EventRulesEditor(props: EditorProps) {
   const [activeEvent, setActiveEvent] = useState('gift')
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [uidTexts, setUidTexts] = useState<Record<string, string>>({})
+  // 输入期间保留原始字符串，失焦、保存或应用时再写回整数值。
+  const [numberDrafts, setNumberDrafts] = useState<Record<string, string>>({})
   const [dragId, setDragId] = useState<string | null>(null)
   const [armedDelete, setArmedDelete] = useState<string | null>(null)
   const [autoState, setAutoState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
@@ -421,7 +541,64 @@ export function EventRulesEditor(props: EditorProps) {
   const mountedRef = useRef(false)
   const draftRef = useRef(draft)
   draftRef.current = draft
+  const numberDraftsRef = useRef(numberDrafts)
+  numberDraftsRef.current = numberDrafts
   const armedTimer = useRef(0)
+  const testDialogRef = useRef<HTMLFormElement>(null)
+  const testDialogReturnFocus = useRef<HTMLElement | null>(null)
+  const testBusyRef = useRef(testBusy)
+  testBusyRef.current = testBusy
+
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
+
+  useEffect(() => {
+    if (!testRuleId) return
+    testDialogReturnFocus.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const focusableSelector = [
+      'button:not([disabled])',
+      'input:not([disabled])',
+      'select:not([disabled])',
+      'textarea:not([disabled])',
+      '[href]',
+      '[tabindex]:not([tabindex="-1"])',
+    ].join(',')
+    const frame = window.requestAnimationFrame(() => {
+      testDialogRef.current?.querySelector<HTMLElement>(focusableSelector)?.focus()
+    })
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !testBusyRef.current) {
+        event.preventDefault()
+        setTestRuleId(null)
+        return
+      }
+      if (event.key !== 'Tab') return
+      const surface = testDialogRef.current
+      if (!surface) return
+      const items = Array.from(surface.querySelectorAll<HTMLElement>(focusableSelector))
+      if (items.length === 0) {
+        event.preventDefault()
+        return
+      }
+      const first = items[0]
+      const last = items[items.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      document.removeEventListener('keydown', onKeyDown)
+      testDialogReturnFocus.current?.focus()
+    }
+  }, [Boolean(testRuleId)])
 
   const applyServerView = (view: EventRuleEditorView, adoptDraft: boolean) => {
     setMeta({
@@ -491,9 +668,12 @@ export function EventRulesEditor(props: EditorProps) {
   useEffect(() => {
     return () => {
       window.clearTimeout(armedTimer.current)
-      const snapshot = JSON.stringify(draftRef.current)
+      const current = materializeNumberDrafts(draftRef.current, numberDraftsRef.current)
+      const snapshot = JSON.stringify(current)
       if (snapshot !== lastSavedRef.current) {
-        callEditorApi('SaveEventRuleDraft', pluginName, draftRef.current).catch(() => undefined)
+        void callEditorApi('SaveEventRuleDraft', pluginName, current).catch((error) => {
+          onNotice(`离开页面前补存规则失败：${formatApiError(error)}`, 'error')
+        })
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -517,6 +697,53 @@ export function EventRulesEditor(props: EditorProps) {
 
   const setAction = (id: string, patch: Partial<ErAction>) => {
     updateRule(id, (rule) => ({ ...rule, action: { ...rule.action, ...patch } }))
+  }
+
+  const numberFieldValue = (
+    ruleID: string,
+    field: RuleNumberField,
+    value: number | undefined,
+    blankWhenZero: boolean = false,
+  ): string => {
+    const key = numberDraftKey(ruleID, field)
+    return hasNumberDraft(numberDrafts, key)
+      ? numberDrafts[key]
+      : integerText(value, blankWhenZero)
+  }
+
+  const changeNumberDraft = (ruleID: string, field: RuleNumberField, value: string) => {
+    const key = numberDraftKey(ruleID, field)
+    setNumberDrafts((prev) => ({ ...prev, [key]: value }))
+  }
+
+  const commitNumberDraft = (
+    ruleID: string,
+    field: RuleNumberField,
+    commit: (value: number) => void,
+  ) => {
+    const key = numberDraftKey(ruleID, field)
+    if (!hasNumberDraft(numberDraftsRef.current, key)) {
+      return
+    }
+    commit(parseIntegerDraft(numberDraftsRef.current[key]))
+    setNumberDrafts((prev) => {
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+  }
+
+  const clearRuleNumberDrafts = (ruleID: string) => {
+    const prefix = ruleID + ':'
+    setNumberDrafts((prev) => {
+      const next: Record<string, string> = {}
+      Object.keys(prev).forEach((key) => {
+        if (!key.startsWith(prefix)) {
+          next[key] = prev[key]
+        }
+      })
+      return next
+    })
   }
 
   const groupIndices = (event: string): number[] => {
@@ -605,7 +832,7 @@ export function EventRulesEditor(props: EditorProps) {
               : activeEvent === 'interact'
                 ? { interactType: 2 }
                 : { text: '', textMode: 'contains' },
-      action: { type: 'add', value: 0, allowNegative: false },
+      action: { type: 'add', allowNegative: false },
     }
     setDraft((prev) => ({
       schemaVersion: prev.schemaVersion || 1,
@@ -650,6 +877,7 @@ export function EventRulesEditor(props: EditorProps) {
       schemaVersion: prev.schemaVersion || 1,
       rules: prev.rules.filter((item) => item.id !== id),
     }))
+    clearRuleNumberDrafts(id)
     setExpanded((prev) => {
       const next = { ...prev }
       delete next[id]
@@ -659,22 +887,24 @@ export function EventRulesEditor(props: EditorProps) {
 
   // 单卡保存：校验通过才允许点击，成功后折叠并立即同步一次草稿。
   const saveRuleCard = (id: string) => {
-    const at = draft.rules.findIndex((item) => item.id === id)
+    const prepared = materializeNumberDrafts(draftRef.current, numberDraftsRef.current)
+    const at = prepared.rules.findIndex((item) => item.id === id)
     if (at < 0) {
       return
     }
-    const errs = validateEditorRule(draft.rules[at], at)
+    const errs = validateEditorRule(prepared.rules[at], at)
     if (errs.length > 0) {
+      setDraft(prepared)
+      setNumberDrafts({})
       onNotice(errs[0], 'error')
       return
     }
     const next: ErDocument = {
-      schemaVersion: draft.schemaVersion || 1,
-      rules: draft.rules.map((rule) =>
-        rule.id === id ? { ...rule, enabled: true } : rule,
-      ),
+      schemaVersion: prepared.schemaVersion || 1,
+      rules: prepared.rules,
     }
     setDraft(next)
+    setNumberDrafts({})
     setExpanded((prev) => {
       const next = { ...prev }
       delete next[id]
@@ -698,6 +928,7 @@ export function EventRulesEditor(props: EditorProps) {
       applyServerView(view, true)
       setExpanded({})
       setUidTexts({})
+      setNumberDrafts({})
       onNotice('事件规则已重新载入', 'success')
     } catch (error) {
       onNotice(formatApiError(error), 'error')
@@ -726,19 +957,24 @@ export function EventRulesEditor(props: EditorProps) {
 
   // 应用规则：一次提交全部 draft，失败时定位到相关规则并提示。
   const applyAll = async () => {
-    const invalidIndex = draftRef.current.rules.findIndex(
+    const prepared = materializeNumberDrafts(draftRef.current, numberDraftsRef.current)
+    const invalidIndex = prepared.rules.findIndex(
       (rule, index) => validateEditorRule(rule, index).length > 0,
     )
     if (invalidIndex >= 0) {
-      const invalid = draftRef.current.rules[invalidIndex]
+      const invalid = prepared.rules[invalidIndex]
+      setDraft(prepared)
+      setNumberDrafts({})
       setActiveEvent(invalid.event)
       setExpanded((prev) => ({ ...prev, [invalid.id]: true }))
       onNotice(validateEditorRule(invalid, invalidIndex)[0], 'error')
       return
     }
+    setDraft(prepared)
+    setNumberDrafts({})
     setApplyBusy(true)
     try {
-      const view = (await callEditorApi('ApplyEventRules', pluginName, draftRef.current)) as EventRuleEditorView
+      const view = (await callEditorApi('ApplyEventRules', pluginName, prepared)) as EventRuleEditorView
       applyServerView(view, true)
       setExpanded({})
       setUidTexts({})
@@ -766,14 +1002,38 @@ export function EventRulesEditor(props: EditorProps) {
   }
 
   const openTest = (id: string) => {
-    const rule = draft.rules.find((item) => item.id === id)
+    const prepared = materializeNumberDrafts(draftRef.current, numberDraftsRef.current)
+    const rule = prepared.rules.find((item) => item.id === id)
     if (!rule) {
       return
     }
+    setDraft(prepared)
+    setNumberDrafts({})
     setTestRuleId(id)
     setTestForm(defaultTestForm(rule, meta.defaultValue))
     setTestResult(null)
     setTestError('')
+  }
+
+  const normalizeTestNumber = (
+    field: 'quantity' | 'amount' | 'current',
+    minimum: number = Number.NEGATIVE_INFINITY,
+  ) => {
+    setTestForm((prev) => {
+      const value = Math.max(minimum, parseIntegerDraft(prev[field]))
+      return { ...prev, [field]: String(value) }
+    })
+  }
+
+  const normalizeTestUID = () => {
+    setTestForm((prev) => {
+      const text = prev.uid.trim()
+      if (!/^\d+$/.test(text)) {
+        return prev
+      }
+      const uid = Number(text)
+      return Number.isSafeInteger(uid) && uid > 0 ? { ...prev, uid: String(uid) } : prev
+    })
   }
 
   const runTest = async () => {
@@ -782,24 +1042,31 @@ export function EventRulesEditor(props: EditorProps) {
       return
     }
     const uid = Number(testForm.uid)
-    const quantity = Number(testForm.quantity)
-    const amount = Number(testForm.amount)
-    const current = Number(testForm.current)
+    const quantity = parseIntegerDraft(testForm.quantity)
+    const amount = parseIntegerDraft(testForm.amount)
+    const current = parseIntegerDraft(testForm.current)
     if (!Number.isInteger(uid) || uid <= 0) {
       setTestError('UID 必须是正整数')
       return
     }
+    setTestForm((prev) => ({
+      ...prev,
+      uid: String(uid),
+      quantity: String(Math.max(0, quantity)),
+      amount: String(Math.max(0, amount)),
+      current: String(current),
+    }))
     const input: ErTestInput = {
       uid: uid,
       uname: testForm.uname.trim() || undefined,
       text: testForm.text,
       giftName: rule.match.giftName || undefined,
       blindGiftName: rule.match.giftName || undefined,
-      quantity: Number.isFinite(quantity) ? Math.max(0, Math.floor(quantity)) : 0,
+      quantity: Math.max(0, quantity),
       guardLevel: rule.match.guardLevel || undefined,
-      amount: Number.isFinite(amount) ? Math.max(0, Math.floor(amount)) : 0,
+      amount: Math.max(0, amount),
       interactType: rule.match.interactType || undefined,
-      current: Number.isFinite(current) ? Math.floor(current) : 0,
+      current: current,
     }
     setTestBusy(true)
     setTestError('')
@@ -915,10 +1182,16 @@ export function EventRulesEditor(props: EditorProps) {
             const count = draft.rules.filter((item) => item.event === tab.id).length
             return (
               <button
+                aria-controls={'er-panel-' + tab.id}
+                aria-selected={tab.id === activeEvent}
                 key={tab.id}
                 className={tab.id === activeEvent ? 'active' : ''}
+                data-tab={tab.id}
+                id={'er-tab-' + tab.id}
                 onClick={() => setActiveEvent(tab.id)}
+                onKeyDown={(event) => moveRuleTab(event, setActiveEvent)}
                 role="tab"
+                tabIndex={tab.id === activeEvent ? 0 : -1}
                 type="button"
               >
                 <span>{tab.label}</span>
@@ -932,13 +1205,27 @@ export function EventRulesEditor(props: EditorProps) {
             添加规则
           </button>
         </div>
-        <div className="er-list">
+        <div
+          aria-labelledby={'er-tab-' + activeEvent}
+          className="er-list"
+          id={'er-panel-' + activeEvent}
+          role="tabpanel"
+        >
           {visibleRules.length === 0 && (
             <div className="empty-inline">该事件暂无规则，点击右上「添加规则」新建，新规则会立即展开编辑。</div>
           )}
           {visibleRules.map((item) => {
             const rule = item.rule
-            const errs = validateEditorRule(rule, item.index)
+            const previewRule = materializeNumberDrafts(
+              { schemaVersion: draft.schemaVersion, rules: [rule] },
+              numberDrafts,
+            ).rules[0]
+            const errs = validateEditorRule(previewRule, item.index)
+            const actionError =
+              previewRule.action.type === 'reset'
+                ? null
+                : actionValueError(previewRule.action, ruleAutoName(previewRule, item.index))
+            const otherErrs = actionError ? errs.filter((message) => message !== actionError) : errs
             const isOpen = Boolean(expanded[rule.id])
             const order = groupIndices(rule.event)
             const pos = order.findIndex((i) => draft.rules[i].id === rule.id)
@@ -991,8 +1278,9 @@ export function EventRulesEditor(props: EditorProps) {
                   </span>
                   {!isOpen && (
                     <span className="er-summary">
-                      {matchSummary(rule)} · {ACTION_LABELS[rule.action.type] || rule.action.type}{' '}
-                      {actionSummary(rule, meta.resultUnit)}
+                      {matchSummary(previewRule)} ·{' '}
+                      {ACTION_LABELS[previewRule.action.type] || previewRule.action.type}{' '}
+                      {actionSummary(previewRule, meta.resultUnit)}
                     </span>
                   )}
                   {errs.length > 0 && (
@@ -1069,17 +1357,29 @@ export function EventRulesEditor(props: EditorProps) {
                         </div>
                         <div className="er-field">
                           <div className="er-label">
-                            <label>最低数量</label>
+                            <label htmlFor={'er-gift-min-quantity-' + rule.id}>最低数量</label>
                           </div>
                           <input
+                            aria-describedby={'er-gift-min-quantity-hint-' + rule.id}
                             className="er-input"
+                            id={'er-gift-min-quantity-' + rule.id}
+                            inputMode="numeric"
                             min={0}
                             onChange={(event) =>
-                              setMatch(rule.id, { minQuantity: Math.floor(Number(event.target.value) || 0) })
+                              changeNumberDraft(rule.id, 'minQuantity', event.target.value)
                             }
+                            onBlur={() =>
+                              commitNumberDraft(rule.id, 'minQuantity', (value) =>
+                                setMatch(rule.id, { minQuantity: value }),
+                              )
+                            }
+                            step={1}
                             type="number"
-                            value={rule.match.minQuantity || 0}
+                            value={numberFieldValue(rule.id, 'minQuantity', rule.match.minQuantity)}
                           />
+                          <div className="er-hint" id={'er-gift-min-quantity-hint-' + rule.id}>
+                            0 表示不限制数量
+                          </div>
                         </div>
                       </div>
                     )}
@@ -1105,17 +1405,29 @@ export function EventRulesEditor(props: EditorProps) {
                         </div>
                         <div className="er-field">
                           <div className="er-label">
-                            <label>最低数量</label>
+                            <label htmlFor={'er-guard-min-quantity-' + rule.id}>最低数量</label>
                           </div>
                           <input
+                            aria-describedby={'er-guard-min-quantity-hint-' + rule.id}
                             className="er-input"
+                            id={'er-guard-min-quantity-' + rule.id}
+                            inputMode="numeric"
                             min={0}
                             onChange={(event) =>
-                              setMatch(rule.id, { minQuantity: Math.floor(Number(event.target.value) || 0) })
+                              changeNumberDraft(rule.id, 'minQuantity', event.target.value)
                             }
+                            onBlur={() =>
+                              commitNumberDraft(rule.id, 'minQuantity', (value) =>
+                                setMatch(rule.id, { minQuantity: value }),
+                              )
+                            }
+                            step={1}
                             type="number"
-                            value={rule.match.minQuantity || 0}
+                            value={numberFieldValue(rule.id, 'minQuantity', rule.match.minQuantity)}
                           />
+                          <div className="er-hint" id={'er-guard-min-quantity-hint-' + rule.id}>
+                            0 表示不限制数量
+                          </div>
                         </div>
                       </div>
                     )}
@@ -1123,17 +1435,28 @@ export function EventRulesEditor(props: EditorProps) {
                     {rule.event === 'superchat' && (
                       <div className="er-field">
                         <div className="er-label">
-                          <label>最低金额（元）</label>
-                          <span className="er-hint">0 表示任意金额</span>
+                          <label htmlFor={'er-superchat-min-amount-' + rule.id}>最低金额（元）</label>
+                          <span className="er-hint" id={'er-superchat-min-amount-hint-' + rule.id}>
+                            0 表示任意金额
+                          </span>
                         </div>
                         <input
+                          aria-describedby={'er-superchat-min-amount-hint-' + rule.id}
                           className="er-input"
+                          id={'er-superchat-min-amount-' + rule.id}
+                          inputMode="numeric"
                           min={0}
                           onChange={(event) =>
-                            setMatch(rule.id, { minAmount: Math.floor(Number(event.target.value) || 0) })
+                            changeNumberDraft(rule.id, 'minAmount', event.target.value)
                           }
+                          onBlur={() =>
+                            commitNumberDraft(rule.id, 'minAmount', (value) =>
+                              setMatch(rule.id, { minAmount: value }),
+                            )
+                          }
+                          step={1}
                           type="number"
-                          value={rule.match.minAmount || 0}
+                          value={numberFieldValue(rule.id, 'minAmount', rule.match.minAmount)}
                         />
                       </div>
                     )}
@@ -1256,16 +1579,47 @@ export function EventRulesEditor(props: EditorProps) {
                       {rule.action.type !== 'reset' && (
                         <div className="er-field">
                           <div className="er-label">
-                            <label>数值{meta.resultUnit ? '（' + meta.resultUnit + '）' : ''}</label>
+                            <label htmlFor={'er-action-value-' + rule.id}>
+                              数值{meta.resultUnit ? '（' + meta.resultUnit + '）' : ''}
+                            </label>
                           </div>
                           <input
-                            className="er-input"
-                            onChange={(event) =>
-                              setAction(rule.id, { value: Math.floor(Number(event.target.value) || 0) })
+                            aria-describedby={
+                              actionError
+                                ? 'er-action-value-hint-' + rule.id + ' er-action-value-error-' + rule.id
+                                : 'er-action-value-hint-' + rule.id
                             }
+                            aria-invalid={Boolean(actionError)}
+                            className="er-input"
+                            id={'er-action-value-' + rule.id}
+                            inputMode="numeric"
+                            onChange={(event) =>
+                              changeNumberDraft(rule.id, 'actionValue', event.target.value)
+                            }
+                            onBlur={() =>
+                              commitNumberDraft(rule.id, 'actionValue', (value) =>
+                                setAction(rule.id, { value: value }),
+                              )
+                            }
+                            step={1}
                             type="number"
-                            value={rule.action.value || 0}
+                            value={numberFieldValue(rule.id, 'actionValue', rule.action.value, true)}
                           />
+                          <div className="er-hint" id={'er-action-value-hint-' + rule.id}>
+                            {rule.action.type === 'set'
+                              ? '填写非零整数；需要归零请选择“清零”。'
+                              : '填写大于 0 的整数。'}
+                          </div>
+                          {actionError && (
+                            <div
+                              className="er-rule-errors"
+                              id={'er-action-value-error-' + rule.id}
+                              role="alert"
+                            >
+                              <AlertCircle size={14} />
+                              <span>{actionError}</span>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1279,10 +1633,10 @@ export function EventRulesEditor(props: EditorProps) {
                       允许扣成负数
                     </label>
 
-                    {errs.length > 0 && (
+                    {otherErrs.length > 0 && (
                       <div className="er-rule-errors">
                         <AlertCircle size={14} />
-                        <span>{errs.join('；')}</span>
+                        <span>{otherErrs.join('；')}</span>
                       </div>
                     )}
 
@@ -1316,10 +1670,23 @@ export function EventRulesEditor(props: EditorProps) {
 
       {testRule && (
         <div className="modal-backdrop" onClick={() => !testBusy && setTestRuleId(null)}>
-          <div className="er-modal" onClick={(event) => event.stopPropagation()}>
+          <form
+            aria-labelledby="er-test-dialog-title"
+            aria-modal="true"
+            className="er-modal"
+            onClick={(event) => event.stopPropagation()}
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (!testBusy) {
+                void runTest()
+              }
+            }}
+            ref={testDialogRef}
+            role="dialog"
+          >
             <div className="er-modal-head">
               <div>
-                <strong>测试此规则</strong>
+                <strong id="er-test-dialog-title">测试此规则</strong>
                 <span>{ruleAutoName(testRule, testRuleIndex)}</span>
               </div>
               <button onClick={() => setTestRuleId(null)} title="关闭" type="button">
@@ -1346,11 +1713,13 @@ export function EventRulesEditor(props: EditorProps) {
             <div className="er-test-grid">
               <div className="er-field">
                 <div className="er-label">
-                  <label>UID</label>
+                  <label htmlFor={'er-test-uid-' + testRule.id}>UID</label>
                 </div>
                 <input
                   className="er-input"
+                  id={'er-test-uid-' + testRule.id}
                   onChange={(event) => setTestForm((prev) => ({ ...prev, uid: event.target.value }))}
+                  onBlur={normalizeTestUID}
                   placeholder="正整数"
                   value={testForm.uid}
                 />
@@ -1369,24 +1738,32 @@ export function EventRulesEditor(props: EditorProps) {
               </div>
               <div className="er-field">
                 <div className="er-label">
-                  <label>数量</label>
+                  <label htmlFor={'er-test-quantity-' + testRule.id}>数量</label>
                 </div>
                 <input
                   className="er-input"
+                  id={'er-test-quantity-' + testRule.id}
+                  inputMode="numeric"
                   min={0}
                   onChange={(event) => setTestForm((prev) => ({ ...prev, quantity: event.target.value }))}
+                  onBlur={() => normalizeTestNumber('quantity', 0)}
+                  step={1}
                   type="number"
                   value={testForm.quantity}
                 />
               </div>
               <div className="er-field">
                 <div className="er-label">
-                  <label>金额（元）</label>
+                  <label htmlFor={'er-test-amount-' + testRule.id}>金额（元）</label>
                 </div>
                 <input
                   className="er-input"
+                  id={'er-test-amount-' + testRule.id}
+                  inputMode="numeric"
                   min={0}
                   onChange={(event) => setTestForm((prev) => ({ ...prev, amount: event.target.value }))}
+                  onBlur={() => normalizeTestNumber('amount', 0)}
+                  step={1}
                   type="number"
                   value={testForm.amount}
                 />
@@ -1405,11 +1782,17 @@ export function EventRulesEditor(props: EditorProps) {
               </div>
               <div className="er-field">
                 <div className="er-label">
-                  <label>当前次数{meta.resultUnit ? '（' + meta.resultUnit + '）' : ''}</label>
+                  <label htmlFor={'er-test-current-' + testRule.id}>
+                    当前次数{meta.resultUnit ? '（' + meta.resultUnit + '）' : ''}
+                  </label>
                 </div>
                 <input
                   className="er-input"
+                  id={'er-test-current-' + testRule.id}
+                  inputMode="numeric"
                   onChange={(event) => setTestForm((prev) => ({ ...prev, current: event.target.value }))}
+                  onBlur={() => normalizeTestNumber('current')}
+                  step={1}
                   type="number"
                   value={testForm.current}
                 />
@@ -1469,7 +1852,7 @@ export function EventRulesEditor(props: EditorProps) {
                 </div>
               </div>
             )}
-          </div>
+          </form>
         </div>
       )}
     </div>

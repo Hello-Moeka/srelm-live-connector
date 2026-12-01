@@ -50,3 +50,19 @@ func TestSeenEventIDIgnoresEmpty(t *testing.T) {
 		t.Fatal("empty ID must never count as a replay")
 	}
 }
+
+func TestSeenEventIDsSnapshotAndRestore(t *testing.T) {
+	s := newSeenEventIDs(3)
+	s.restore([]string{"old", "new", "new", "latest", "newest"})
+	got := s.snapshot()
+	want := []string{"new", "latest", "newest"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("restored window = %v, want %v", got, want)
+	}
+	if !s.seenOrRecord("new") || !s.seenOrRecord("latest") || !s.seenOrRecord("newest") {
+		t.Fatal("restored IDs must remain deduplicated")
+	}
+	if s.seenOrRecord("old") {
+		t.Fatal("IDs older than the capacity must not be restored as seen")
+	}
+}

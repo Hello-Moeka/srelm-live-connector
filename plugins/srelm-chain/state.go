@@ -4,10 +4,11 @@ import "sync"
 
 // Round states: idle, locked, hidden (emergency).
 type State struct {
-	mu     sync.Mutex
-	Count  int
-	Locked bool
-	Hidden bool
+	mu       sync.Mutex
+	Count    int
+	Locked   bool
+	Hidden   bool
+	revision uint64
 }
 
 func (s *State) Add(n int) {
@@ -23,6 +24,7 @@ func (s *State) Add(n int) {
 	if s.Count == 0 {
 		s.Locked = false
 	}
+	s.revision++
 }
 
 // SetCount replaces the absolute count with n.
@@ -43,6 +45,7 @@ func (s *State) UpdateCount(update func(current int) int) {
 	if s.Count <= 0 {
 		s.Locked = false
 	}
+	s.revision++
 }
 
 func (s *State) PressUnlock() {
@@ -55,6 +58,7 @@ func (s *State) PressUnlock() {
 	if s.Count == 0 {
 		s.Locked = false
 	}
+	s.revision++
 }
 
 func (s *State) Emergency() {
@@ -64,6 +68,7 @@ func (s *State) Emergency() {
 		return
 	}
 	s.Hidden = true
+	s.revision++
 }
 
 func (s *State) Resume() {
@@ -71,6 +76,7 @@ func (s *State) Resume() {
 	defer s.mu.Unlock()
 	s.Hidden = false
 	s.Locked = s.Count > 0
+	s.revision++
 }
 
 func (s *State) EndRound() {
@@ -79,10 +85,60 @@ func (s *State) EndRound() {
 	s.Count = 0
 	s.Locked = false
 	s.Hidden = false
+	s.revision++
 }
 
 func (s *State) Snapshot() (count int, locked, hidden bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.Count, s.Locked, s.Hidden
+}
+
+// SnapshotWithRevision returns all state fields needed by the hook and
+// overlay paths from one lock acquisition. This prevents a count/revision
+// mismatch from being observed between separate Snapshot and Revision calls.
+func (s *State) SnapshotWithRevision() (count int, locked, hidden bool, revision uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Count, s.Locked, s.Hidden, s.revision
+}
+
+// RestorePersisted restores the count from a previous process, but deliberately
+// starts hidden and unlocked so a restored round cannot take over input before
+// the user explicitly starts the resume countdown.
+func (s *State) RestorePersisted(count int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if count > 0 {
+		s.Count = count
+		s.Locked = false
+		s.Hidden = true
+	} else {
+		s.Count = 0
+		s.Locked = false
+		s.Hidden = false
+	}
+	s.revision++
+}
+
+// HoldForResumeCountdown keeps the round hidden and unlocks input while the
+// ten-second resume delay is in progress.
+func (s *State) HoldForResumeCountdown() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Count <= 0 {
+		s.Count = 0
+		s.Locked = false
+		s.Hidden = false
+	} else {
+		s.Locked = false
+		s.Hidden = true
+	}
+	s.revision++
+}
+
+func (s *State) Revision() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.revision
 }

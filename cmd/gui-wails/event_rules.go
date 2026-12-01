@@ -352,10 +352,8 @@ func normalizeEventRuleDocument(doc *eventrules.Document) {
 		if rule.Match.TextMode == "" {
 			rule.Match.TextMode = eventrules.TextContains
 		}
-		if rule.Event == eventrules.EventGift || rule.Event == eventrules.EventGuard {
-			if rule.Match.MinQuantity <= 0 {
-				rule.Match.MinQuantity = 1
-			}
+		if rule.Match.MinQuantity < 0 {
+			rule.Match.MinQuantity = 0
 		}
 	}
 }

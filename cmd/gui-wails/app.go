@@ -21,7 +21,7 @@ import (
 
 const (
 	appName          = "SrelmB站玩法连接器"
-	appVersion       = "1.2.4"
+	appVersion       = "1.2.8"
 	pluginAPIVersion = plugin.CurrentPluginAPIVersion
 	maxLogRows       = 500
 )
@@ -50,10 +50,14 @@ type App struct {
 	pendingMu sync.Mutex
 	pending   map[string]chan map[string]any
 
-	lifecycleMu sync.Mutex
-	closing     atomic.Bool
-	quitting    atomic.Bool
-	closePrompt atomic.Bool
+	lifecycleMu       sync.Mutex
+	configMu          sync.Mutex
+	pluginDataMu      sync.Mutex
+	pluginInstanceSeq uint64
+	pluginInstances   map[string]uint64
+	closing           atomic.Bool
+	quitting          atomic.Bool
+	closePrompt       atomic.Bool
 
 	configBroken     bool
 	configBackupPath string
@@ -165,24 +169,38 @@ type SimulationResult struct {
 	Snapshot Snapshot `json:"snapshot"`
 }
 
+type SimulatorRequest struct {
+	Kind         string  `json:"kind"`
+	Text         string  `json:"text,omitempty"`
+	UID          int64   `json:"uid,omitempty"`
+	Uname        string  `json:"uname,omitempty"`
+	GiftName     string  `json:"giftName,omitempty"`
+	Quantity     int64   `json:"quantity,omitempty"`
+	UnitPrice    float64 `json:"unitPrice,omitempty"`
+	GuardLevel   int     `json:"guardLevel,omitempty"`
+	Amount       float64 `json:"amount,omitempty"`
+	InteractType int     `json:"interactType,omitempty"`
+}
+
 func NewApp() *App {
 	baseDir, baseErr := applicationDir()
 	dirs := appdirs.New(baseDir)
 	dirErr := dirs.Ensure()
 	cfgPath := dirs.ConfigPath()
 	a := &App{
-		baseDir:       baseDir,
-		dataDir:       dirs.DataDir(),
-		cfgPath:       cfgPath,
-		manifests:     map[string]plugin.Manifest{},
-		runnings:      map[string]*plugin.Running{},
-		lastError:     map[string]string{},
-		states:        map[string]map[string]any{},
-		restartCounts: map[string]int{},
-		pending:       map[string]chan map[string]any{},
-		dispatchQueue: make(chan events.Event, 256),
-		dispatchStop:  make(chan struct{}),
-		dispatchDone:  make(chan struct{}),
+		baseDir:         baseDir,
+		dataDir:         dirs.DataDir(),
+		cfgPath:         cfgPath,
+		manifests:       map[string]plugin.Manifest{},
+		runnings:        map[string]*plugin.Running{},
+		lastError:       map[string]string{},
+		states:          map[string]map[string]any{},
+		restartCounts:   map[string]int{},
+		pending:         map[string]chan map[string]any{},
+		pluginInstances: map[string]uint64{},
+		dispatchQueue:   make(chan events.Event, 256),
+		dispatchStop:    make(chan struct{}),
+		dispatchDone:    make(chan struct{}),
 		liveStatus: live.ConnectionStatus{
 			State:        live.ConnectionIdle,
 			StatusDetail: "尚未连接",
@@ -227,7 +245,7 @@ func NewApp() *App {
 	} else {
 		a.auth = auth
 	}
-	if _, err := a.refreshPluginManifests(); err != nil {
+	if err := a.refreshPluginManifests(); err != nil {
 		a.appendLog("插件信息加载失败：" + err.Error())
 	}
 	return a
@@ -246,6 +264,7 @@ func (a *App) startup(ctx context.Context) {
 		go func() {
 			a.auth.Restore(ctx)
 			a.emitSnapshot()
+			a.autoConnectSavedLive()
 		}()
 	}
 }
@@ -377,9 +396,16 @@ func (a *App) GetSnapshot() (Snapshot, error) {
 }
 
 func (a *App) RefreshPlugins() (Snapshot, error) {
-	_, _ = a.refreshPluginManifests()
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+
+	refreshErr := a.refreshPluginManifests()
+	a.stopPluginsWithoutManifestNoLock()
 	snap := a.snapshot()
 	a.emit("app:snapshot", snap)
+	if refreshErr != nil {
+		return snap, fmt.Errorf("刷新插件列表失败：%w", refreshErr)
+	}
 	return snap, nil
 }
 
@@ -389,16 +415,18 @@ func (a *App) SaveLiveConnection(room string, enabled bool) (Snapshot, error) {
 		return a.snapshot(), err
 	}
 
-	a.mu.Lock()
-	a.cfg.Live.Room = room
-	a.cfg.Live.Enabled = enabled
-	cfg := cloneConfig(a.cfg)
-	a.mu.Unlock()
-
-	if err := a.saveAppConfig(cfg); err != nil {
+	if err := a.updateAppConfig(func(next *config.Config) error {
+		next.Live.Room = room
+		next.Live.Enabled = enabled
+		return nil
+	}); err != nil {
 		return a.snapshot(), fmt.Errorf("保存直播连接失败：%w", err)
 	}
-	a.appendLog("直播连接参数已保存")
+	if enabled {
+		a.appendLog("默认直播间已保存，下次启动将自动连接")
+	} else {
+		a.appendLog("默认直播间已保存，自动连接未启用")
+	}
 	snap := a.snapshot()
 	a.emit("app:snapshot", snap)
 	return snap, nil
@@ -558,17 +586,16 @@ func liveViewStatus(view LiveView) string {
 	case strings.TrimSpace(view.Room) == "":
 		return "尚未配置直播间"
 	case view.Enabled:
-		return "连接参数已保存，等待连接"
+		return "下次启动时将自动连接该直播间"
 	default:
-		return "仅保存参数，连接未启用"
+		return "已保存直播间，自动连接未启用"
 	}
 }
 
-func (a *App) refreshPluginManifests() ([]plugin.Manifest, error) {
+func (a *App) refreshPluginManifests() error {
 	manifests, errs := plugin.DiscoverAll(a.pluginsDir())
 	sort.Slice(manifests, func(i, j int) bool { return manifests[i].Name < manifests[j].Name })
 	next := make(map[string]plugin.Manifest, len(manifests))
-	compatible := make([]plugin.Manifest, 0, len(manifests))
 	for _, manifest := range manifests {
 		if err := plugin.ValidateContract(
 			manifest,
@@ -579,7 +606,6 @@ func (a *App) refreshPluginManifests() ([]plugin.Manifest, error) {
 			continue
 		}
 		next[manifest.Name] = manifest
-		compatible = append(compatible, manifest)
 	}
 
 	errorText := make([]string, 0, len(errs))
@@ -598,9 +624,26 @@ func (a *App) refreshPluginManifests() ([]plugin.Manifest, error) {
 		a.appendLog("插件信息读取异常：" + strings.Join(errorText, "；"))
 	}
 	if len(errs) > 0 {
-		return compatible, fmt.Errorf("%s", strings.Join(errorText, "；"))
+		return fmt.Errorf("%s", strings.Join(errorText, "；"))
 	}
-	return compatible, nil
+	return nil
+}
+
+// stopPluginsWithoutManifestNoLock 停止发现失败或契约不兼容后不再出现在
+// manifests 中的运行插件。调用方必须持有 lifecycleMu。
+func (a *App) stopPluginsWithoutManifestNoLock() {
+	a.mu.RLock()
+	names := make([]string, 0, len(a.runnings))
+	for name := range a.runnings {
+		if _, exists := a.manifests[name]; !exists {
+			names = append(names, name)
+		}
+	}
+	a.mu.RUnlock()
+	sort.Strings(names)
+	for _, name := range names {
+		a.stopPluginNoLock(name)
+	}
 }
 
 func (a *App) pluginsDir() string {
@@ -661,9 +704,43 @@ func cloneMap(values map[string]any) map[string]any {
 	return out
 }
 
-// saveAppConfig 统一落盘应用配置。配置文件损坏且隔离失败时拒绝写入，
-// 避免默认值覆盖损坏原文件，仅保留的隔离文件作为恢复证据。
 func (a *App) saveAppConfig(cfg config.Config) error {
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
+	return a.saveAppConfigLocked(cfg)
+}
+
+// updateAppConfig 在同一临界区内完成快照修改和落盘。只有写入成功后才提交
+// 内存配置，避免保存失败或并发旧快照覆盖新配置。
+func (a *App) updateAppConfig(update func(*config.Config) error) error {
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
+
+	a.mu.RLock()
+	next := cloneConfig(a.cfg)
+	a.mu.RUnlock()
+	if update != nil {
+		if err := update(&next); err != nil {
+			return err
+		}
+	}
+	next.ConfigVersion = config.CurrentVersion
+	if next.Enabled == nil {
+		next.Enabled = map[string]bool{}
+	}
+	if err := a.saveAppConfigLocked(next); err != nil {
+		return err
+	}
+
+	a.mu.Lock()
+	a.cfg = next
+	a.mu.Unlock()
+	return nil
+}
+
+// saveAppConfigLocked 统一落盘应用配置。配置文件损坏且隔离失败时拒绝写入，
+// 避免默认值覆盖损坏原文件，仅保留的隔离文件作为恢复证据。
+func (a *App) saveAppConfigLocked(cfg config.Config) error {
 	if a != nil && a.configBroken {
 		target := a.configBackupPath
 		if target == "" {

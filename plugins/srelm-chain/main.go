@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"embed"
 	"encoding/json"
@@ -28,7 +29,143 @@ var (
 	stdoutMu sync.Mutex
 )
 
-//go:embed assets/chain-overlay-v1.png assets/counter-plate-v2.png
+type pluginCommand struct {
+	Cmd   string               `json:"cmd"`
+	Rule  eventrules.Rule      `json:"rule"`
+	Input eventrules.TestInput `json:"input"`
+	Value *int                 `json:"value"`
+}
+
+const liveStateQueueSize = 256
+
+type browserStateSnapshot struct {
+	Revision          uint64 `json:"revision"`
+	Session           string `json:"session"`
+	Count             int    `json:"count"`
+	Locked            bool   `json:"locked"`
+	Hidden            bool   `json:"hidden"`
+	ResumeCountdown   bool   `json:"resumeCountdown"`
+	ResumeSeconds     int    `json:"resumeSeconds"`
+	Mode              string `json:"mode"`
+	Target            string `json:"target"`
+	OverlayDiagnostic string `json:"overlay"`
+	InputDiagnostic   string `json:"input"`
+}
+
+type liveStateHub struct {
+	mu          sync.Mutex
+	nextID      uint64
+	capacity    int
+	closed      bool
+	subscribers map[uint64]chan []byte
+}
+
+func newLiveStateHub(capacity int) *liveStateHub {
+	if capacity <= 0 {
+		capacity = liveStateQueueSize
+	}
+	return &liveStateHub{
+		capacity:    capacity,
+		subscribers: make(map[uint64]chan []byte),
+	}
+}
+
+var (
+	liveStateEvents  = newLiveStateHub(liveStateQueueSize)
+	liveStateSession = fmt.Sprintf("srelm-%d", time.Now().UnixNano())
+)
+
+func (h *liveStateHub) subscribe() (<-chan []byte, func(), bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return nil, func() {}, false
+	}
+	h.nextID++
+	id := h.nextID
+	ch := make(chan []byte, h.capacity)
+	h.subscribers[id] = ch
+	cancel := func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if current, ok := h.subscribers[id]; ok {
+			delete(h.subscribers, id)
+			close(current)
+		}
+	}
+	return ch, cancel, true
+}
+
+func (h *liveStateHub) publish(payload []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
+	for id, ch := range h.subscribers {
+		select {
+		case ch <- payload:
+		default:
+			// A stalled OBS browser source must never block event processing.
+			// Close it so EventSource reconnects and receives a fresh snapshot.
+			delete(h.subscribers, id)
+			close(ch)
+		}
+	}
+}
+
+func (h *liveStateHub) close() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
+	h.closed = true
+	for id, ch := range h.subscribers {
+		delete(h.subscribers, id)
+		close(ch)
+	}
+}
+
+func currentBrowserState() browserStateSnapshot {
+	count, locked, hidden, revision := readStateRevisionSnapshot()
+	resumeActive, resumeSeconds := resumeCountdownStatus()
+	current := configSnapshot()
+	return browserStateSnapshot{
+		Revision:          revision,
+		Session:           liveStateSession,
+		Count:             count,
+		Locked:            locked,
+		Hidden:            hidden,
+		ResumeCountdown:   resumeActive,
+		ResumeSeconds:     resumeSeconds,
+		Mode:              current.Mode,
+		Target:            current.TargetTitle,
+		OverlayDiagnostic: overlayDiag(),
+		InputDiagnostic:   inputDiagText(),
+	}
+}
+
+func currentLiveStatePayload() []byte {
+	payload, _ := json.Marshal(currentBrowserState())
+	return payload
+}
+
+func publishLiveState() {
+	liveStateEvents.publish(currentLiveStatePayload())
+}
+
+func setCountValue(command pluginCommand) (int, error) {
+	if command.Value == nil {
+		return 0, fmt.Errorf("value 必须是非负整数")
+	}
+	if *command.Value < 0 {
+		return 0, fmt.Errorf("value 必须是非负整数")
+	}
+	return *command.Value, nil
+}
+
+//go:embed assets/chain-generated-seamless-strip-v2.png
 var overlayAssets embed.FS
 
 func emit(m ipc.Message) error {
@@ -93,6 +230,8 @@ func overlayHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = io.WriteString(w, pageHTML)
 }
 
@@ -103,10 +242,8 @@ func overlayAssetHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	var name string
 	switch r.URL.Path {
-	case "/assets/chain-overlay-v1.png":
-		name = "assets/chain-overlay-v1.png"
-	case "/assets/counter-plate-v2.png":
-		name = "assets/counter-plate-v2.png"
+	case "/assets/chain-generated-seamless-strip-v2.png":
+		name = "assets/chain-generated-seamless-strip-v2.png"
 	default:
 		http.NotFound(w, r)
 		return
@@ -133,19 +270,75 @@ func stateHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	c := configSnapshot()
-	count, locked, hidden := st.Snapshot()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"count":   count,
-		"locked":  locked,
-		"hidden":  hidden,
-		"mode":    c.Mode,
-		"target":  c.TargetTitle,
-		"overlay": overlayDiag(),
-		"input":   inputDiagText(),
-	})
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_ = json.NewEncoder(w).Encode(currentBrowserState())
+}
+
+func stateEventsHandler(w http.ResponseWriter, r *http.Request) {
+	serveStateEvents(w, r, liveStateEvents)
+}
+
+func serveStateEvents(w http.ResponseWriter, r *http.Request, hub *liveStateHub) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !authorized(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	updates, cancel, ok := hub.subscribe()
+	if !ok {
+		http.Error(w, "stream closed", http.StatusServiceUnavailable)
+		return
+	}
+	defer cancel()
+
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	w.Header().Set("Pragma", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = io.WriteString(w, "retry: 1000\n")
+	if err := writeStateSSE(w, currentLiveStatePayload()); err != nil {
+		return
+	}
+	flusher.Flush()
+
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case payload, open := <-updates:
+			if !open {
+				return
+			}
+			if err := writeStateSSE(w, payload); err != nil {
+				return
+			}
+			flusher.Flush()
+		case <-heartbeat.C:
+			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
+}
+
+func writeStateSSE(w io.Writer, payload []byte) error {
+	_, err := fmt.Fprintf(w, "event: state\ndata: %s\n\n", payload)
+	return err
 }
 
 func windowsHandler(w http.ResponseWriter, r *http.Request) {
@@ -169,144 +362,509 @@ const pageHTML = `<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{
-  --void:#030507;
-  --iron:#0b0f15;
-  --iron-deep:#06090d;
-  --steel-dark:#2a303a;
-  --steel:#737d8c;
-  --steel-light:#c0c7d1;
-  --cyan:#5bc9df;
-  --amber:#e7b454;
-  --ink:#f1f3f6;
-  --muted:#aab2bf;
+  color-scheme:dark;
+  --text:#f2efe6;
+  --muted:#9ea39e;
+  --mint:#8de1cc;
+  --copper:#c68756;
+  --copper-bright:#f0b57f;
 }
 *{box-sizing:border-box}
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}
-body{font-family:"Bahnschrift","Segoe UI Variable Display","Segoe UI",sans-serif}
-.hud{position:fixed;inset:0;display:grid;place-items:center;pointer-events:none;isolation:isolate;opacity:0;transition:opacity .12s linear}
-.chain-cross{
-  position:absolute;inset:0;background:url("/assets/chain-overlay-v1.png") center/cover no-repeat;
-  opacity:.96;
+body{font-family:"Bahnschrift","Segoe UI Variable Display","Microsoft YaHei UI",sans-serif}
+.hud{
+  position:fixed;inset:0;overflow:hidden;pointer-events:none;isolation:isolate;
+  opacity:0;transition:opacity 120ms linear;
 }
-.counter-shell{
-  position:relative;z-index:2;
-  width:min(520px,calc(100vw - 48px));
-  aspect-ratio:1747/671;
-  filter:drop-shadow(10px 14px 13px rgba(0,0,0,.72));
+.chain-field{
+  position:absolute;inset:0;overflow:hidden;
+  filter:saturate(.82) brightness(.94);
+  opacity:1;transition:opacity 220ms ease;
 }
-.counter-shell::before{
-  content:"";position:absolute;inset:0;
-  background:url("/assets/counter-plate-v2.png") center/100% 100% no-repeat;
+.chain-beams{position:absolute;inset:0}
+.chain-beam{
+  position:absolute;left:0;top:0;height:62px;transform-origin:0 50%;
+  background-image:url("/assets/chain-generated-seamless-strip-v2.png");
+  background-repeat:repeat-x;background-position:50% 50%;background-size:auto 100%;
+  filter:saturate(.72) contrast(1.06) drop-shadow(0 4px 3px rgba(0,0,0,.74));
+  will-change:transform;
 }
-.counter-shell::after{
-  content:"";position:absolute;inset:12% 8%;
-  background:radial-gradient(ellipse at center,rgba(2,5,8,.26),rgba(2,5,8,0) 68%);
-  box-shadow:inset 0 0 22px rgba(0,0,0,.26);
-  pointer-events:none;
+.lock-plate{
+  --plate-w:390px;
+  --plate-h:158px;
+  --count-size:98px;
+  position:absolute;left:50%;top:50%;width:var(--plate-w);height:var(--plate-h);
+  transform:translate(-50%,-50%);z-index:3;
+  filter:drop-shadow(0 13px 12px rgba(0,0,0,.76)) drop-shadow(0 2px 0 rgba(255,255,255,.08));
 }
-.counter-inner{
-  position:absolute;inset:11% 8% 10%;z-index:3;
-  display:grid;grid-template-rows:24% 1fr 19%;
-  align-items:center;justify-items:center;
+.lock-plate::before,.lock-plate::after{
+  content:"";position:absolute;top:50%;z-index:-1;width:5.2%;height:23%;
+  background:linear-gradient(180deg,#6b716c,#232725 38%,#121413 72%,#464b47);
+  border:1px solid rgba(238,236,226,.18);transform:translateY(-50%);
+  box-shadow:0 3px 6px rgba(0,0,0,.6);
 }
-.counter-top{display:flex;width:100%;align-items:center;justify-content:center;position:relative}
-.counter-eyebrow{font:600 clamp(9px,1.4vw,13px)/1 "Bahnschrift","Segoe UI",sans-serif;letter-spacing:.26em;color:#d4d9df;text-shadow:0 1px 2px #000}
-.counter-status{
-  position:absolute;right:2%;top:-1px;
-  font:700 clamp(8px,1.1vw,10px)/1 "Bahnschrift","Segoe UI",sans-serif;letter-spacing:.16em;
-  color:#ffd277;text-shadow:0 1px 3px #000,0 0 8px rgba(231,180,84,.22);
+.lock-plate::before{left:-2.8%;clip-path:polygon(0 18%,100% 0,100% 100%,0 82%)}
+.lock-plate::after{right:-2.8%;clip-path:polygon(0 0,100% 18%,100% 82%,0 100%)}
+.plate-rim{
+  position:absolute;inset:0;padding:3px;
+  clip-path:polygon(7% 0,93% 0,100% 20%,100% 80%,93% 100%,7% 100%,0 80%,0 20%);
+  background:linear-gradient(157deg,#eee6d6 0%,#6c706b 15%,#1e211f 36%,#090a0a 50%,#333733 70%,#d2c7b5 88%,#4b4f4b 100%);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.22);
 }
-.counter-value{
-  color:var(--ink);font:700 clamp(60px,10vw,116px)/.78 "Bahnschrift SemiBold","Segoe UI",sans-serif;
-  font-variant-numeric:tabular-nums;letter-spacing:0;
-  transform:translateY(-2%);
-  text-shadow:0 4px 0 #020305,0 7px 12px rgba(0,0,0,.62),0 -1px 0 rgba(255,255,255,.28),0 0 18px rgba(150,194,205,.1);
+.plate-face{
+  position:absolute;inset:max(5px,calc(var(--plate-h) * .038));
+  clip-path:polygon(6.8% 0,93.2% 0,100% 20%,100% 80%,93.2% 100%,6.8% 100%,0 80%,0 20%);
+  overflow:hidden;
+  background:
+    linear-gradient(102deg,rgba(255,255,255,.08),transparent 16%,transparent 73%,rgba(255,255,255,.05)),
+    linear-gradient(180deg,#2b2f2c 0%,#111312 42%,#0a0b0b 100%);
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.92),inset 0 1px 0 rgba(255,255,255,.12),inset 0 -7px 18px rgba(0,0,0,.48);
 }
-.counter-value.is-changing{animation:counterPulse .28s cubic-bezier(.2,.8,.2,1)}
-.counter-bottom{display:flex;width:100%;align-items:center;justify-content:center;position:relative}
-.counter-label{font:500 clamp(8px,1.25vw,11px)/1 "Bahnschrift","Segoe UI",sans-serif;letter-spacing:.26em;color:#b7c1cd;text-shadow:0 1px 2px #000}
-.counter-ticks{position:absolute;right:4px;display:flex;gap:3px}
-.counter-ticks i{display:block;width:2px;height:9px;background:rgba(91,201,223,.54)}
-.counter-ticks i:nth-child(2){height:13px;background:var(--cyan)}
-.counter-ticks i:nth-child(3){height:6px}
-@keyframes counterPulse{0%{transform:translateY(-2%) scale(1)}45%{transform:translateY(-2%) scale(1.04);text-shadow:0 4px 0 #020305,0 -1px 0 rgba(255,255,255,.44),0 0 24px rgba(91,201,223,.28)}100%{transform:translateY(-2%) scale(1)}}
+.plate-face::before{
+  content:"";position:absolute;inset:0;opacity:.18;pointer-events:none;
+  background-image:
+    repeating-linear-gradient(90deg,transparent 0 3px,rgba(255,255,255,.035) 3px 4px),
+    repeating-linear-gradient(0deg,transparent 0 5px,rgba(0,0,0,.14) 5px 6px);
+  mix-blend-mode:soft-light;
+}
+.plate-face::after{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:
+    linear-gradient(90deg,rgba(198,135,86,.24),transparent 8%,transparent 92%,rgba(141,225,204,.15)),
+    linear-gradient(180deg,rgba(255,255,255,.04),transparent 28%);
+}
+.plate-content{
+  position:absolute;inset:11% 7% 9%;z-index:2;display:grid;
+  grid-template-rows:auto minmax(0,1fr) auto;align-items:center;
+}
+.plate-head,.plate-foot{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;
+}
+.plate-head{padding:0 1.5%}
+.plate-status{
+  display:flex;align-items:center;gap:7px;min-width:0;color:#e4e5dc;
+  font-size:max(8px,calc(var(--plate-w) * .026));font-weight:600;
+  letter-spacing:.11em;white-space:nowrap;text-shadow:0 1px 2px #000;
+}
+.status-dot{
+  width:max(5px,calc(var(--plate-w) * .014));aspect-ratio:1;flex:none;border-radius:50%;
+  background:var(--mint);box-shadow:0 0 0 3px rgba(141,225,204,.1),0 0 11px rgba(141,225,204,.52);
+}
+.status-en{
+  color:#8c938d;font-size:max(6px,calc(var(--plate-w) * .019));font-weight:500;
+  letter-spacing:.18em;
+}
+.plate-protocol{
+  flex:none;color:var(--copper-bright);font-family:"Bahnschrift Condensed","Bahnschrift",sans-serif;
+  font-size:max(7px,calc(var(--plate-w) * .022));letter-spacing:.15em;text-shadow:0 1px 2px #000;
+}
+.plate-count-wrap{
+  position:relative;display:grid;place-items:center;min-height:0;padding:2% 0 1%;
+  overflow:hidden;
+}
+.plate-count-wrap::before{
+  content:"";position:absolute;width:74%;height:1px;top:50%;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.08),transparent);
+}
+.plate-count{
+  position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  max-width:90%;max-height:100%;overflow:hidden;color:#f5f1e8;font-family:"Impact","Bahnschrift Condensed","Arial Narrow",sans-serif;
+  font-size:var(--count-size);font-weight:700;font-variant-numeric:tabular-nums;
+  letter-spacing:.015em;line-height:.84;text-align:center;white-space:nowrap;
+  text-shadow:0 3px 0 #000,0 7px 13px rgba(0,0,0,.8),0 -1px 0 rgba(255,255,255,.24),0 0 18px rgba(141,225,204,.08);
+  transform:translateY(1%);
+}
+.plate-count.is-multiline{line-height:.86;letter-spacing:0}
+.plate-count.is-hidden-count{visibility:hidden}
+.plate-count.is-impact{animation:count-impact 260ms cubic-bezier(.18,.82,.24,1)}
+.plate-foot{
+  padding:0 1.5%;color:#949b95;font-size:max(7px,calc(var(--plate-w) * .022));
+  letter-spacing:.16em;text-shadow:0 1px 2px #000;white-space:nowrap;
+}
+.plate-foot-en{color:#727972;font-size:.86em;letter-spacing:.19em}
+.plate-ticks{display:flex;align-items:center;gap:max(3px,calc(var(--plate-w) * .009));flex:none}
+.plate-ticks i{
+  display:block;width:max(2px,calc(var(--plate-w) * .006));height:max(7px,calc(var(--plate-h) * .055));
+  background:#5a605b;transform:skewX(-18deg);
+}
+.plate-ticks i:nth-child(2){height:max(9px,calc(var(--plate-h) * .075));background:var(--mint);box-shadow:0 0 8px rgba(141,225,204,.38)}
+.plate-ticks i:nth-child(4){background:var(--copper)}
+.plate-rivet{
+  position:absolute;z-index:3;width:max(5px,calc(var(--plate-h) * .047));aspect-ratio:1;border-radius:50%;
+  background:radial-gradient(circle at 34% 28%,#e3dfd3 0 10%,#777b75 25%,#242725 56%,#090a0a 100%);
+  box-shadow:0 0 0 1px rgba(0,0,0,.8),0 0 0 3px rgba(255,255,255,.035),0 2px 3px rgba(0,0,0,.8);
+}
+.plate-rivet.tl{left:3.1%;top:16%}
+.plate-rivet.tr{right:3.1%;top:16%}
+.plate-rivet.bl{left:3.1%;bottom:16%}
+.plate-rivet.br{right:3.1%;bottom:16%}
+.lock-plate.is-compact .status-en,
+.lock-plate.is-compact .plate-protocol,
+.lock-plate.is-compact .plate-foot-en,
+.lock-plate.is-compact .plate-ticks{display:none}
+.lock-plate.is-compact .plate-head{justify-content:flex-start}
+.lock-plate.is-compact .plate-foot{justify-content:space-between}
+.impact-ring{
+  position:absolute;left:50%;top:50%;width:70%;height:84%;
+  border:1px solid rgba(141,225,204,.48);
+  clip-path:polygon(9% 0,91% 0,100% 23%,100% 77%,91% 100%,9% 100%,0 77%,0 23%);
+  transform:translate(-50%,-50%) scale(.82);opacity:0;z-index:4;
+}
+.lock-plate.is-impact{animation:plate-impact 260ms cubic-bezier(.18,.82,.24,1)}
+.lock-plate.is-impact .impact-ring{animation:ring-release 420ms ease-out}
+.chain-field.is-straining{animation:chain-strain 260ms ease-out}
+.lock-plate.is-released .status-dot{
+  background:var(--copper-bright);box-shadow:0 0 0 3px rgba(198,135,86,.11),0 0 11px rgba(198,135,86,.4);
+}
+.lock-plate.is-released .plate-ticks i:nth-child(2){background:var(--copper);box-shadow:0 0 8px rgba(198,135,86,.35)}
+.lock-plate.is-released .plate-count{
+  color:#d5cfc3;text-shadow:0 3px 0 #000,0 7px 13px rgba(0,0,0,.8),0 0 18px rgba(198,135,86,.08);
+}
+.hud.is-released .chain-field{opacity:.48;filter:saturate(.45)}
+.hud.is-visible .lock-plate{animation:plate-enter 520ms cubic-bezier(.16,.78,.2,1) both}
+.hud.is-visible .chain-field{animation:chain-enter 440ms ease-out both}
+@keyframes plate-enter{
+  0%{opacity:0;transform:translate(-50%,-50%) scale(.88);filter:blur(5px) drop-shadow(0 30px 20px rgba(0,0,0,0))}
+  55%{opacity:1;transform:translate(-50%,-50%) scale(1.018)}
+  100%{opacity:1;transform:translate(-50%,-50%) scale(1)}
+}
+@keyframes chain-enter{from{opacity:0;transform:scale(1.035)}to{opacity:1;transform:scale(1)}}
+@keyframes plate-impact{0%,100%{transform:translate(-50%,-50%) scale(1)}36%{transform:translate(-50%,-50%) scale(1.018,.984)}68%{transform:translate(-50%,-50%) scale(.996,1.008)}}
+@keyframes count-impact{0%{transform:translateY(1%) scale(1);filter:brightness(1)}42%{transform:translateY(1%) scale(1.06);filter:brightness(1.45)}100%{transform:translateY(1%) scale(1);filter:brightness(1)}}
+@keyframes ring-release{0%{opacity:.6;transform:translate(-50%,-50%) scale(.8)}100%{opacity:0;transform:translate(-50%,-50%) scale(1.32)}}
+@keyframes chain-strain{0%,100%{transform:scale(1)}40%{transform:scale(1.008)}}
 @media (prefers-reduced-motion:reduce){
-  .counter-value.is-changing{animation:none}
-}
-@media (max-width:620px){
-  .counter-shell{width:calc(100vw - 24px)}
-  .counter-status{display:none}
-  .counter-eyebrow{letter-spacing:.16em}
+  .hud,.chain-field,.lock-plate,.plate-count{transition:none!important}
+  .hud.is-visible .lock-plate,.hud.is-visible .chain-field,.lock-plate.is-impact,
+  .lock-plate.is-impact .impact-ring,.plate-count.is-impact,.chain-field.is-straining{animation:none!important}
 }
 </style>
 </head>
 <body>
 <main class="hud" id="hud" aria-hidden="true">
-  <div class="chain-cross"></div>
-  <section class="counter-shell">
-    <div class="counter-inner">
-      <div class="counter-top">
-        <span class="counter-eyebrow">LOCK CHAIN / COUNTER</span>
-        <span class="counter-status">LOCKED</span>
-      </div>
-      <strong class="counter-value" id="number">0</strong>
-      <div class="counter-bottom">
-        <span class="counter-label">REMAINING LINKS</span>
-        <span class="counter-ticks" aria-hidden="true"><i></i><i></i><i></i></span>
+  <div class="chain-field" id="chainField">
+    <div class="chain-beams" id="chainRails"></div>
+  </div>
+  <section class="lock-plate" id="lockPlate">
+    <div class="impact-ring"></div>
+    <div class="plate-rim">
+      <div class="plate-face">
+        <i class="plate-rivet tl"></i><i class="plate-rivet tr"></i>
+        <i class="plate-rivet bl"></i><i class="plate-rivet br"></i>
+        <div class="plate-content">
+          <div class="plate-head">
+            <div class="plate-status">
+              <i class="status-dot"></i>
+              <span><span id="statusZh">封链中</span> <small class="status-en" id="statusEn">CHAIN LOCKED</small></span>
+            </div>
+            <span class="plate-protocol">SR / CHAIN</span>
+          </div>
+          <div class="plate-count-wrap">
+            <strong class="plate-count" id="number"><span>0</span></strong>
+          </div>
+          <div class="plate-foot">
+            <span>剩余次数</span>
+            <span class="plate-ticks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+            <span class="plate-foot-en">REMAINING</span>
+          </div>
+        </div>
       </div>
     </div>
   </section>
 </main>
 <script>
 const hud = document.getElementById("hud");
+const chainField = document.getElementById("chainField");
+const chainRails = document.getElementById("chainRails");
+const lockPlate = document.getElementById("lockPlate");
 const number = document.getElementById("number");
+const statusZh = document.getElementById("statusZh");
+const statusEn = document.getElementById("statusEn");
 const token = new URLSearchParams(location.search).get("token") || "";
+const measureCanvas = document.createElement("canvas");
+const measureContext = measureCanvas.getContext("2d");
 let lastCount = null;
+let currentCount = 0;
+let visible = false;
 let animationTimer = 0;
+let enterTimer = 0;
+let resizeFrame = 0;
+let lastRevision = -1;
+let lastSession = "";
+let eventSource = null;
+let pollTimer = 0;
+let queueDraining = false;
+const stateQueue = [];
 
-async function refresh() {
-  try {
-    const response = await fetch("/state?token=" + encodeURIComponent(token), {cache: "no-store"});
-    if (!response.ok) throw new Error("state unavailable");
-    const state = await response.json();
-    const visible = state.locked && !state.hidden;
-    hud.style.opacity = visible ? "1" : "0";
-    if (!visible) return;
-    const nextCount = Number(state.count) || 0;
-    number.textContent = String(nextCount);
-    if (lastCount !== null && lastCount !== nextCount) {
-      number.classList.remove("is-changing");
-      void number.offsetWidth;
-      number.classList.add("is-changing");
-      clearTimeout(animationTimer);
-      animationTimer = setTimeout(() => number.classList.remove("is-changing"), 320);
+function splitCounterTextInto(text, parts) {
+  const chars = Array.from(text);
+  const negative = chars[0] === "-" && chars.length > 1;
+  const body = negative ? chars.slice(1) : chars;
+  if (parts <= 1 || body.length <= 1) return [text];
+  parts = Math.min(parts, body.length);
+  const lines = [];
+  for (let index = 0; index < parts; index += 1) {
+    const start = Math.floor(index * body.length / parts);
+    const end = Math.floor((index + 1) * body.length / parts);
+    let line = body.slice(start, end).join("");
+    if (index === 0 && negative) line = "-" + line;
+    lines.push(line);
+  }
+  return lines;
+}
+
+function measureCounterLine(text, size) {
+  if (!measureContext) return text.length * size * 0.58;
+  measureContext.font = "700 " + size + "px Impact, 'Bahnschrift Condensed', 'Arial Narrow', sans-serif";
+  return measureContext.measureText(text).width;
+}
+
+function counterLayout(text, plateWidth, plateHeight) {
+  if (plateWidth <= 4 || plateHeight <= 4 || !text) return {lines: [], size: 4};
+  const chars = Array.from(text);
+  const maxHeight = plateHeight * 0.46;
+  const gap = plateHeight < 24 ? 0 : Math.min(4, Math.max(1, plateHeight * 0.012));
+  for (let parts = 1; parts <= chars.length; parts += 1) {
+    const lines = splitCounterTextInto(text, parts);
+    const maxWidth = plateWidth * (parts === 1 ? 0.76 : 0.90);
+    let high = parts === 1 ? plateHeight * 0.62 : Math.min(maxHeight, plateHeight / parts);
+    high = Math.floor(high);
+    const minimum = parts === 1 && plateHeight >= 40 ? 18 : 4;
+    for (let size = high; size >= minimum; size -= 1) {
+      const widthsFit = lines.every((line) => measureCounterLine(line, size) <= maxWidth);
+      const renderedHeight = lines.length * size * 0.86 + (lines.length - 1) * gap;
+      if (widthsFit && renderedHeight <= maxHeight) return {lines, size};
     }
-    lastCount = nextCount;
-  } catch (_) {
-    hud.style.opacity = "0";
+  }
+  return {lines: [], size: 4};
+}
+
+function layoutPlate() {
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  if (!width || !height) return;
+  const portrait = width / height < 0.82;
+  const availableWidth = Math.max(4, width - 8);
+  let plateWidth = portrait
+    ? Math.min(width - 32, width * 0.82, height * 0.45)
+    : Math.min(width - 40, height * 0.72, 720);
+  plateWidth = Math.max(4, Math.min(Math.max(4, plateWidth), availableWidth));
+  const plateHeight = Math.max(2, plateWidth * 0.405);
+  const layout = counterLayout(String(currentCount), plateWidth, plateHeight);
+  lockPlate.classList.toggle("is-compact", plateWidth < 300);
+  lockPlate.style.setProperty("--plate-w", plateWidth.toFixed(2) + "px");
+  lockPlate.style.setProperty("--plate-h", plateHeight.toFixed(2) + "px");
+  lockPlate.style.setProperty("--count-size", layout.size.toFixed(2) + "px");
+  number.classList.toggle("is-multiline", layout.lines.length > 1);
+  number.classList.toggle("is-hidden-count", layout.lines.length === 0);
+  number.replaceChildren(...layout.lines.map((line) => {
+    const span = document.createElement("span");
+    span.textContent = line;
+    return span;
+  }));
+}
+
+function drawChains() {
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  const plateRect = lockPlate.getBoundingClientRect();
+  if (!width || !height || !plateRect.width) return;
+  chainRails.replaceChildren();
+  const beamHeight = Math.max(46, Math.min(108, Math.min(width, height) * 0.085));
+  const left = plateRect.left;
+  const top = plateRect.top;
+  const plateW = plateRect.width;
+  const plateH = plateRect.height;
+  const anchorX = plateW * 0.18;
+  const anchorY = plateH * 0.33;
+  const overshoot = beamHeight * 1.1;
+  const anchors = [
+    [{x: left + anchorX, y: top + anchorY}, {x: -overshoot, y: -overshoot}],
+    [{x: left + plateW - anchorX, y: top + anchorY}, {x: width + overshoot, y: -overshoot}],
+    [{x: left + anchorX, y: top + plateH - anchorY}, {x: -overshoot, y: height + overshoot}],
+    [{x: left + plateW - anchorX, y: top + plateH - anchorY}, {x: width + overshoot, y: height + overshoot}]
+  ];
+  anchors.forEach(([anchor, target], index) => {
+    const dx = target.x - anchor.x;
+    const dy = target.y - anchor.y;
+    const distance = Math.hypot(dx, dy);
+    if (distance < beamHeight) return;
+    const angle = Math.atan2(dy, dx);
+    const backstop = beamHeight * 0.72;
+    const beam = document.createElement("div");
+    beam.className = "chain-beam";
+    beam.dataset.rail = String(index);
+    beam.style.width = (distance + backstop + overshoot * 0.35).toFixed(2) + "px";
+    beam.style.height = beamHeight.toFixed(2) + "px";
+    beam.style.left = (anchor.x - Math.cos(angle) * backstop).toFixed(2) + "px";
+    beam.style.top = (anchor.y - Math.sin(angle) * backstop - beamHeight / 2).toFixed(2) + "px";
+    beam.style.transform = "rotate(" + (angle * 180 / Math.PI).toFixed(3) + "deg)";
+    chainRails.appendChild(beam);
+  });
+}
+
+function layoutAll() {
+  layoutPlate();
+  drawChains();
+}
+
+function scheduleLayout() {
+  cancelAnimationFrame(resizeFrame);
+  resizeFrame = requestAnimationFrame(layoutAll);
+}
+
+function triggerImpact() {
+  lockPlate.classList.remove("is-impact");
+  chainField.classList.remove("is-straining");
+  void lockPlate.offsetWidth;
+  lockPlate.classList.add("is-impact");
+  chainField.classList.add("is-straining");
+  clearTimeout(animationTimer);
+  animationTimer = setTimeout(() => {
+    lockPlate.classList.remove("is-impact");
+    chainField.classList.remove("is-straining");
+  }, 460);
+}
+
+function showHud(nextVisible) {
+  hud.style.opacity = nextVisible ? "1" : "0";
+  if (nextVisible && !visible) {
+    hud.classList.remove("is-visible");
+    void hud.offsetWidth;
+    hud.classList.add("is-visible");
+    clearTimeout(enterTimer);
+    enterTimer = setTimeout(() => hud.classList.remove("is-visible"), 620);
+  } else if (!nextVisible) {
+    hud.classList.remove("is-visible");
+  }
+  visible = nextVisible;
+}
+
+function updateCount(nextCount, animate) {
+  currentCount = nextCount;
+  const released = currentCount === 0;
+  lockPlate.classList.toggle("is-released", released);
+  hud.classList.toggle("is-released", released);
+  statusZh.textContent = released ? "已解除" : "封链中";
+  statusEn.textContent = released ? "CHAIN RELEASED" : "CHAIN LOCKED";
+  layoutAll();
+  if (animate) {
+    number.classList.remove("is-impact");
+    void number.offsetWidth;
+    number.classList.add("is-impact");
+    triggerImpact();
+    setTimeout(() => number.classList.remove("is-impact"), 320);
   }
 }
 
-refresh();
-setInterval(refresh, 500);
+function wait(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+function applyState(state) {
+  const nextVisible = Boolean(state.locked && !state.hidden);
+  const nextCount = Math.trunc(Number(state.count) || 0);
+  const changed = lastCount !== null && lastCount !== nextCount;
+  showHud(nextVisible);
+  if (changed || lastCount === null) updateCount(nextCount, changed);
+  lastCount = nextCount;
+}
+
+async function drainStateQueue() {
+  if (queueDraining) return;
+  queueDraining = true;
+  try {
+    while (stateQueue.length) {
+      const state = stateQueue.shift();
+      const before = lastCount;
+      applyState(state);
+      if (stateQueue.length && before !== lastCount) await wait(72);
+    }
+  } finally {
+    queueDraining = false;
+  }
+}
+
+function enqueueState(state) {
+  if (state.session && state.session !== lastSession) {
+    lastSession = state.session;
+    lastRevision = -1;
+    stateQueue.length = 0;
+  }
+  const revision = Number(state.revision);
+  if (Number.isFinite(revision) && revision < lastRevision) return;
+  if (Number.isFinite(revision)) lastRevision = revision;
+  stateQueue.push(state);
+  if (stateQueue.length > 256) stateQueue.splice(0, stateQueue.length - 256);
+  drainStateQueue();
+}
+
+async function pollState() {
+  try {
+    const response = await fetch("/state?token=" + encodeURIComponent(token), {cache: "no-store"});
+    if (!response.ok) throw new Error("state unavailable");
+    enqueueState(await response.json());
+  } catch (_) {
+    showHud(false);
+  }
+}
+
+function stopPolling() {
+  if (!pollTimer) return;
+  clearInterval(pollTimer);
+  pollTimer = 0;
+}
+
+function startPolling() {
+  if (pollTimer) return;
+  pollState();
+  pollTimer = setInterval(pollState, 1000);
+}
+
+function startStateStream() {
+  if (!window.EventSource || !token) {
+    startPolling();
+    return;
+  }
+  eventSource = new EventSource("/events?token=" + encodeURIComponent(token));
+  eventSource.addEventListener("state", (event) => {
+    try {
+      enqueueState(JSON.parse(event.data));
+    } catch (_) {
+      showHud(false);
+    }
+  });
+  eventSource.onopen = stopPolling;
+  eventSource.onerror = startPolling;
+}
+
+window.addEventListener("resize", scheduleLayout);
+requestAnimationFrame(() => {
+  layoutAll();
+  startStateStream();
+});
+document.fonts?.ready.then(layoutAll);
 </script>
 </body>
 </html>`
 
 func emitState(id string) error {
-	count, locked, hidden := st.Snapshot()
-	current := configSnapshot()
+	state := currentBrowserState()
+	publishLiveState()
 	return emit(ipc.Message{
 		Type: "action",
 		ID:   id,
 		Payload: ipc.MustPayload(map[string]any{
-			"count":            count,
-			"locked":           locked,
-			"hidden":           hidden,
-			"mode":             current.Mode,
+			"revision":         state.Revision,
+			"count":            state.Count,
+			"locked":           state.Locked,
+			"hidden":           state.Hidden,
+			"resumeCountdown":  state.ResumeCountdown,
+			"resumeSeconds":    state.ResumeSeconds,
+			"mode":             state.Mode,
 			"browserSourceUrl": browserSourceURL(),
-			"overlay":          overlayDiag(),
-			"input":            inputDiagText(),
+			"overlay":          state.OverlayDiagnostic,
+			"input":            state.InputDiagnostic,
 		}),
 	})
 }
@@ -343,21 +901,24 @@ func eventFromTestInput(rule eventrules.Rule, input eventrules.TestInput) events
 }
 
 func emitStateChanges() {
-	ticker := time.NewTicker(250 * time.Millisecond)
+	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	last := ""
 	for range ticker.C {
-		count, locked, hidden := st.Snapshot()
-		current := configSnapshot()
+		state := currentBrowserState()
 		next := fmt.Sprintf(
-			"%d/%t/%t/%s/%s/%s/%s",
-			count,
-			locked,
-			hidden,
-			current.Mode,
+			"%d/%d/%t/%t/%t/%d/%s/%s/%s/%s/%s",
+			state.Revision,
+			state.Count,
+			state.Locked,
+			state.Hidden,
+			state.ResumeCountdown,
+			state.ResumeSeconds,
+			state.Mode,
 			browserSourceURL(),
-			overlayDiag(),
-			inputDiagText(),
+			state.Target,
+			state.OverlayDiagnostic,
+			state.InputDiagnostic,
 		)
 		if next == last {
 			continue
@@ -373,6 +934,12 @@ func main() {
 		protocolLog("error", "Srelm锁链整蛊配置已损坏，原文件已备份为同目录 .corrupt-*.bak，已恢复默认并继续运行，请在底座中重新配置："+cfgErr.Error())
 	} else if cfgErr != nil {
 		protocolLog("error", "Srelm锁链整蛊默认配置写入失败（已在内存中生效），请检查数据目录权限："+cfgErr.Error())
+	}
+	restoredCount, restoreErr := configureRuntimeState(pluginDataPath("runtime-state.json"))
+	if restoreErr != nil {
+		protocolLog("warn", "读取运行状态失败，将从空状态启动："+restoreErr.Error())
+	} else if restoredCount > 0 {
+		protocolLog("info", fmt.Sprintf("已恢复剩余次数 %d，启动时保持隐藏，点击“继续本轮”开始 10 秒倒计时", restoredCount))
 	}
 
 	rulesPath := pluginDataPath("rules.json")
@@ -390,6 +957,7 @@ func main() {
 	http.HandleFunc("/overlay", overlayHandler)
 	http.HandleFunc("/assets/", overlayAssetHandler)
 	http.HandleFunc("/state", stateHandler)
+	http.HandleFunc("/events", stateEventsHandler)
 	http.HandleFunc("/windows", windowsHandler)
 	configuredPort, _ := strconv.Atoi(c.OverlayPort)
 	ln, actualPort, err := listenOverlay(configuredPort)
@@ -409,8 +977,10 @@ func main() {
 	srv := &http.Server{
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       5 * time.Second,
-		WriteTimeout:      5 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		// SSE responses are intentionally long-lived. Handler cancellation and
+		// heartbeats provide liveness without a global write deadline.
+		WriteTimeout: 0,
+		IdleTimeout:  60 * time.Second,
 	}
 	go func() {
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
@@ -432,7 +1002,7 @@ func main() {
 	_ = emit(ipc.Message{
 		Type:    "ready",
 		ID:      "r1",
-		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.2"}),
+		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.5"}),
 	})
 	go emitStateChanges()
 
@@ -459,28 +1029,45 @@ func main() {
 				return int(next)
 			})
 			if changed {
+				scheduleRuntimeStateSave()
 				syncHooks()
 			}
 			return emitState(m.ID)
 		case "ping":
 			return emit(ipc.Message{Type: "pong", ID: m.ID})
 		case "command":
-			var command struct {
-				Cmd   string               `json:"cmd"`
-				Rule  eventrules.Rule      `json:"rule"`
-				Input eventrules.TestInput `json:"input"`
-			}
+			var command pluginCommand
 			if err := json.Unmarshal(m.Payload, &command); err != nil {
 				protocolLog("warn", "收到无法解析的命令已忽略："+err.Error())
 				return nil
 			}
 			switch command.Cmd {
 			case "resume":
-				st.Resume()
-				syncHooks()
+				startResumeCountdown()
 			case "end":
+				cancelResumeCountdown()
 				st.EndRound()
-				hooksOn.Store(false)
+				scheduleRuntimeStateSave()
+				syncHooks()
+				wakeOverlay()
+			case "set-count":
+				value, err := setCountValue(command)
+				if err != nil {
+					message := "设置数量失败：value 必须是非负整数"
+					protocolLog("warn", message)
+					return emit(ipc.Message{
+						Type: "action",
+						ID:   m.ID,
+						Payload: ipc.MustPayload(map[string]any{
+							"error": message,
+						}),
+					})
+				}
+				st.SetCount(value)
+				scheduleRuntimeStateSave()
+				syncHooks()
+				wakeOverlay()
+				protocolLog("info", fmt.Sprintf("剩余次数已手动设置为 %d", value))
 			case "scan-windows":
 				titles := make([]string, 0, 32)
 				for _, item := range listWindows() {
@@ -552,7 +1139,17 @@ func main() {
 			}
 			return emitState(m.ID)
 		case "shutdown":
-			disposeOverlayRasterAssets()
+			cancelResumeCountdown()
+			liveStateEvents.close()
+			shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), 3*time.Second)
+			if err := srv.Shutdown(shutdownContext); err != nil {
+				protocolLog("warn", "浏览器源 HTTP 服务停止超时："+err.Error())
+			}
+			cancelShutdown()
+			if os.Getenv("CHAIN_NATIVE") != "0" && !requestOverlayShutdown(5*time.Second) {
+				protocolLog("warn", "覆盖层线程未在超时内退出")
+			}
+			flushRuntimeState()
 			os.Exit(0)
 		}
 		return nil

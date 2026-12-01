@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -173,5 +174,24 @@ func TestQuarantineMissingFileReturnsError(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := QuarantineCorruptFile(filepath.Join(dir, "config.json")); !os.IsNotExist(err) {
 		t.Fatalf("want IsNotExist, got %v", err)
+	}
+}
+
+func TestLoadRejectsOversizedFileBeforeDecode(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Truncate(maxConfigBytes + 1); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "大小上限") {
+		t.Fatalf("oversized config error = %v", err)
 	}
 }

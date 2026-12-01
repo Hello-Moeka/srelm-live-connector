@@ -20,7 +20,7 @@ const basePluginAPIVersion = plugin.CurrentPluginAPIVersion
 
 func main() {
 	dir := flag.String("dir", ".", "工作目录")
-	sim := flag.Bool("sim", false, "运行事件演练剧本")
+	sim := flag.Bool("sim", false, "运行模拟触发剧本")
 	live := flag.Bool("live", false, "已停用；请使用桌面应用连接 B站")
 	flag.Parse()
 	if *dir == "." {
@@ -40,35 +40,9 @@ func main() {
 			os.Exit(2)
 		}
 		src := flag.Arg(1)
-		cfg0, loadErr := config.Load(filepath.Join(*dir, "config.json"))
-		if os.IsNotExist(loadErr) {
-			cfg0 = config.Default()
-		} else if loadErr != nil {
-			fmt.Fprintln(os.Stderr, "配置加载失败：", loadErr)
-			os.Exit(2)
-		}
-		var m plugin.Manifest
-		var err error
-		importPluginsDir := resolvePluginsDir(*dir)
-		if isRootDir(importPluginsDir) {
-			fmt.Fprintln(os.Stderr, "插件目录不能是文件系统根目录")
-			os.Exit(2)
-		}
-		if strings.HasSuffix(strings.ToLower(src), ".zip") {
-			m, err = plugin.ImportZip(src, importPluginsDir)
-		} else {
-			m, err = plugin.ImportDir(src, importPluginsDir)
-		}
+		m, err := importPluginPackage(*dir, src, config.Save)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "导入失败：", err)
-			os.Exit(1)
-		}
-		if cfg0.Enabled == nil {
-			cfg0.Enabled = map[string]bool{}
-		}
-		cfg0.Enabled[m.Name] = false
-		if err := config.Save(filepath.Join(*dir, "config.json"), cfg0); err != nil {
-			fmt.Fprintln(os.Stderr, "插件已导入，但无法保存停用状态：", err)
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		fmt.Printf("已导入插件 %s %s\n", m.Name, m.Version)
@@ -120,7 +94,7 @@ func main() {
 		runnings = append(runnings, r)
 	}
 	if *sim {
-		fmt.Println("事件演练：发送 10 条混合事件")
+		fmt.Println("模拟触发：发送 10 条混合事件")
 		for _, e := range simScript() {
 			if err := events.Validate(e); err != nil {
 				fmt.Fprintln(os.Stderr, "事件校验失败：", err)
@@ -144,6 +118,51 @@ func main() {
 
 func resolvePluginsDir(baseDir string) string {
 	return filepath.Join(baseDir, "plugins")
+}
+
+type configSaveFunc func(string, config.Config) error
+
+func importPluginPackage(baseDir, src string, saveConfig configSaveFunc) (plugin.Manifest, error) {
+	var zero plugin.Manifest
+	cfg, loadErr := config.Load(filepath.Join(baseDir, "config.json"))
+	if os.IsNotExist(loadErr) {
+		cfg = config.Default()
+	} else if loadErr != nil {
+		return zero, fmt.Errorf("配置加载失败：%w", loadErr)
+	}
+	pluginsDir := resolvePluginsDir(baseDir)
+	if isRootDir(pluginsDir) {
+		return zero, fmt.Errorf("插件目录不能是文件系统根目录")
+	}
+
+	var manifest plugin.Manifest
+	var importErr error
+	if strings.HasSuffix(strings.ToLower(src), ".zip") {
+		manifest, importErr = plugin.ImportZip(src, pluginsDir)
+	} else {
+		manifest, importErr = plugin.ImportDir(src, pluginsDir)
+	}
+	if importErr != nil {
+		return zero, fmt.Errorf("导入失败：%w", importErr)
+	}
+
+	if cfg.Enabled == nil {
+		cfg.Enabled = map[string]bool{}
+	}
+	cfg.Enabled[manifest.Name] = false
+	if err := saveConfig(filepath.Join(baseDir, "config.json"), cfg); err != nil {
+		installedDir := filepath.Join(pluginsDir, manifest.Name)
+		if rollbackErr := os.RemoveAll(installedDir); rollbackErr != nil {
+			return manifest, fmt.Errorf(
+				"插件导入后无法保存停用状态，且回滚失败（残留目录 %s）：%w；回滚错误：%v",
+				installedDir,
+				err,
+				rollbackErr,
+			)
+		}
+		return manifest, fmt.Errorf("插件导入后无法保存停用状态，已回滚导入：%w", err)
+	}
+	return manifest, nil
 }
 
 // isRootDir 判断是否为文件系统根目录，根目录禁止作为插件目录。

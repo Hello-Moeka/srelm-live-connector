@@ -262,3 +262,215 @@ func TestLogoutClearsSession(t *testing.T) {
 		t.Fatal("logout retained in-memory cookies")
 	}
 }
+
+func TestRestoreKeepsSessionOnTransientNavFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "temporary outage", http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+
+	store := &memorySessionStore{
+		session: StoredSession{
+			Version: 1,
+			Cookies: []SessionCookie{{
+				Host: "api.bilibili.com", Name: "SESSDATA", Value: "secret",
+			}},
+			Uname: "User",
+			UID:   1,
+		},
+	}
+	manager, err := NewAuthManager(AuthOptions{
+		HTTPClient: server.Client(),
+		Store:      store,
+		Endpoints: AuthEndpoints{
+			QrGenerate: server.URL + "/generate",
+			QrPoll:     server.URL + "/poll",
+			Nav:        server.URL + "/nav",
+		},
+		Getenv: func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	view := manager.Restore(context.Background())
+	if view.Phase != QrPhaseError {
+		t.Fatalf("phase = %s, want retryable error", view.Phase)
+	}
+	if store.deletes != 0 {
+		t.Fatalf("transient failure deleted session %d times", store.deletes)
+	}
+	if cookies := manager.CookiesForURLs([]string{"https://api.bilibili.com/"}); len(cookies) == 0 {
+		t.Fatal("transient failure cleared valid in-memory cookies")
+	}
+}
+
+func TestRestoreDeletesSessionOnExplicitInvalidNav(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"code":-101,"message":"not logged in"}`))
+	}))
+	defer server.Close()
+
+	store := &memorySessionStore{
+		session: StoredSession{
+			Version: 1,
+			Cookies: []SessionCookie{{
+				Host: "api.bilibili.com", Name: "SESSDATA", Value: "secret",
+			}},
+		},
+	}
+	manager, err := NewAuthManager(AuthOptions{
+		HTTPClient: server.Client(),
+		Store:      store,
+		Endpoints: AuthEndpoints{
+			QrGenerate: server.URL + "/generate",
+			QrPoll:     server.URL + "/poll",
+			Nav:        server.URL + "/nav",
+		},
+		Getenv: func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	view := manager.Restore(context.Background())
+	if view.Phase != QrPhaseExpired {
+		t.Fatalf("phase = %s, want expired", view.Phase)
+	}
+	if store.deletes != 1 {
+		t.Fatalf("deletes = %d, want 1", store.deletes)
+	}
+	if cookies := manager.CookiesForURLs([]string{"https://api.bilibili.com/"}); len(cookies) != 0 {
+		t.Fatal("explicit invalid session retained cookies")
+	}
+}
+
+func TestLogoutInvalidatesInFlightRestore(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		<-release
+		_, _ = w.Write([]byte(`{"code":0,"data":{"isLogin":true,"mid":42,"uname":"User"}}`))
+	}))
+	defer server.Close()
+
+	store := &memorySessionStore{
+		session: StoredSession{
+			Version: 1,
+			Cookies: []SessionCookie{{
+				Host: "api.bilibili.com", Name: "SESSDATA", Value: "secret",
+			}},
+		},
+	}
+	manager, err := NewAuthManager(AuthOptions{
+		HTTPClient: server.Client(),
+		Store:      store,
+		Endpoints: AuthEndpoints{
+			QrGenerate: server.URL + "/generate",
+			QrPoll:     server.URL + "/poll",
+			Nav:        server.URL + "/nav",
+		},
+		Getenv: func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	result := make(chan AuthView, 1)
+	go func() {
+		result <- manager.Restore(context.Background())
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("restore request did not reach nav")
+	}
+
+	if _, err := manager.Logout(); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	select {
+	case view := <-result:
+		if view.Phase != QrPhaseIdle {
+			t.Fatalf("stale restore changed phase to %s", view.Phase)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("restore did not finish after logout")
+	}
+	if store.deletes != 1 {
+		t.Fatalf("deletes = %d, want logout delete only", store.deletes)
+	}
+	if cookies := manager.CookiesForURLs([]string{"https://api.bilibili.com/"}); len(cookies) != 0 {
+		t.Fatal("stale restore repopulated cookies after logout")
+	}
+}
+
+func TestLogoutPreventsStaleQrResponseFromSavingOrWritingCookies(t *testing.T) {
+	pollEntered := make(chan struct{}, 1)
+	releasePoll := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/generate":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"url":"https://example.test/login","qrcode_key":"key"}}`))
+		case "/poll":
+			pollEntered <- struct{}{}
+			<-releasePoll
+			http.SetCookie(w, &http.Cookie{Name: "SESSDATA", Value: "stale", Path: "/"})
+			_, _ = w.Write([]byte(`{"code":0,"data":{"code":0,"url":"https://passport.bilibili.com/crossDomain?DedeUserID=42&SESSDATA=stale"}}`))
+		case "/nav":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"isLogin":true,"mid":42,"uname":"User"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	store := &memorySessionStore{}
+	manager, err := NewAuthManager(AuthOptions{
+		HTTPClient: server.Client(),
+		Store:      store,
+		Endpoints: AuthEndpoints{
+			QrGenerate: server.URL + "/generate",
+			QrPoll:     server.URL + "/poll",
+			Nav:        server.URL + "/nav",
+		},
+		Getenv: func(string) string { return "" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.StartQrLogin(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	result := make(chan AuthView, 1)
+	go func() {
+		view, _ := manager.PollQrLogin(context.Background())
+		result <- view
+	}()
+	select {
+	case <-pollEntered:
+	case <-time.After(time.Second):
+		t.Fatal("poll request did not start")
+	}
+	if _, err := manager.Logout(); err != nil {
+		t.Fatal(err)
+	}
+	close(releasePoll)
+	select {
+	case view := <-result:
+		if view.Phase != QrPhaseIdle {
+			t.Fatalf("stale poll changed phase to %s", view.Phase)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("poll did not finish after logout")
+	}
+	if store.saves != 0 {
+		t.Fatalf("stale poll saved session %d times", store.saves)
+	}
+	if cookies := manager.CookiesForURLs([]string{"https://api.bilibili.com/"}); len(cookies) != 0 {
+		t.Fatal("stale poll wrote cookies after logout")
+	}
+}

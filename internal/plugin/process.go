@@ -67,6 +67,9 @@ type Options struct {
 	Env []string
 	// ExtraEnv 是显式追加或覆盖的变量，仍受秘密类 deny 规则约束。
 	ExtraEnv map[string]string
+	// OnExit 在进程回收后触发；通过 Options 传入可避免在读取 goroutine
+	// 启动后写 Running.OnExit 造成竞态。
+	OnExit func(plugin string, err error)
 }
 
 // DefaultOptions 返回全部取默认值的 Options。
@@ -130,6 +133,11 @@ type writeReq struct {
 	timedOut *atomic.Bool
 }
 
+type dispatchRequest struct {
+	payload any
+	onError func(error)
+}
+
 type Running struct {
 	Manifest Manifest
 	Cmd      *exec.Cmd
@@ -139,17 +147,25 @@ type Running struct {
 	OnLog    func(plugin string, payload []byte)
 	OnExit   func(plugin string, err error)
 
-	mu       sync.RWMutex
-	crashed  bool
-	crashErr string
-	stopping bool
-	done     chan struct{}
+	mu           sync.RWMutex
+	exitOnce     sync.Once
+	exitCallback func(plugin string, err error)
+	crashed      bool
+	crashErr     string
+	stopping     bool
+	done         chan struct{}
 
 	opts Options
 
 	queue      chan writeReq
 	writerDone chan struct{}
 	closeOnce  sync.Once
+
+	dispatchMu     sync.Mutex
+	dispatchQueue  chan dispatchRequest
+	dispatchDone   chan struct{}
+	dispatchClosed bool
+	dispatchError  func(plugin string, err error)
 
 	job *jobHandle
 
@@ -163,10 +179,10 @@ type Running struct {
 	hbSent            uint64
 	hbAcked           uint64
 	hbPending         bool
+	hbPendingID       string
 
-	exitOnce sync.Once
-	hbStop   chan struct{}
-	hbDone   chan struct{}
+	hbStop chan struct{}
+	hbDone chan struct{}
 }
 
 func (r *Running) Crashed() bool {
@@ -198,10 +214,24 @@ func (r *Running) markCrashed(err error) {
 // fireOnExit 保证 OnExit 只触发一次；回调时不持有任何内部锁。
 func (r *Running) fireOnExit(err error) {
 	r.exitOnce.Do(func() {
-		if r.OnExit != nil {
-			r.OnExit(r.Manifest.Name, err)
+		r.mu.RLock()
+		callback := r.exitCallback
+		legacy := r.OnExit
+		r.mu.RUnlock()
+		if callback == nil {
+			callback = legacy
+		}
+		if callback != nil {
+			callback(r.Manifest.Name, err)
 		}
 	})
+}
+
+// SetOnExit 是线程安全的退出回调设置方式；保留 OnExit 字段只是为了兼容旧调用方。
+func (r *Running) SetOnExit(callback func(plugin string, err error)) {
+	r.mu.Lock()
+	r.exitCallback = callback
+	r.mu.Unlock()
 }
 
 func (r *Running) isStoppingOrCrashed() bool {
@@ -264,13 +294,17 @@ func (r *Running) addHeartbeatFailure() {
 	r.hbFailures++
 }
 
-// notePong 记录一次 pong：刷新失联计时并清除 pending 标记。
-func (r *Running) notePong() {
+// notePong 只确认当前 pending ping，避免旧 pong 误刷新新 ping 的超时。
+func (r *Running) notePong(id string) {
 	r.statsMu.Lock()
 	defer r.statsMu.Unlock()
+	if id == "" || r.hbPendingID == "" || id != r.hbPendingID {
+		return
+	}
 	r.lastHeartbeat = time.Now()
 	r.hbAcked++
 	r.hbPending = false
+	r.hbPendingID = ""
 }
 
 func Start(m Manifest) (*Running, error) {
@@ -352,14 +386,15 @@ func StartWithOptions(
 	}
 
 	r := &Running{
-		Manifest: m,
-		Cmd:      c,
-		Stdin:    stdin,
-		OnAction: onAction,
-		OnLog:    onLog,
-		done:     make(chan struct{}),
-		opts:     o,
-		job:      job,
+		Manifest:     m,
+		Cmd:          c,
+		Stdin:        stdin,
+		OnAction:     onAction,
+		OnLog:        onLog,
+		exitCallback: o.OnExit,
+		done:         make(chan struct{}),
+		opts:         o,
+		job:          job,
 	}
 	r.statsMu.Lock()
 	r.lastHeartbeat = time.Now()
@@ -684,7 +719,7 @@ func (r *Running) readProtocol(stdout io.Reader, ready chan<- error) {
 	hello := ipc.Message{
 		Type:    "hello",
 		ID:      "hello-1",
-		Payload: ipc.MustPayload(map[string]any{"base": "1.2.4", "protocol": 1}),
+		Payload: ipc.MustPayload(map[string]any{"base": "1.2.8", "protocol": 1}),
 	}
 	helloTimeout := r.snapshotOpts().WriteTimeout
 	if helloTimeout <= 0 {
@@ -720,16 +755,33 @@ func (r *Running) readProtocol(stdout io.Reader, ready chan<- error) {
 				r.OnLog(r.Manifest.Name, append([]byte(nil), msg.Payload...))
 			}
 		case "pong":
-			r.notePong()
+			r.notePong(msg.ID)
 		}
 	}
 
+	scanErr := sc.Err()
+	if scanErr != nil {
+		scanErr = fmt.Errorf("插件输出读取失败：%w", scanErr)
+		r.markCrashed(scanErr)
+		// Scanner 在超长行后会停止读取，必须主动终止进程，否则插件的
+		// stdout 管道可能一直阻塞，Cmd.Wait 永远无法返回。
+		r.killTree()
+	}
 	waitErr := r.Cmd.Wait()
 	if !readySent {
-		if waitErr == nil {
+		if scanErr != nil {
+			waitErr = scanErr
+		} else if waitErr == nil {
 			waitErr = fmt.Errorf("插件在握手前退出")
 		}
 		sendReady(waitErr)
+	}
+	if scanErr != nil {
+		if waitErr == nil {
+			waitErr = scanErr
+		} else if !errors.Is(waitErr, scanErr) {
+			waitErr = errors.Join(scanErr, waitErr)
+		}
 	}
 	r.markCrashed(waitErr)
 	r.fireOnExit(waitErr)
@@ -740,12 +792,119 @@ func (r *Running) SendEvent(payload any) error {
 	if r.Crashed() {
 		return fmt.Errorf("发送失败，插件 %s 已崩溃：%w", r.Manifest.Name, ErrPluginCrashed)
 	}
-	b, _ := json.Marshal(payload)
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("编码插件事件失败：%w", err)
+	}
 	return r.enqueueAndWait(ipc.Message{
 		Type:    "event",
 		ID:      fmt.Sprintf("ev-%d", time.Now().UnixNano()),
 		Payload: b,
 	}, "event")
+}
+
+// EnqueueEvent 将事件放入插件自己的串行分发队列，避免一个慢插件阻塞其他
+// 插件。队列满、插件停止或崩溃时立即返回明确错误；真正写入失败通过
+// SetDispatchErrorHandler 异步上报。
+func (r *Running) EnqueueEvent(payload any) error {
+	return r.EnqueueEventWithHandler(payload, nil)
+}
+
+// EnqueueEventWithHandler 与 EnqueueEvent 相同，但把本次事件的异步写入错误
+// 交给该事件自己的回调，避免多个事件共享回调时日志归因错误。
+func (r *Running) EnqueueEventWithHandler(payload any, onError func(error)) error {
+	if r == nil {
+		return fmt.Errorf("发送失败，插件未启动：%w", ErrPluginStopped)
+	}
+	r.mu.RLock()
+	stopping := r.stopping
+	crashed := r.crashed
+	r.mu.RUnlock()
+	if stopping {
+		return fmt.Errorf("发送失败，插件 %s 已停止：%w", r.Manifest.Name, ErrPluginStopped)
+	}
+	if crashed {
+		return fmt.Errorf("发送失败，插件 %s 已崩溃：%w", r.Manifest.Name, ErrPluginCrashed)
+	}
+
+	r.dispatchMu.Lock()
+	if r.dispatchClosed {
+		r.dispatchMu.Unlock()
+		return fmt.Errorf("发送失败，插件 %s 已停止：%w", r.Manifest.Name, ErrPluginStopped)
+	}
+	if r.dispatchQueue == nil {
+		size := r.snapshotOpts().QueueSize
+		if size <= 0 {
+			size = DefaultQueueSize
+		}
+		r.dispatchQueue = make(chan dispatchRequest, size)
+		r.dispatchDone = make(chan struct{})
+		go r.dispatchLoop(r.dispatchQueue, r.dispatchDone)
+	}
+	queue := r.dispatchQueue
+	select {
+	case queue <- dispatchRequest{payload: payload, onError: onError}:
+		r.dispatchMu.Unlock()
+		return nil
+	default:
+		r.dispatchMu.Unlock()
+		r.addDropped()
+		return fmt.Errorf("发送失败，插件 %s 分发队列已满：%w", r.Manifest.Name, ErrQueueFull)
+	}
+}
+
+// SetDispatchErrorHandler 设置异步分发失败的日志回调，可重复调用。
+func (r *Running) SetDispatchErrorHandler(handler func(plugin string, err error)) {
+	if r == nil {
+		return
+	}
+	r.dispatchMu.Lock()
+	r.dispatchError = handler
+	r.dispatchMu.Unlock()
+}
+
+func (r *Running) dispatchLoop(queue chan dispatchRequest, done chan struct{}) {
+	defer close(done)
+	for request := range queue {
+		if err := r.SendEvent(request.payload); err != nil {
+			if request.onError != nil {
+				request.onError(err)
+				continue
+			}
+			r.dispatchMu.Lock()
+			callback := r.dispatchError
+			r.dispatchMu.Unlock()
+			if callback != nil {
+				callback(r.Manifest.Name, err)
+			}
+		}
+	}
+}
+
+func (r *Running) stopDispatch() {
+	if r == nil {
+		return
+	}
+	r.dispatchMu.Lock()
+	queue := r.dispatchQueue
+	done := r.dispatchDone
+	if queue != nil && !r.dispatchClosed {
+		r.dispatchClosed = true
+		close(queue)
+	}
+	r.dispatchMu.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-time.After(DefaultWriteTimeout + 2*time.Second):
+	}
+}
+
+// StopDispatch 关闭插件的异步事件分发队列，并等待当前写入在有限时间内返回。
+func (r *Running) StopDispatch() {
+	r.stopDispatch()
 }
 
 func (r *Running) SendCommand(cmd string) error {
@@ -780,10 +939,24 @@ func (r *Running) SendCommandPayloadWithID(cmd, id string, payload map[string]an
 // sendPing 发送一次心跳 ping。走同一写入队列以避免与事件并发写，
 // 但失败计数归心跳循环，避免与写者重复计数。
 func (r *Running) sendPing() error {
-	return r.enqueueAndWait(ipc.Message{
+	id := fmt.Sprintf("ping-%d", time.Now().UnixNano())
+	r.statsMu.Lock()
+	r.hbPending = true
+	r.hbPendingID = id
+	r.statsMu.Unlock()
+	err := r.enqueueAndWait(ipc.Message{
 		Type: "ping",
-		ID:   fmt.Sprintf("ping-%d", time.Now().UnixNano()),
+		ID:   id,
 	}, "ping")
+	if err != nil {
+		r.statsMu.Lock()
+		if r.hbPendingID == id {
+			r.hbPending = false
+			r.hbPendingID = ""
+		}
+		r.statsMu.Unlock()
+	}
+	return err
 }
 
 // startHeartbeat 启动主动 ping/pong 健康检查；重复调用只有首次生效。
@@ -877,10 +1050,6 @@ func (r *Running) heartbeatLoop() {
 				}
 				misses++
 				failed = true
-			} else {
-				r.statsMu.Lock()
-				r.hbPending = true
-				r.statsMu.Unlock()
 			}
 		}
 		if failed {
@@ -909,7 +1078,10 @@ func (r *Running) Stop() {
 		done := r.done
 		r.mu.Unlock()
 		if done != nil {
-			<-done
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+			}
 		}
 		return
 	}
@@ -918,6 +1090,7 @@ func (r *Running) Stop() {
 	r.mu.Unlock()
 
 	r.stopHeartbeat()
+	r.stopDispatch()
 	// 先排空队列，保证已接收的事件先于 shutdown 发出；
 	// 单写者退出后直写 shutdown，不会与队列写入竞态。
 	r.drainWriter()

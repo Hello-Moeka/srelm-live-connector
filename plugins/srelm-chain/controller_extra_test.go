@@ -83,6 +83,22 @@ func TestLoadFallbackRecoversCorruptConfig(t *testing.T) {
 	}
 }
 
+func TestLoadFallbackKeepsRecoverableOverlayToken(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SRELM_PLUGIN_DATA_DIR", dir)
+	broken := `{"overlayToken":"stable-token","mode":"fullscreen","unlockKey":`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(broken), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, fallback, err := loadPluginConfigOrFallback()
+	if err == nil || !fallback {
+		t.Fatalf("corrupt config result = fallback:%v err:%v", fallback, err)
+	}
+	if c.OverlayToken != "stable-token" {
+		t.Fatalf("recovered token = %q, want stable-token", c.OverlayToken)
+	}
+}
+
 func TestLoadFallbackFirstRunPersistsRandomToken(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("SRELM_PLUGIN_DATA_DIR", dir)

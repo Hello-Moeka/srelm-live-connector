@@ -31,6 +31,7 @@
           },
           "match": {
             "type": "object",
+            "additionalProperties": false,
             "properties": {
               "text": {"type": "string"},
               "textMode": {"enum": ["contains", "exact"]},
@@ -44,6 +45,7 @@
           "action": {
             "type": "object",
             "required": ["type", "allowNegative"],
+            "additionalProperties": false,
             "properties": {
               "type": {"enum": ["add", "subtract", "set", "reset"]},
               "value": {"type": "integer"},

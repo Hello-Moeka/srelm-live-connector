@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // ReplaceZip 安全更新已安装插件：解压到临时目录，校验清单与大小限制，
@@ -94,10 +95,11 @@ func replaceZip(zipPath, pluginsDir, expectedName string) (Manifest, error) {
 	if expectedName != "" && m.Name != expectedName {
 		return zero, fmt.Errorf("更新包属于插件 %s，与当前插件 %s 不一致", m.Name, expectedName)
 	}
-	if err := swapPluginDir(cleanPluginsDir, m.Name, tempDir); err != nil {
+	installed, err := swapPluginDir(cleanPluginsDir, m.Name, tempDir)
+	if err != nil {
 		return zero, err
 	}
-	return LoadManifest(filepath.Join(cleanPluginsDir, m.Name, "plugin.json"))
+	return installed, nil
 }
 
 // ReplaceDir 用文件夹内容安全更新已安装插件，流程与 ReplaceZip 一致：
@@ -149,51 +151,143 @@ func replaceDir(srcDir, pluginsDir, expectedName string) (Manifest, error) {
 		_ = os.RemoveAll(tempDir)
 		return zero, fmt.Errorf("更新前后插件名不一致：%s != %s", staged.Name, m.Name)
 	}
-	if err := swapPluginDir(cleanPluginsDir, m.Name, tempDir); err != nil {
+	installed, err := swapPluginDir(cleanPluginsDir, m.Name, tempDir)
+	if err != nil {
 		return zero, err
 	}
-	return LoadManifest(filepath.Join(cleanPluginsDir, m.Name, "plugin.json"))
+	return installed, nil
 }
 
 // swapPluginDir 把已校验的 tempDir 原子替换到 pluginsDir/<name>。
 // 要求目标已存在；先把旧目录重命名到备份位置，再把 tempDir 就位，
-// 成功后删除备份，失败时尽力恢复旧目录。
-func swapPluginDir(pluginsDir, name, tempDir string) error {
+// 最终清单回读成功后才删除备份，失败时恢复旧目录。
+func swapPluginDir(pluginsDir, name, tempDir string) (Manifest, error) {
+	return swapPluginDirWithLoader(pluginsDir, name, tempDir, LoadManifest)
+}
+
+func swapPluginDirWithLoader(
+	pluginsDir, name, tempDir string,
+	loadManifest func(string) (Manifest, error),
+) (Manifest, error) {
+	var zero Manifest
 	if err := validatePluginName(name); err != nil {
-		return err
+		return zero, err
 	}
 	dest := filepath.Join(pluginsDir, name)
 	st, err := os.Stat(dest)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return fmt.Errorf("插件不存在：%s，请先导入", name)
+			return zero, fmt.Errorf("插件不存在：%s，请先导入", name)
 		}
-		return err
+		return zero, err
 	}
 	if !st.IsDir() {
-		return fmt.Errorf("插件路径不是目录：%s", name)
+		return zero, fmt.Errorf("插件路径不是目录：%s", name)
 	}
 	backupHolder, err := os.MkdirTemp(pluginsDir, ".plugin-backup-")
 	if err != nil {
-		return err
+		return zero, err
 	}
 	// 复用该唯一路径作为备份目标。
 	if err := os.RemoveAll(backupHolder); err != nil {
-		return err
+		return zero, err
 	}
 	backupDir := backupHolder
 	if err := os.Rename(dest, backupDir); err != nil {
 		_ = os.RemoveAll(backupHolder)
-		return err
+		return zero, err
 	}
 	if err := os.Rename(tempDir, dest); err != nil {
-		_ = os.RemoveAll(tempDir)
-		// 尽力恢复旧目录；恢复失败也返回原始替换错误并提示备份位置。
-		if restoreErr := os.Rename(backupDir, dest); restoreErr != nil {
-			return fmt.Errorf("替换失败且恢复旧目录失败（备份保留在 %s）：%w", backupDir, err)
-		}
-		return err
+		return zero, rollbackPluginSwap(dest, tempDir, backupDir, err)
+	}
+	installed, err := loadManifest(filepath.Join(dest, "plugin.json"))
+	if err != nil {
+		return zero, rollbackPluginSwap(dest, tempDir, backupDir, fmt.Errorf("新插件目录回读失败：%w", err))
+	}
+	if installed.Name != name {
+		return zero, rollbackPluginSwap(
+			dest,
+			tempDir,
+			backupDir,
+			fmt.Errorf("新插件目录清单名称为 %s，预期为 %s", installed.Name, name),
+		)
 	}
 	_ = os.RemoveAll(backupDir)
-	return nil
+	return installed, nil
+}
+
+func rollbackPluginSwap(dest, tempDir, backupDir string, primaryErr error) error {
+	_ = os.RemoveAll(dest)
+	_ = os.RemoveAll(tempDir)
+	if restoreErr := os.Rename(backupDir, dest); restoreErr != nil {
+		return fmt.Errorf("替换失败且恢复旧目录失败（备份保留在 %s）：%w", backupDir, primaryErr)
+	}
+	return primaryErr
+}
+
+// recoverPluginTransactions repairs interrupted updates before discovery.
+// A valid destination wins; otherwise the retained backup is restored.
+func recoverPluginTransactions(pluginsDir string) []error {
+	cleanPluginsDir, err := validatePluginsDir(pluginsDir)
+	if err != nil {
+		return []error{fmt.Errorf("检查插件更新事务失败：%w", err)}
+	}
+	pluginsDir = cleanPluginsDir
+	entries, err := os.ReadDir(pluginsDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return []error{fmt.Errorf("检查插件更新事务失败：%w", err)}
+	}
+
+	var errs []error
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), ".plugin-replace-") {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(pluginsDir, entry.Name())); err != nil {
+			errs = append(errs, fmt.Errorf("清理中断的插件替换目录 %s：%w", entry.Name(), err))
+		}
+	}
+
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), ".plugin-backup-") {
+			continue
+		}
+		backupDir := filepath.Join(pluginsDir, entry.Name())
+		backupManifest, err := LoadManifest(filepath.Join(backupDir, "plugin.json"))
+		if err != nil {
+			entries, readErr := os.ReadDir(backupDir)
+			if readErr == nil && len(entries) == 0 {
+				if removeErr := os.RemoveAll(backupDir); removeErr != nil {
+					errs = append(errs, fmt.Errorf("清理空插件备份目录 %s：%w", entry.Name(), removeErr))
+				}
+				continue
+			}
+			errs = append(errs, fmt.Errorf("备份目录 %s 无法读取清单，已保留：%w", entry.Name(), err))
+			continue
+		}
+		dest := filepath.Join(pluginsDir, backupManifest.Name)
+		if _, statErr := os.Stat(dest); statErr == nil {
+			current, loadErr := LoadManifest(filepath.Join(dest, "plugin.json"))
+			if loadErr == nil && current.Name == backupManifest.Name {
+				if removeErr := os.RemoveAll(backupDir); removeErr != nil {
+					errs = append(errs, fmt.Errorf("清理已完成的插件更新备份 %s：%w", entry.Name(), removeErr))
+				}
+				continue
+			}
+			if removeErr := os.RemoveAll(dest); removeErr != nil {
+				errs = append(errs, fmt.Errorf("恢复插件 %s 前清理无效目录失败：%w", backupManifest.Name, removeErr))
+				continue
+			}
+		} else if !os.IsNotExist(statErr) {
+			errs = append(errs, fmt.Errorf("检查插件 %s 目标目录失败：%w", backupManifest.Name, statErr))
+			continue
+		}
+		if err := os.Rename(backupDir, dest); err != nil {
+			errs = append(errs, fmt.Errorf("恢复插件 %s 的旧目录失败（备份保留在 %s）：%w", backupManifest.Name, backupDir, err))
+		}
+	}
+	return errs
 }

@@ -990,6 +990,7 @@ tr:focus-visible {
 
 .field input,
 .field textarea,
+.field select,
 .config-field > input,
 .config-field > select,
 .scan-control input,
@@ -1003,6 +1004,7 @@ tr:focus-visible {
 }
 
 .field input,
+.field select,
 .config-field > input,
 .config-field > select,
 .scan-control input,
@@ -2225,6 +2227,39 @@ tr:focus-visible {
   padding: 20px 18px 14px;
 }
 
+.simulator-fields {
+  display: grid;
+  gap: 18px;
+  padding: 20px 18px 14px;
+}
+
+.simulator-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 18px;
+}
+
+.simulator-field-grid.single-row {
+  grid-template-columns: minmax(220px, 340px);
+}
+
+.simulator-event-field textarea {
+  width: 100%;
+}
+
+.simulator-identity {
+  display: grid;
+  grid-template-columns: auto minmax(140px, 0.45fr) minmax(200px, 1fr);
+  align-items: end;
+  gap: 14px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.simulator-identity > .target-list-label {
+  align-self: center;
+}
+
 .target-list {
   display: flex;
   min-height: 50px;
@@ -2420,6 +2455,11 @@ tr:focus-visible {
   line-height: 1.65;
 }
 
+.action-input-field {
+  grid-column: 1 / -1;
+  margin-top: 2px;
+}
+
 .close-dialog {
   width: min(540px, 100%);
 }
@@ -2492,6 +2532,14 @@ tr:focus-visible {
 
   .form-grid {
     grid-template-columns: minmax(260px, 1fr) minmax(250px, 0.9fr);
+  }
+
+  .simulator-identity {
+    grid-template-columns: minmax(140px, 0.55fr) minmax(180px, 1fr);
+  }
+
+  .simulator-identity > .target-list-label {
+    grid-column: 1 / -1;
   }
 
   .status-grid {

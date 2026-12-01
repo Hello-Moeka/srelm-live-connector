@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -42,7 +43,15 @@ func (a *App) dispatchEventToPlugins(event events.Event) ([]string, []pluginDisp
 	targets := make([]string, 0, len(targetsToSend))
 	failures := make([]pluginDispatchFailure, 0)
 	for _, target := range targetsToSend {
-		if err := target.running.SendEvent(event); err != nil {
+		onError := func(err error) {
+			a.appendLog(fmt.Sprintf(
+				"直播事件 %s 异步分发失败：%s（%s）",
+				event.ID,
+				target.name,
+				dispatchErrorCategory(err),
+			))
+		}
+		if err := target.running.EnqueueEventWithHandler(event, onError); err != nil {
 			failures = append(failures, pluginDispatchFailure{
 				plugin:   target.name,
 				category: dispatchErrorCategory(err),
@@ -160,13 +169,23 @@ func (a *App) dispatchLiveEvent(generation uint64, event events.Event) {
 }
 
 func dispatchErrorCategory(err error) string {
-	message := strings.ToLower(err.Error())
 	switch {
-	case strings.Contains(message, "停止") || strings.Contains(message, "closed"):
+	case errors.Is(err, plugin.ErrQueueFull):
+		return "queue_full"
+	case errors.Is(err, plugin.ErrWriteTimeout):
+		return "write_timeout"
+	case errors.Is(err, plugin.ErrPluginStopped):
 		return "plugin_stopped"
-	case strings.Contains(message, "崩溃") || strings.Contains(message, "crashed"):
+	case errors.Is(err, plugin.ErrPluginCrashed):
 		return "plugin_crashed"
 	default:
+		message := strings.ToLower(err.Error())
+		if strings.Contains(message, "停止") || strings.Contains(message, "closed") {
+			return "plugin_stopped"
+		}
+		if strings.Contains(message, "崩溃") || strings.Contains(message, "crashed") {
+			return "plugin_crashed"
+		}
 		return "write_failed"
 	}
 }

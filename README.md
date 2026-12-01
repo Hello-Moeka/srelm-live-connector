@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Hello-Moeka/srelm-live-connector/releases/latest"><img alt="Release v1.2.4" src="https://img.shields.io/badge/release-v1.2.4-2ec4b6?style=flat-square"></a>
+  <a href="https://github.com/Hello-Moeka/srelm-live-connector/releases/latest"><img alt="Release v1.2.8" src="https://img.shields.io/badge/release-v1.2.8-2ec4b6?style=flat-square"></a>
   <a href="LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-2ec4b6?style=flat-square"></a>
   <img alt="Go 1.26.5" src="https://img.shields.io/badge/Go-1.26.5-00ADD8?style=flat-square&logo=go&logoColor=white">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows11&logoColor=white">
@@ -31,7 +31,7 @@
   <img src="./assets/readme/app-main.png" width="100%" alt="SrelmB站玩法连接器直播连接页，包含扫码登录、直播间配置和插件运行状态">
 </p>
 
-底座只处理直播接入、事件标准化、插件生命周期和本地运行数据。插件拥有自己的配置页、规则页和业务状态，单个插件异常不会阻塞直播事件分发。
+底座只处理直播接入、事件标准化、插件生命周期和本地运行数据。插件拥有自己的配置页、规则页和业务状态；每个插件使用独立进程、写入队列和异步事件分发队列，慢插件不会阻塞其他插件接收事件。
 
 <details>
 <summary><strong>查看插件管理页面</strong></summary>
@@ -47,11 +47,11 @@
 
 | 发布包 | 适合场景 | 内容 |
 | --- | --- | --- |
-| `bundle` | 第一次安装，开箱即用 | 底座 `v1.2.4` + `Srelm锁链整蛊 v1.1.2` |
-| `base` | 只使用底座或自研插件 | 底座 `v1.2.4`，不含锁链插件 |
-| `plugin` | 已有底座，安装或更新插件 | `Srelm锁链整蛊 v1.1.2` 独立 ZIP |
+| `bundle` | 第一次安装，开箱即用 | 底座 `v1.2.8` + `Srelm锁链整蛊 v1.1.5` |
+| `base` | 只使用底座或自研插件 | 底座 `v1.2.8`，不含锁链插件 |
+| `plugin` | 已有底座，安装或更新插件 | `Srelm锁链整蛊 v1.1.5` 独立 ZIP |
 
-压缩包解压后请保留完整目录。程序是便携模式，配置、登录会话、日志和插件数据都会保存在主程序所在目录。
+压缩包解压后请保留完整目录。程序是便携模式，配置、登录会话和插件数据都会保存在主程序所在目录。运行日志当前只保存在本次进程内，退出程序后不会保留。
 
 ## 它解决什么
 
@@ -62,7 +62,7 @@
 | 插件宿主 | 扫描、导入、启用、启动、停止、更新、卸载和独立插件页 |
 | 可编排规则 | UID 过滤、条件匹配、顺序执行、草稿、应用和单项模拟 |
 | 运行保障 | 独立写入队列、容量与延迟统计、心跳、失联隔离、Windows Job Object 进程树回收 |
-| 桌面体验 | 单实例、系统托盘、关闭确认、浅色工作台和高密度状态信息 |
+| 桌面体验 | 按程序目录隔离的单实例、系统托盘、关闭确认、浅色工作台和高密度状态信息 |
 
 ## 事件如何流动
 
@@ -72,7 +72,7 @@
 
 1. 底座登录 B 站并接收直播事件。
 2. 原始数据被转换为稳定、精简的事件信封，登录 Cookie 与认证 token 不进入插件事件。
-3. 每个插件使用自己的异步写入队列，慢插件不会阻塞其他插件。
+3. 每个插件使用自己的异步有界写入队列和事件分发队列；单个慢插件不会阻塞其他插件接收事件。
 4. 插件根据事件规则更新状态，并输出全屏覆盖、窗口跟随或 OBS 浏览器源。
 
 ## 快速开始
@@ -94,9 +94,11 @@
 
 使用 `bundle` 时，插件已经预装并启用。进入“插件”页启动 `Srelm锁链整蛊`，再点击“进入插件”调整锁定形态、按键、窗口目标和事件规则。
 
-使用 `base` 时，在“插件 → 导入 ZIP”选择 `srelm-chain-prank-v1.1.2-plugin.zip`。新导入插件默认停用，需要手动启用和启动。
+使用 `base` 时，在“插件 → 导入 ZIP”选择 `srelm-chain-prank-v1.1.5-plugin.zip`。新导入插件默认停用，需要手动启用和启动。
 
-> 没有连接真实直播间时，可以使用“事件演练”发送模拟事件；模拟事件不会访问 B 站。
+已有底座更新插件时，先在插件列表中选中已安装的 `Srelm锁链整蛊`，再点击“更新 ZIP”。更新包必须使用相同 `name`，且版本必须是更高的 `x.y.z`；同版本和降级会被拒绝。更新会停止插件，保留现有启用状态和 `plugin-data/<name>` 数据，完成后需要手动重新启动。
+
+> 没有连接真实直播间时，可以使用“模拟触发”发送模拟事件；模拟事件不会访问 B 站。
 
 ## Srelm锁链整蛊
 
@@ -108,7 +110,7 @@
 - 减数键和急停键通过实际按键录制，不要求手工输入键名。
 - 发布版默认不带触发规则；规则由主播或维护者显式创建、校验并应用。
 
-插件安装、配置和隐私说明见 [`plugins/srelm-chain/README.md`](./plugins/srelm-chain/README.md)。
+插件安装、配置和隐私说明见 [`docs/SRELM-CHAIN-PRANK.md`](./docs/SRELM-CHAIN-PRANK.md)。
 
 ## 插件开发
 
@@ -128,6 +130,11 @@
 - [事件信封 Schema](./contracts/event.schema.json)
 - [B 站事件映射](./docs/EVENT-MAPPING.md)
 - [可视化事件规则](./docs/EVENT-RULES.md)
+- [插件开发文档索引](./docs/PLUGINS.md)
+- [插件开发规范](./docs/PLUGIN-DEVELOPMENT-SPEC.md)
+- [插件开发指南](./docs/PLUGIN-DEVELOPMENT-GUIDE.md)
+- [插件验收清单](./docs/PLUGIN-ACCEPTANCE-CHECKLIST.md)
+- [最小可运行示例](./docs/examples/minimal-plugin/README.md)
 
 ## 本地构建
 
@@ -140,17 +147,17 @@ npm ci
 npm run build
 Set-Location ../..
 
-powershell -ExecutionPolicy Bypass -File scripts/build-app.ps1 -Version 1.2.4
-go build -trimpath -o "plugins/srelm-chain/Srelm锁链整蛊.exe" "./plugins/srelm-chain"
-powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1 -Version 1.2.4
+powershell -ExecutionPolicy Bypass -File scripts/build-app.ps1 -Version 1.2.8
+powershell -ExecutionPolicy Bypass -File scripts/build-plugin.ps1
+powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1 -Version 1.2.8
 ```
 
 `package-release.ps1` 会生成以下三个发布包，并验证版本、ZIP 根目录、必要文件和敏感运行数据：
 
 ```text
-dist/srelm-live-connector-v1.2.4-base.zip
-dist/srelm-chain-prank-v1.1.2-plugin.zip
-dist/srelm-live-connector-v1.2.4-bundle.zip
+dist/srelm-live-connector-v1.2.8-base.zip
+dist/srelm-chain-prank-v1.1.5-plugin.zip
+dist/srelm-live-connector-v1.2.8-bundle.zip
 dist/SHA256SUMS.txt
 ```
 
@@ -162,7 +169,7 @@ dist/SHA256SUMS.txt
 - 恶意插件理论上仍可能尝试读取当前用户可访问的本地数据，因此只应安装来源可信的插件。
 - 浏览器源地址包含随机访问 token，不要公开转发带 token 的完整 URL。
 
-安全边界与残余风险详见 [`docs/EVENT-RULES.md`](./docs/EVENT-RULES.md) 和 `.planning/phases/03-live/03-REVIEW.md`。
+安全边界与残余风险详见[插件开发规范的安全要求](./docs/PLUGIN-DEVELOPMENT-SPEC.md#9-安全要求)和[进程协议的数据目录说明](./contracts/protocol.md#运行环境与数据目录)。
 
 ## 当前验收范围
 
@@ -186,4 +193,4 @@ scripts/               构建与三版本发布脚本
 
 ## 许可证
 
-本项目采用 [`AGPL-3.0-only`](./LICENSE)。第三方依赖和字体继续遵循各自许可证；前端内置字体许可见 [`OFL.txt`](./cmd/gui-wails/frontend/src/assets/fonts/OFL.txt)。
+本项目采用 [`AGPL-3.0-only`](./LICENSE)。第三方依赖和字体继续遵循各自许可证；前端内置字体许可见 [`OFL.txt`](./OFL.txt)。

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
 	"lockchain-base/internal/config"
@@ -234,5 +235,166 @@ func TestResolveCloseActionRejectsUnknownOption(t *testing.T) {
 	}
 	if app.closePrompt.Load() {
 		t.Fatal("close prompt should be reset")
+	}
+}
+
+func TestRequirePluginDialogSelectionReturnsCancellationError(t *testing.T) {
+	if err := requirePluginDialogSelection("更新", "ZIP", ""); err == nil {
+		t.Fatal("empty selection should return an error")
+	}
+	if err := requirePluginDialogSelection("更新", "ZIP", filepath.Join(t.TempDir(), "plugin.zip")); err != nil {
+		t.Fatalf("non-empty selection should be accepted: %v", err)
+	}
+}
+
+func TestSaveLiveConnectionRollsBackMemoryOnSaveFailure(t *testing.T) {
+	dir := t.TempDir()
+	app := &App{
+		cfgPath:          filepath.Join(dir, "config.json"),
+		cfg:              config.Default(),
+		manifests:        map[string]plugin.Manifest{},
+		runnings:         map[string]*plugin.Running{},
+		lastError:        map[string]string{},
+		states:           map[string]map[string]any{},
+		configBroken:     true,
+		configBackupPath: filepath.Join(dir, "config.corrupt.json"),
+	}
+	app.cfg.Live.Room = "100"
+	app.cfg.Live.Enabled = false
+
+	if _, err := app.SaveLiveConnection("200", true); err == nil {
+		t.Fatal("save should fail while config protection is active")
+	}
+	if app.cfg.Live.Room != "100" || app.cfg.Live.Enabled {
+		t.Fatalf("memory config changed after failed save: %+v", app.cfg.Live)
+	}
+}
+
+func TestRefreshPluginsReturnsDiscoveryErrorAndStopsOrphan(t *testing.T) {
+	root := t.TempDir()
+	brokenDir := filepath.Join(root, "plugins", "broken")
+	if err := os.MkdirAll(brokenDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(brokenDir, "plugin.json"), []byte("{invalid"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	app := &App{
+		baseDir:   root,
+		cfg:       config.Default(),
+		manifests: map[string]plugin.Manifest{"broken": {Name: "broken"}},
+		runnings:  map[string]*plugin.Running{"broken": {}},
+		lastError: map[string]string{},
+		states:    map[string]map[string]any{"broken": {}},
+	}
+	if _, err := app.RefreshPlugins(); err == nil {
+		t.Fatal("refresh should return the broken manifest error")
+	}
+	if _, exists := app.runnings["broken"]; exists {
+		t.Fatal("orphaned running plugin should be stopped")
+	}
+	if _, exists := app.manifests["broken"]; exists {
+		t.Fatal("invalid manifest should not remain discoverable")
+	}
+}
+
+func TestConcurrentConfigUpdatesPreserveBothFields(t *testing.T) {
+	dir := t.TempDir()
+	app := &App{
+		cfgPath: filepath.Join(dir, "config.json"),
+		cfg:     config.Default(),
+	}
+
+	var wait sync.WaitGroup
+	wait.Add(2)
+	go func() {
+		defer wait.Done()
+		if err := app.updateAppConfig(func(next *config.Config) error {
+			next.Live.Room = "123"
+			next.Live.Enabled = true
+			return nil
+		}); err != nil {
+			t.Errorf("save live config: %v", err)
+		}
+	}()
+	go func() {
+		defer wait.Done()
+		if err := app.updateAppConfig(func(next *config.Config) error {
+			next.Enabled["demo"] = true
+			return nil
+		}); err != nil {
+			t.Errorf("save enabled state: %v", err)
+		}
+	}()
+	wait.Wait()
+
+	loaded, err := config.Load(app.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Live.Room != "123" || !loaded.Live.Enabled || !loaded.Enabled["demo"] {
+		t.Fatalf("concurrent update lost data: %+v", loaded)
+	}
+}
+
+func TestConcurrentPluginConfigSavesPreserveBothFields(t *testing.T) {
+	root := t.TempDir()
+	manifest := plugin.Manifest{
+		Name: "demo",
+		ConfigSchema: map[string]any{
+			"properties": map[string]any{
+				"first":  map[string]any{"type": "string", "default": ""},
+				"second": map[string]any{"type": "string", "default": ""},
+			},
+		},
+	}
+	app := &App{
+		baseDir:   root,
+		dataDir:   root,
+		cfg:       config.Default(),
+		manifests: map[string]plugin.Manifest{"demo": manifest},
+		runnings:  map[string]*plugin.Running{"demo": {}},
+		lastError: map[string]string{},
+		states:    map[string]map[string]any{"demo": {}},
+	}
+
+	var wait sync.WaitGroup
+	wait.Add(2)
+	go func() {
+		defer wait.Done()
+		if _, err := app.SavePluginConfig("demo", map[string]any{"first": "one"}); err != nil {
+			t.Errorf("save first field: %v", err)
+		}
+	}()
+	go func() {
+		defer wait.Done()
+		if _, err := app.SavePluginConfig("demo", map[string]any{"second": "two"}); err != nil {
+			t.Errorf("save second field: %v", err)
+		}
+	}()
+	wait.Wait()
+
+	values, err := loadPluginConfigAt(manifest, app.pluginDataDir("demo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values["first"] != "one" || values["second"] != "two" {
+		t.Fatalf("concurrent plugin config lost data: %+v", values)
+	}
+}
+
+func TestStalePluginInstanceCannotOverwriteState(t *testing.T) {
+	app := &App{
+		pluginInstances: map[string]uint64{"demo": 2},
+		states:          map[string]map[string]any{"demo": {}},
+	}
+	app.onPluginActionForInstance("demo", 1, "old-state", []byte(`{"count":1}`))
+	if len(app.states["demo"]) != 0 {
+		t.Fatalf("stale plugin state was accepted: %+v", app.states["demo"])
+	}
+	app.onPluginActionForInstance("demo", 2, "new-state", []byte(`{"count":7}`))
+	if app.states["demo"]["count"] != float64(7) {
+		t.Fatalf("current plugin state was not accepted: %+v", app.states["demo"])
 	}
 }

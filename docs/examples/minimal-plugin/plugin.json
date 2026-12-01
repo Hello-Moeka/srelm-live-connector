@@ -1,0 +1,55 @@
+{
+  "name": "minimal-plugin",
+  "displayName": "Minimal Plugin",
+  "version": "0.1.0",
+  "pluginApiVersion": 1,
+  "eventSchemaVersion": 1,
+  "entry": {
+    "command": ["minimal-plugin.exe"]
+  },
+  "subscribe": ["danmu", "gift"],
+  "permissions": {},
+  "configSchema": {
+    "type": "object",
+    "required": ["step"],
+    "properties": {
+      "step": {
+        "type": "integer",
+        "title": "Step",
+        "description": "How much to add for each matching event.",
+        "default": 1,
+        "minimum": 1,
+        "maximum": 100,
+        "x-order": 10
+      },
+      "announce": {
+        "type": "boolean",
+        "title": "Log events",
+        "description": "Write a structured log line when an event is handled.",
+        "default": true,
+        "x-order": 20
+      }
+    }
+  },
+  "configReloadCommand": "reload-config",
+  "actions": [
+    {
+      "id": "add",
+      "label": "Add step"
+    },
+    {
+      "id": "reset",
+      "label": "Reset",
+      "description": "Set the current count back to zero.",
+      "confirm": true
+    }
+  ],
+  "status": {
+    "fields": [
+      {"key": "count", "label": "Current count"}
+    ]
+  },
+  "lifecycle": {
+    "uninstallCleanup": []
+  }
+}

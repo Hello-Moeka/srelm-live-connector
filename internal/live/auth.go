@@ -34,6 +34,11 @@ const (
 	maxAuthResponse = 1 << 20
 )
 
+var (
+	errAuthSessionInvalid = errors.New("B站登录会话已失效")
+	errAuthTemporary      = errors.New("B站登录服务暂时不可用")
+)
+
 type AuthView struct {
 	Phase     QrLoginPhase `json:"phase"`
 	QrImage   string       `json:"qrImage"`
@@ -190,30 +195,42 @@ func NewAuthManager(options AuthOptions) (*AuthManager, error) {
 }
 
 func (a *AuthManager) Restore(ctx context.Context) AuthView {
+	a.mu.Lock()
+	a.generation++
+	generation := a.generation
+	a.mu.Unlock()
+
 	session, err := a.store.Load()
 	if err != nil {
-		if !errors.Is(err, ErrSessionNotFound) {
-			if quarantiner, ok := a.store.(interface {
-				QuarantineCorrupt() (string, error)
-			}); ok {
-				_, _ = quarantiner.QuarantineCorrupt()
-			} else {
-				_ = a.store.Delete()
-			}
+		if errors.Is(err, ErrSessionNotFound) {
+			return a.restoreEnvironment(ctx, generation)
 		}
-		return a.restoreEnvironment(ctx)
+		if !a.handleCorruptSession(generation) {
+			return a.AuthStatus()
+		}
+		return a.restoreEnvironment(ctx, generation)
 	}
 	if len(session.Cookies) == 0 {
-		_ = a.store.Delete()
-		return a.restoreEnvironment(ctx)
+		if a.deleteSessionIfCurrent(generation) {
+			return a.restoreEnvironment(ctx, generation)
+		}
+		return a.AuthStatus()
 	}
 
-	a.jar.Reset()
-	setSessionCookies(a.jar, session.Cookies)
-	nav, err := a.fetchNav(ctx)
+	if !a.populateSessionCookies(generation, session.Cookies) {
+		return a.AuthStatus()
+	}
+	nav, err := a.fetchNav(ctx, generation)
+	if !a.isGeneration(generation) {
+		return a.AuthStatus()
+	}
 	if err == nil && nav.IsLogin {
 		a.mu.Lock()
-		a.generation++
+		if generation != a.generation {
+			view := a.viewLocked()
+			a.mu.Unlock()
+			return view
+		}
 		a.phase = QrPhaseSuccess
 		a.message = "会话已恢复"
 		a.uname = safeText(nav.Uname, 80)
@@ -229,29 +246,47 @@ func (a *AuthManager) Restore(ctx context.Context) AuthView {
 		return view
 	}
 
-	_ = a.store.Delete()
-	a.jar.Reset()
+	if errors.Is(err, errAuthSessionInvalid) || (err == nil && !nav.IsLogin) {
+		if !a.invalidateSession(generation) {
+			return a.AuthStatus()
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if generation != a.generation {
+			return a.viewLocked()
+		}
+		a.phase = QrPhaseExpired
+		a.message = "登录会话已失效，请重新扫码登录"
+		a.uname = ""
+		a.uid = 0
+		a.source = ""
+		a.nav = NavData{}
+		a.pollKey = ""
+		a.pollCount = 0
+		a.qrImage = ""
+		a.expiresAt = time.Time{}
+		return a.viewLocked()
+	}
+
 	a.mu.Lock()
-	a.generation++
-	a.phase = QrPhaseExpired
-	a.message = "登录会话已失效，请重新扫码登录"
-	a.uname = ""
-	a.uid = 0
-	a.source = ""
-	a.nav = NavData{}
+	defer a.mu.Unlock()
+	if generation != a.generation {
+		return a.viewLocked()
+	}
+	a.phase = QrPhaseError
+	a.message = "登录会话暂时无法校验，请检查网络后重试"
 	a.pollKey = ""
 	a.pollCount = 0
 	a.qrImage = ""
 	a.expiresAt = time.Time{}
-	view := a.viewLocked()
-	a.mu.Unlock()
-	return view
+	return a.viewLocked()
 }
 
 func (a *AuthManager) StartQrLogin(ctx context.Context) (AuthView, error) {
 	a.mu.Lock()
 	a.generation++
 	generation := a.generation
+	a.jar.Reset()
 	a.phase = QrPhaseIdle
 	a.qrImage = ""
 	a.message = "正在生成二维码"
@@ -270,7 +305,7 @@ func (a *AuthManager) StartQrLogin(ctx context.Context) (AuthView, error) {
 	}
 	req.Header.Set("User-Agent", browserUserAgent())
 	req.Header.Set("Referer", "https://www.bilibili.com/")
-	resp, err := a.client.Do(req)
+	resp, err := a.clientFor(generation).Do(req)
 	if err != nil {
 		return a.fail(generation, "二维码生成失败，请检查网络")
 	}
@@ -340,7 +375,7 @@ func (a *AuthManager) PollQrLogin(ctx context.Context) (AuthView, error) {
 	}
 	req.Header.Set("User-Agent", browserUserAgent())
 	req.Header.Set("Referer", "https://www.bilibili.com/")
-	resp, err := a.client.Do(req)
+	resp, err := a.clientFor(generation).Do(req)
 	if err != nil {
 		return a.fail(generation, "二维码状态查询失败，请检查网络")
 	}
@@ -365,7 +400,9 @@ func (a *AuthManager) PollQrLogin(ctx context.Context) (AuthView, error) {
 		return a.updatePoll(generation, QrPhaseExpired, "二维码已过期，请重新生成", true)
 	case 0:
 		if payload.Data.URL != "" {
-			setCookiesFromLoginURL(a.jar, payload.Data.URL)
+			if !a.setLoginCookies(generation, payload.Data.URL) {
+				return a.AuthStatus(), nil
+			}
 		}
 		return a.completeLogin(ctx, generation)
 	default:
@@ -393,6 +430,8 @@ func (a *AuthManager) NavData() NavData {
 func (a *AuthManager) CookiesForURLs(urls []string) []*http.Cookie {
 	var cookies []*http.Cookie
 	seen := map[string]bool{}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	for _, raw := range urls {
 		parsed, err := url.Parse(raw)
 		if err != nil {
@@ -424,18 +463,22 @@ func (a *AuthManager) Logout() (AuthView, error) {
 	a.source = ""
 	a.nav = NavData{}
 	view := a.viewLocked()
+	a.jar.Reset()
+	err := a.store.Delete()
 	a.mu.Unlock()
 
-	a.jar.Reset()
-	if err := a.store.Delete(); err != nil {
+	if err != nil {
 		return view, fmt.Errorf("登录状态已清除，但本地会话删除失败")
 	}
 	return view, nil
 }
 
 func (a *AuthManager) completeLogin(ctx context.Context, generation uint64) (AuthView, error) {
-	nav, err := a.fetchNav(ctx)
+	nav, err := a.fetchNav(ctx, generation)
 	if err != nil || !nav.IsLogin {
+		if errors.Is(err, errAuthTemporary) {
+			return a.updatePoll(generation, QrPhaseError, "登录确认暂时失败，请检查网络后重试", false)
+		}
 		return a.updatePoll(generation, QrPhaseError, "登录确认未通过，请重新扫码", true)
 	}
 	if !a.isGeneration(generation) {
@@ -445,19 +488,19 @@ func (a *AuthManager) completeLogin(ctx context.Context, generation uint64) (Aut
 	now := a.now().UTC()
 	session := StoredSession{
 		Version:         1,
-		Cookies:         collectSessionCookies(a.jar),
 		Uname:           safeText(nav.Uname, 80),
 		UID:             nav.UID,
 		LoggedInAt:      now.Format(time.RFC3339),
 		LastValidatedAt: now.Format(time.RFC3339),
 	}
-	saveErr := a.store.Save(session)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if generation != a.generation {
 		return a.viewLocked(), nil
 	}
+	session.Cookies = collectSessionCookies(a.jar)
+	saveErr := a.store.Save(session)
 	a.phase = QrPhaseSuccess
 	a.message = "登录成功"
 	if saveErr != nil {
@@ -474,27 +517,36 @@ func (a *AuthManager) completeLogin(ctx context.Context, generation uint64) (Aut
 	return a.viewLocked(), nil
 }
 
-func (a *AuthManager) fetchNav(ctx context.Context) (NavData, error) {
+func (a *AuthManager) fetchNav(ctx context.Context, generation uint64) (NavData, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.endpoints.Nav, nil)
 	if err != nil {
-		return NavData{}, err
+		return NavData{}, fmt.Errorf("%w: %v", errAuthTemporary, err)
 	}
 	req.Header.Set("User-Agent", browserUserAgent())
 	req.Header.Set("Referer", "https://www.bilibili.com/")
-	resp, err := a.client.Do(req)
+	resp, err := a.clientFor(generation).Do(req)
 	if err != nil {
-		return NavData{}, err
+		return NavData{}, fmt.Errorf("%w: %v", errAuthTemporary, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return NavData{}, fmt.Errorf("nav status %d", resp.StatusCode)
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return NavData{}, fmt.Errorf("%w: nav status %d", errAuthSessionInvalid, resp.StatusCode)
+		}
+		return NavData{}, fmt.Errorf("%w: nav status %d", errAuthTemporary, resp.StatusCode)
 	}
 	var payload navResponse
 	if err := decodeLimitedJSON(resp.Body, &payload); err != nil {
-		return NavData{}, err
+		return NavData{}, fmt.Errorf("%w: %v", errAuthTemporary, err)
 	}
-	if payload.Code != 0 || !payload.Data.IsLogin || payload.Data.Mid <= 0 {
-		return NavData{}, errors.New("not logged in")
+	if payload.Code == -101 || (payload.Code == 0 && !payload.Data.IsLogin) {
+		return NavData{}, errAuthSessionInvalid
+	}
+	if payload.Code != 0 {
+		return NavData{}, fmt.Errorf("%w: nav code %d", errAuthTemporary, payload.Code)
+	}
+	if !payload.Data.IsLogin || payload.Data.Mid <= 0 {
+		return NavData{}, errAuthSessionInvalid
 	}
 	return NavData{
 		IsLogin: true,
@@ -505,37 +557,57 @@ func (a *AuthManager) fetchNav(ctx context.Context) (NavData, error) {
 	}, nil
 }
 
-func (a *AuthManager) restoreEnvironment(ctx context.Context) AuthView {
+func (a *AuthManager) restoreEnvironment(ctx context.Context, generation uint64) AuthView {
 	sessdata := strings.TrimSpace(a.getenv("BILI_SESSDATA"))
 	if sessdata == "" {
 		a.mu.Lock()
+		defer a.mu.Unlock()
+		if generation != a.generation {
+			return a.viewLocked()
+		}
 		a.phase = QrPhaseIdle
 		a.message = "尚未登录"
 		a.source = ""
+		a.uname = ""
+		a.uid = 0
+		a.nav = NavData{}
+		return a.viewLocked()
+	}
+
+	a.mu.Lock()
+	if generation != a.generation {
 		view := a.viewLocked()
 		a.mu.Unlock()
 		return view
 	}
-
 	a.jar.Reset()
 	setCookieForHost(a.jar, "api.bilibili.com", "SESSDATA", sessdata)
 	setCookieForHost(a.jar, "live.bilibili.com", "SESSDATA", sessdata)
 	if navURL, err := url.Parse(a.endpoints.Nav); err == nil && navURL.Hostname() != "" {
 		setCookieForHost(a.jar, navURL.Hostname(), "SESSDATA", sessdata)
 	}
-	nav, err := a.fetchNav(ctx)
+	a.mu.Unlock()
+
+	nav, err := a.fetchNav(ctx, generation)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.generation++
+	if generation != a.generation {
+		return a.viewLocked()
+	}
 	a.qrImage = ""
 	a.pollKey = ""
 	a.pollCount = 0
 	a.expiresAt = time.Time{}
 	if err != nil || !nav.IsLogin {
-		a.jar.Reset()
-		a.phase = QrPhaseExpired
-		a.message = "环境变量中的 B站会话无效"
+		if errors.Is(err, errAuthSessionInvalid) || (err == nil && !nav.IsLogin) {
+			a.jar.Reset()
+			a.phase = QrPhaseExpired
+			a.message = "环境变量中的 B站会话无效"
+		} else {
+			a.phase = QrPhaseError
+			a.message = "环境变量中的 B站会话暂时无法校验，请检查网络后重试"
+		}
 		a.uname = ""
 		a.uid = 0
 		a.source = "environment"
@@ -549,6 +621,70 @@ func (a *AuthManager) restoreEnvironment(ctx context.Context) AuthView {
 	a.source = "environment"
 	a.nav = nav
 	return a.viewLocked()
+}
+
+func (a *AuthManager) populateSessionCookies(generation uint64, cookies []SessionCookie) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if generation != a.generation {
+		return false
+	}
+	a.jar.Reset()
+	setSessionCookies(a.jar, cookies)
+	return true
+}
+
+func (a *AuthManager) deleteSessionIfCurrent(generation uint64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if generation != a.generation {
+		return false
+	}
+	_ = a.store.Delete()
+	return true
+}
+
+func (a *AuthManager) handleCorruptSession(generation uint64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if generation != a.generation {
+		return false
+	}
+	if quarantiner, ok := a.store.(interface {
+		QuarantineCorrupt() (string, error)
+	}); ok {
+		_, _ = quarantiner.QuarantineCorrupt()
+	} else {
+		_ = a.store.Delete()
+	}
+	return true
+}
+
+func (a *AuthManager) invalidateSession(generation uint64) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if generation != a.generation {
+		return false
+	}
+	a.jar.Reset()
+	_ = a.store.Delete()
+	return true
+}
+
+func (a *AuthManager) setLoginCookies(generation uint64, rawURL string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if generation != a.generation {
+		return false
+	}
+	setCookiesFromLoginURL(a.jar, rawURL)
+	return true
+}
+
+func (a *AuthManager) clientFor(generation uint64) *http.Client {
+	client := *a.client
+	client.Jar = generationJar{manager: a, generation: generation}
+	return &client
 }
 
 func (a *AuthManager) updatePoll(
@@ -612,6 +748,31 @@ func (a *AuthManager) isGeneration(generation uint64) bool {
 type resettableJar struct {
 	mu  sync.RWMutex
 	jar http.CookieJar
+}
+
+// generationJar prevents a response from an obsolete login operation from
+// writing cookies into the live jar after logout or a newer QR login starts.
+type generationJar struct {
+	manager    *AuthManager
+	generation uint64
+}
+
+func (j generationJar) Cookies(u *url.URL) []*http.Cookie {
+	j.manager.mu.RLock()
+	defer j.manager.mu.RUnlock()
+	if j.generation != j.manager.generation {
+		return nil
+	}
+	return j.manager.jar.Cookies(u)
+}
+
+func (j generationJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
+	j.manager.mu.Lock()
+	defer j.manager.mu.Unlock()
+	if j.generation != j.manager.generation {
+		return
+	}
+	j.manager.jar.SetCookies(u, cookies)
 }
 
 func (j *resettableJar) Cookies(u *url.URL) []*http.Cookie {

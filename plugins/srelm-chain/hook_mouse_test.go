@@ -48,3 +48,31 @@ func TestMouseProcPassesThroughWhenRoundIdle(t *testing.T) {
 		t.Fatal("idle round must not swallow mouse input")
 	}
 }
+
+func TestMouseProcSwallowsHeldReleaseWhenRoundIdle(t *testing.T) {
+	wasOn := hooksOn.Load()
+	wasFullscreen := hookFullscreen.Load()
+	wasUnlock, wasEmergency := vkUnlock.Load(), vkEmergency.Load()
+	defer func() {
+		hooksOn.Store(wasOn)
+		hookFullscreen.Store(wasFullscreen)
+		vkUnlock.Store(wasUnlock)
+		vkEmergency.Store(wasEmergency)
+		mouseUnlockHeld = false
+		mouseEmergencyHeld = false
+	}()
+
+	hooksOn.Store(false)
+	hookFullscreen.Store(true)
+	vkUnlock.Store(VKMouseLeft)
+	vkEmergency.Store(0x7B)
+	mouseUnlockHeld = true
+	mouseEmergencyHeld = false
+
+	if got := mouseProc(0, uintptr(wmLButtonUp), 0); got != 1 {
+		t.Fatal("release of a held bound mouse button must be swallowed")
+	}
+	if mouseUnlockHeld {
+		t.Fatal("held mouse state must clear when the release is swallowed")
+	}
+}

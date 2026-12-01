@@ -20,11 +20,20 @@ type Entry struct {
 	Workdir string   `json:"workdir,omitempty"`
 }
 
-type Action struct {
-	ID          string `json:"id"`
+type ActionInput struct {
+	Type        string `json:"type"`
 	Label       string `json:"label"`
-	Description string `json:"description,omitempty"`
-	Confirm     bool   `json:"confirm,omitempty"`
+	Placeholder string `json:"placeholder,omitempty"`
+	Min         *int64 `json:"min,omitempty"`
+	Max         *int64 `json:"max,omitempty"`
+}
+
+type Action struct {
+	ID          string       `json:"id"`
+	Label       string       `json:"label"`
+	Description string       `json:"description,omitempty"`
+	Confirm     bool         `json:"confirm,omitempty"`
+	Input       *ActionInput `json:"input,omitempty"`
 }
 
 type StatusField struct {
@@ -76,11 +85,31 @@ type Manifest struct {
 }
 
 func LoadManifest(path string) (Manifest, error) {
-	var m Manifest
-	b, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if err != nil {
-		return m, err
+		return Manifest{}, err
 	}
+	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
+		return Manifest{}, err
+	}
+	if info.Size() > maxManifestBytes {
+		return Manifest{}, fmt.Errorf("plugin.json 超过大小上限 %d MB", maxManifestBytes>>20)
+	}
+	b, err := io.ReadAll(io.LimitReader(file, maxManifestBytes+1))
+	if err != nil {
+		return Manifest{}, err
+	}
+	if int64(len(b)) > maxManifestBytes {
+		return Manifest{}, fmt.Errorf("plugin.json 超过大小上限 %d MB", maxManifestBytes>>20)
+	}
+	return parseManifest(b, filepath.Dir(path))
+}
+
+func parseManifest(b []byte, dir string) (Manifest, error) {
+	var m Manifest
 	b = bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF})
 	decoder := json.NewDecoder(bytes.NewReader(b))
 	decoder.DisallowUnknownFields()
@@ -109,6 +138,17 @@ func LoadManifest(path string) (Manifest, error) {
 	for _, action := range m.Actions {
 		if action.ID == "" || action.Label == "" {
 			return m, fmt.Errorf("actions 必须同时包含 id 和 label")
+		}
+		if action.Input != nil {
+			if action.Input.Type != "integer" {
+				return m, fmt.Errorf("actions.%s.input.type 当前只支持 integer", action.ID)
+			}
+			if strings.TrimSpace(action.Input.Label) == "" {
+				return m, fmt.Errorf("actions.%s.input.label 不能为空", action.ID)
+			}
+			if action.Input.Min != nil && action.Input.Max != nil && *action.Input.Min > *action.Input.Max {
+				return m, fmt.Errorf("actions.%s.input.min 不能大于 max", action.ID)
+			}
 		}
 	}
 	for _, file := range m.EditableFiles {
@@ -143,7 +183,7 @@ func LoadManifest(path string) (Manifest, error) {
 			return m, fmt.Errorf("eventRules.defaultRules 非法：%v", errs[0])
 		}
 	}
-	m.Dir = filepath.Dir(path)
+	m.Dir = dir
 	// 入口边界在加载时即做相对性校验：绝对路径与目录逃逸直接拒绝，
 	// 可执行文件存在性由启动路径再校验（导入暂存时文件已就位）。
 	if isAbsoluteLike(m.Entry.Command[0]) {
@@ -171,12 +211,40 @@ func (m Manifest) Label() string {
 }
 
 func validatePluginName(name string) error {
+	if strings.TrimSpace(name) != name {
+		return fmt.Errorf("清单 name 不能包含首尾空白")
+	}
+	if strings.HasSuffix(name, ".") {
+		return fmt.Errorf("清单 name 不能以句点结尾")
+	}
+	if strings.HasPrefix(strings.ToLower(name), ".plugin-") {
+		return fmt.Errorf("清单 name 不能使用 .plugin- 保留前缀")
+	}
+	if strings.EqualFold(name, "plugin-data") {
+		return fmt.Errorf("清单 name 不能使用保留名称 plugin-data")
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("清单 name 不能包含控制字符")
+		}
+	}
 	if name != filepath.Base(name) ||
 		name == "." ||
 		name == ".." ||
 		filepath.IsAbs(name) ||
 		strings.ContainsAny(name, `/\:`) {
 		return fmt.Errorf("清单 name 必须是安全的目录名")
+	}
+	deviceBase := name
+	if index := strings.IndexByte(deviceBase, '.'); index >= 0 {
+		deviceBase = deviceBase[:index]
+	}
+	deviceBase = strings.TrimRight(deviceBase, " .")
+	switch strings.ToUpper(deviceBase) {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return fmt.Errorf("清单 name 不能使用 Windows 保留设备名 %s", deviceBase)
 	}
 	return nil
 }
@@ -191,7 +259,12 @@ func Discover(pluginsDir string, enabled map[string]bool) ([]Manifest, []error) 
 
 func discover(pluginsDir string, enabled map[string]bool, filter bool) ([]Manifest, []error) {
 	var out []Manifest
-	var errs []error
+	cleanPluginsDir, err := validatePluginsDir(pluginsDir)
+	if err != nil {
+		return out, []error{err}
+	}
+	pluginsDir = cleanPluginsDir
+	errs := recoverPluginTransactions(pluginsDir)
 	entries, err := os.ReadDir(pluginsDir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -201,6 +274,9 @@ func discover(pluginsDir string, enabled map[string]bool, filter bool) ([]Manife
 	}
 	for _, e := range entries {
 		if !e.IsDir() {
+			continue
+		}
+		if strings.HasPrefix(e.Name(), ".plugin-") {
 			continue
 		}
 		p := filepath.Join(pluginsDir, e.Name(), "plugin.json")

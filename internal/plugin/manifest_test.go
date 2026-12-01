@@ -62,6 +62,58 @@ func TestLoadManifestRejectsUnsafeName(t *testing.T) {
 	}
 }
 
+func TestValidatePluginNameRejectsWindowsReservedNames(t *testing.T) {
+	for _, name := range []string{
+		"CON",
+		"con.txt",
+		"NUL",
+		"COM1",
+		"lpt9.log",
+		"plugin-data",
+		"PLUGIN-DATA",
+		"trailing.",
+		"trailing ",
+		".plugin-replace-fake",
+		"bad\tname",
+	} {
+		if err := validatePluginName(name); err == nil {
+			t.Fatalf("unsafe plugin name %q was accepted", name)
+		}
+	}
+	for _, name := range []string{"demo", "Srelm锁链整蛊", "_echo-go", "COM10"} {
+		if err := validatePluginName(name); err != nil {
+			t.Fatalf("safe plugin name %q was rejected: %v", name, err)
+		}
+	}
+}
+
+func TestLoadManifestRejectsOversizedFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "plugin.json")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Truncate(maxManifestBytes + 1); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadManifest(path); err == nil || !strings.Contains(err.Error(), "大小上限") {
+		t.Fatalf("oversized manifest error = %v", err)
+	}
+}
+
+func TestDiscoverAllRejectsFilesystemRoot(t *testing.T) {
+	tmp := t.TempDir()
+	root := filepath.VolumeName(tmp) + string(os.PathSeparator)
+	if _, errs := DiscoverAll(root); len(errs) == 0 {
+		t.Fatal("filesystem root should be rejected before recovery or discovery")
+	}
+}
+
 func TestDiscoverSkipsDisabled(t *testing.T) {
 	mans, _ := Discover("../../plugins", map[string]bool{"_echo-go": false, "_echo-py": false, "Srelm锁链整蛊": false})
 	if len(mans) != 0 {
@@ -137,6 +189,61 @@ func TestLoadManifestRequiresCurrentContractVersions(t *testing.T) {
 		}
 		if _, err := LoadManifest(p); err == nil {
 			t.Fatalf("manifest without current contract versions was accepted: %s", manifest)
+		}
+	}
+}
+
+func TestLoadManifestActionInput(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "plugin.json")
+	data := []byte(`{
+		"name":"demo",
+		"version":"1.0.0",
+		"pluginApiVersion":1,
+		"eventSchemaVersion":1,
+		"entry":{"command":["run.exe"]},
+		"actions":[{
+			"id":"set-count",
+			"label":"设置数量",
+			"input":{"type":"integer","label":"剩余次数","min":0,"max":999}
+		}]
+	}`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := LoadManifest(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Actions) != 1 || manifest.Actions[0].Input == nil {
+		t.Fatalf("action input was not loaded: %+v", manifest.Actions)
+	}
+	if *manifest.Actions[0].Input.Min != 0 || *manifest.Actions[0].Input.Max != 999 {
+		t.Fatalf("unexpected action input bounds: %+v", manifest.Actions[0].Input)
+	}
+}
+
+func TestLoadManifestRejectsInvalidActionInput(t *testing.T) {
+	for _, input := range []string{
+		`{"type":"text","label":"数量"}`,
+		`{"type":"integer","label":""}`,
+		`{"type":"integer","label":"数量","min":10,"max":1}`,
+	} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "plugin.json")
+		data := []byte(`{
+			"name":"demo",
+			"version":"1.0.0",
+			"pluginApiVersion":1,
+			"eventSchemaVersion":1,
+			"entry":{"command":["run.exe"]},
+			"actions":[{"id":"set-count","label":"设置数量","input":` + input + `}]
+		}`)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadManifest(path); err == nil {
+			t.Fatalf("invalid action input was accepted: %s", input)
 		}
 	}
 }

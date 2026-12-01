@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"lockchain-base/internal/fsutil"
 )
 
 type pluginConfig struct {
@@ -33,8 +36,11 @@ func defaultPluginConfig() pluginConfig {
 }
 
 var (
-	cfgMu sync.RWMutex
-	cfg   = defaultPluginConfig()
+	cfgMu                      sync.RWMutex
+	cfg                        = defaultPluginConfig()
+	configSaveMu               sync.Mutex
+	overlayPortMergePending    bool
+	overlayTokenFragmentRegexp = regexp.MustCompile(`"overlayToken"\s*:\s*"((?:\\.|[^"\\])*)"`)
 )
 
 func configSnapshot() pluginConfig {
@@ -120,6 +126,28 @@ func readPluginConfig(path string) (pluginConfig, error) {
 }
 
 func savePluginConfig(path string, c pluginConfig) error {
+	configSaveMu.Lock()
+	defer configSaveMu.Unlock()
+
+	cfgMu.RLock()
+	mergeOverlayPort := overlayPortMergePending
+	cfgMu.RUnlock()
+	if mergeOverlayPort {
+		// Port fallback is a narrow update. Re-read the current file and merge
+		// only overlayPort so a concurrent settings edit cannot be overwritten
+		// by the stale in-memory snapshot that triggered the fallback.
+		current, err := readPluginConfig(path)
+		if err != nil {
+			return fmt.Errorf("读取现有配置以合并端口: %w", err)
+		}
+		current.OverlayPort = c.OverlayPort
+		c = current
+	}
+
+	c, err := normalizePluginConfig(c)
+	if err != nil {
+		return err
+	}
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
@@ -127,12 +155,22 @@ func savePluginConfig(path string, c pluginConfig) error {
 	if dir := filepath.Dir(path); dir != "" {
 		_ = os.MkdirAll(dir, 0755)
 	}
-	return os.WriteFile(path, append(b, '\n'), 0600)
+	if err := fsutil.WriteFileAtomic(path, append(b, '\n'), 0600); err != nil {
+		return err
+	}
+	cfgMu.Lock()
+	if mergeOverlayPort {
+		overlayPortMergePending = false
+	}
+	cfgMu.Unlock()
+	return nil
 }
 
 func applyPluginConfig(c pluginConfig) {
 	cfgMu.Lock()
+	previous := cfg
 	cfg = c
+	overlayPortMergePending = onlyOverlayPortChanged(previous, c)
 	cfgMu.Unlock()
 
 	unlock, _ := ParseVK(c.UnlockKey)
@@ -140,6 +178,45 @@ func applyPluginConfig(c pluginConfig) {
 	vkUnlock.Store(unlock)
 	vkEmergency.Store(emergency)
 	hookFullscreen.Store(captureInputForMode(c.Mode))
+}
+
+func onlyOverlayPortChanged(previous, next pluginConfig) bool {
+	return previous.OverlayPort != next.OverlayPort &&
+		previous.Mode == next.Mode &&
+		previous.UnlockKey == next.UnlockKey &&
+		previous.EmergencyKey == next.EmergencyKey &&
+		previous.OverlayToken == next.OverlayToken &&
+		previous.TargetTitle == next.TargetTitle
+}
+
+func recoverOverlayToken(raw []byte) string {
+	var values map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &values); err == nil {
+		if rawToken, ok := values["overlayToken"]; ok {
+			var token string
+			if json.Unmarshal(rawToken, &token) == nil &&
+				strings.TrimSpace(token) != "" && token != "srelm-chain" {
+				return token
+			}
+		}
+	}
+
+	// A truncated JSON object cannot be decoded normally. Recover a clearly
+	// present token fragment so the OBS browser-source URL remains stable when
+	// possible. If the fragment is absent or invalid, the caller generates a
+	// fresh token as before.
+	match := overlayTokenFragmentRegexp.FindSubmatch(raw)
+	if len(match) != 2 {
+		return ""
+	}
+	quoted := append([]byte{'"'}, match[1]...)
+	quoted = append(quoted, '"')
+	var token string
+	if json.Unmarshal(quoted, &token) != nil ||
+		strings.TrimSpace(token) == "" || token == "srelm-chain" {
+		return ""
+	}
+	return token
 }
 
 func loadPluginConfig() (pluginConfig, error) {
@@ -174,21 +251,34 @@ func loadPluginConfigOrFallback() (pluginConfig, bool, error) {
 		}
 		return c, false, nil
 	}
+	var corrupt []byte
 	if b, rerr := os.ReadFile(path); rerr == nil {
+		corrupt = b
 		backup := fmt.Sprintf("%s.corrupt-%d.bak", path, time.Now().UnixNano())
 		_ = os.WriteFile(backup, b, 0600)
 	}
 	fresh := defaultPluginConfig()
-	fresh.OverlayToken = newRandomOverlayToken()
+	if len(corrupt) != 0 {
+		if token := recoverOverlayToken(corrupt); token != "" {
+			fresh.OverlayToken = token
+		} else {
+			fresh.OverlayToken = newRandomOverlayToken()
+		}
+	} else {
+		fresh.OverlayToken = newRandomOverlayToken()
+	}
 	applyPluginConfig(fresh)
 	_ = savePluginConfig(path, fresh)
 	return fresh, true, err
 }
 
 func syncHooks() {
-	_, locked, hidden := st.Snapshot()
+	_, locked, hidden, revision := st.SnapshotWithRevision()
 	hooksOn.Store(hooksActiveForRound(locked, hidden))
 	hookFullscreen.Store(captureInputForMode(configSnapshot().Mode))
+	if overlayWakeRevision.Swap(revision) != revision {
+		wakeOverlay()
+	}
 }
 
 func hooksActiveForRound(locked, hidden bool) bool {
@@ -202,11 +292,15 @@ func captureInputForMode(mode string) bool {
 func startController() {
 	hookUnlock = func() {
 		st.PressUnlock()
+		scheduleRuntimeStateSave()
 		syncHooks()
+		wakeOverlay()
 	}
 	hookPanic = func() {
 		st.Emergency()
+		scheduleRuntimeStateSave()
 		hooksOn.Store(false)
+		wakeOverlay()
 	}
 	go hookThread()
 	go overlayThread()

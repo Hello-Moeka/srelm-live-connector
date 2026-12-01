@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -151,5 +152,157 @@ func TestReplaceRequiresExisting(t *testing.T) {
 	src := writePluginDir(t, t.TempDir(), "ghost", "1.0.0", "", "")
 	if _, err := ReplaceDir(src, pluginsDir); err == nil {
 		t.Fatal("replace of missing plugin should fail")
+	}
+}
+
+func TestInspectZipManifestReadsPackageVersionWithoutInstalling(t *testing.T) {
+	zipPath := filepath.Join(t.TempDir(), "update.zip")
+	writeTestZip(t, zipPath, map[string]string{
+		"sample/plugin.json": `{"name":"sample","version":"1.2.3","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`,
+		"sample/run.exe":     "new",
+	})
+	manifest, err := InspectZipManifest(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Name != "sample" || manifest.Version != "1.2.3" {
+		t.Fatalf("inspected manifest = %s %s", manifest.Name, manifest.Version)
+	}
+}
+
+func TestSwapPluginDirRestoresOldWhenFinalManifestCheckFails(t *testing.T) {
+	root := t.TempDir()
+	pluginsDir := filepath.Join(root, "plugins")
+	writePluginDir(t, pluginsDir, "demo", "1.0.0", "old.txt", "old")
+
+	tempDir, err := os.MkdirTemp(pluginsDir, ".plugin-replace-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tempDir, "plugin.json"), []byte(minimalManifest("demo")), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = swapPluginDirWithLoader(pluginsDir, "demo", tempDir, func(string) (Manifest, error) {
+		return Manifest{}, errors.New("forced final read failure")
+	})
+	if err == nil {
+		t.Fatal("expected final manifest read failure")
+	}
+	installed, loadErr := LoadManifest(filepath.Join(pluginsDir, "demo", "plugin.json"))
+	if loadErr != nil {
+		t.Fatalf("old plugin was not restored: %v", loadErr)
+	}
+	if installed.Version != "1.0.0" {
+		t.Fatalf("restored version = %s, want 1.0.0", installed.Version)
+	}
+}
+
+func TestDiscoverAllRestoresBackupWhenDestinationIsMissing(t *testing.T) {
+	root := t.TempDir()
+	pluginsDir := filepath.Join(root, "plugins")
+	backupDir := filepath.Join(pluginsDir, ".plugin-backup-interrupted")
+	if err := os.MkdirAll(backupDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	oldManifest := `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`
+	if err := os.WriteFile(filepath.Join(backupDir, "plugin.json"), []byte(oldManifest), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backupDir, "old.txt"), []byte("old"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	replaceDir := filepath.Join(pluginsDir, ".plugin-replace-interrupted")
+	if err := os.MkdirAll(replaceDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	manifests, errs := DiscoverAll(pluginsDir)
+	if len(errs) != 0 {
+		t.Fatalf("recovery errors: %v", errs)
+	}
+	if len(manifests) != 1 || manifests[0].Name != "demo" || manifests[0].Version != "1.0.0" {
+		t.Fatalf("recovered manifests = %+v", manifests)
+	}
+	if _, err := os.Stat(filepath.Join(pluginsDir, "demo", "old.txt")); err != nil {
+		t.Fatalf("restored backup content missing: %v", err)
+	}
+	if _, err := os.Stat(backupDir); !os.IsNotExist(err) {
+		t.Fatalf("backup should be moved back, stat err = %v", err)
+	}
+	if _, err := os.Stat(replaceDir); !os.IsNotExist(err) {
+		t.Fatalf("replacement staging dir should be removed, stat err = %v", err)
+	}
+}
+
+func TestDiscoverAllRemovesEmptyBackupHolder(t *testing.T) {
+	pluginsDir := filepath.Join(t.TempDir(), "plugins")
+	emptyBackup := filepath.Join(pluginsDir, ".plugin-backup-empty")
+	if err := os.MkdirAll(emptyBackup, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	_, errs := DiscoverAll(pluginsDir)
+	if len(errs) != 0 {
+		t.Fatalf("empty backup cleanup errors: %v", errs)
+	}
+	if _, err := os.Stat(emptyBackup); !os.IsNotExist(err) {
+		t.Fatalf("empty backup holder should be removed, stat err = %v", err)
+	}
+}
+
+func TestDiscoverAllKeepsValidDestinationAndCleansBackup(t *testing.T) {
+	root := t.TempDir()
+	pluginsDir := filepath.Join(root, "plugins")
+	writePluginDir(t, pluginsDir, "demo", "1.0.1", "new.txt", "new")
+	backupDir := filepath.Join(pluginsDir, ".plugin-backup-stale")
+	if err := os.MkdirAll(backupDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	oldManifest := `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`
+	if err := os.WriteFile(filepath.Join(backupDir, "plugin.json"), []byte(oldManifest), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	manifests, errs := DiscoverAll(pluginsDir)
+	if len(errs) != 0 {
+		t.Fatalf("recovery errors: %v", errs)
+	}
+	if len(manifests) != 1 || manifests[0].Version != "1.0.1" {
+		t.Fatalf("installed manifests = %+v", manifests)
+	}
+	if _, err := os.Stat(backupDir); !os.IsNotExist(err) {
+		t.Fatalf("stale backup should be removed, stat err = %v", err)
+	}
+}
+
+func TestDiscoverAllRestoresBackupWhenDestinationIsInvalid(t *testing.T) {
+	root := t.TempDir()
+	pluginsDir := filepath.Join(root, "plugins")
+	dest := filepath.Join(pluginsDir, "demo")
+	if err := os.MkdirAll(dest, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dest, "plugin.json"), []byte("{broken"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	backupDir := filepath.Join(pluginsDir, ".plugin-backup-recover-invalid")
+	if err := os.MkdirAll(backupDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	oldManifest := `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`
+	if err := os.WriteFile(filepath.Join(backupDir, "plugin.json"), []byte(oldManifest), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	manifests, errs := DiscoverAll(pluginsDir)
+	if len(errs) != 0 {
+		t.Fatalf("recovery errors: %v", errs)
+	}
+	if len(manifests) != 1 || manifests[0].Name != "demo" || manifests[0].Version != "1.0.0" {
+		t.Fatalf("recovered manifests = %+v", manifests)
+	}
+	if _, err := os.Stat(backupDir); !os.IsNotExist(err) {
+		t.Fatalf("backup should be restored, stat err = %v", err)
 	}
 }

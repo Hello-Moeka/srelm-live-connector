@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"lockchain-base/internal/fsutil"
@@ -15,6 +16,10 @@ import (
 
 // CurrentVersion 是当前软件唯一接受的 config.json 格式版本。
 const CurrentVersion = 2
+
+const maxConfigBytes = int64(4 << 20)
+
+var saveMu sync.Mutex
 
 type Config struct {
 	ConfigVersion int             `json:"configVersion"`
@@ -37,7 +42,7 @@ func Default() Config {
 
 func Load(path string) (Config, error) {
 	var c Config
-	b, err := os.ReadFile(path)
+	b, err := readFileLimited(path, maxConfigBytes, "config.json")
 	if err != nil {
 		return c, err
 	}
@@ -64,6 +69,9 @@ func Load(path string) (Config, error) {
 }
 
 func Save(path string, c Config) error {
+	saveMu.Lock()
+	defer saveMu.Unlock()
+
 	c.ConfigVersion = CurrentVersion
 	if c.Enabled == nil {
 		c.Enabled = map[string]bool{}
@@ -121,7 +129,7 @@ func QuarantineCorruptFile(path string) (string, error) {
 // backupOldFile 在覆盖写入前把旧文件备份为 path+".bak"，供回滚排查。
 // 旧文件不存在时跳过备份。
 func backupOldFile(path string) error {
-	old, err := os.ReadFile(path)
+	old, err := readFileLimited(path, maxConfigBytes, filepath.Base(path))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
@@ -130,4 +138,28 @@ func backupOldFile(path string) error {
 	}
 	bakPath := path + ".bak"
 	return fsutil.WriteFileAtomic(bakPath, old, 0644)
+}
+
+func readFileLimited(path string, limit int64, label string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() > limit {
+		return nil, fmt.Errorf("%s 超过大小上限 %d MB", label, limit>>20)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%s 超过大小上限 %d MB", label, limit>>20)
+	}
+	return data, nil
 }

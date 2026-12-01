@@ -1,8 +1,10 @@
 package rules
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 
 	"lockchain-base/internal/eventrules"
@@ -30,8 +32,17 @@ func Load(path string) (eventrules.Document, error) {
 		return eventrules.Document{}, err
 	}
 	var doc eventrules.Document
-	if err := json.Unmarshal(b, &doc); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&doc); err != nil {
 		return eventrules.Document{}, err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return eventrules.Document{}, fmt.Errorf("规则文件包含多余的 JSON 内容")
+		}
+		return eventrules.Document{}, fmt.Errorf("规则文件尾部 JSON 无效: %w", err)
 	}
 	if doc.SchemaVersion != eventrules.SchemaVersion {
 		return eventrules.Document{}, fmt.Errorf("unsupported rules schemaVersion %d", doc.SchemaVersion)

@@ -94,18 +94,20 @@ type ClientOptions struct {
 	Now               func() time.Time
 	OnState           func(ConnectionStatus)
 	OnEvent           func(events.Event)
+	OnError           func(error)
 }
 
 type Client struct {
 	options ClientOptions
 
-	mu      sync.RWMutex
-	status  ConnectionStatus
-	started bool
-	manual  bool
-	cancel  context.CancelFunc
-	conn    *websocket.Conn
-	runDone chan struct{}
+	mu          sync.RWMutex
+	status      ConnectionStatus
+	started     bool
+	manual      bool
+	cancel      context.CancelFunc
+	conn        *websocket.Conn
+	runDone     chan struct{}
+	eventErrors uint64
 
 	writeMu sync.Mutex
 }
@@ -363,6 +365,12 @@ func (c *Client) Status() ConnectionStatus {
 	return c.status
 }
 
+func (c *Client) EventErrors() uint64 {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.eventErrors
+}
+
 func GetDanmuInfo(
 	ctx context.Context,
 	client *http.Client,
@@ -541,17 +549,30 @@ func (c *Client) readLoop(
 					c.updatePopularity(popularity)
 				}
 			case 5:
+				normalized, err := DispatchOp5Events(body, strconv.FormatInt(roomID, 10))
+				if err != nil {
+					if !errors.Is(err, ErrIgnoredEvent) {
+						c.reportEventError(err)
+					}
+					continue
+				}
 				if c.options.OnEvent == nil {
 					continue
 				}
-				normalized, err := DispatchOp5Events(body, strconv.FormatInt(roomID, 10))
-				if err == nil {
-					for _, event := range normalized {
-						c.options.OnEvent(event)
-					}
+				for _, event := range normalized {
+					c.options.OnEvent(event)
 				}
 			}
 		}
+	}
+}
+
+func (c *Client) reportEventError(err error) {
+	c.mu.Lock()
+	c.eventErrors++
+	c.mu.Unlock()
+	if c.options.OnError != nil {
+		c.options.OnError(fmt.Errorf("op=5 业务包处理失败: %w", err))
 	}
 }
 
