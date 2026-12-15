@@ -21,7 +21,7 @@ import (
 
 const (
 	appName          = "SrelmB站玩法连接器"
-	appVersion       = "1.2.9"
+	appVersion       = "1.2.11"
 	pluginAPIVersion = plugin.CurrentPluginAPIVersion
 	maxLogRows       = 500
 )
@@ -81,6 +81,9 @@ type App struct {
 	dispatchStart    sync.Once
 	dispatchStopOnce sync.Once
 	dispatchActive   atomic.Bool
+
+	afterUpdate bool
+	updateMgr   *updateManager
 }
 
 type AppInfo struct {
@@ -157,11 +160,12 @@ type PluginFileView struct {
 }
 
 type PluginDetail struct {
-	Plugin     PluginView           `json:"plugin"`
-	Config     map[string]any       `json:"config"`
-	Files      []PluginFileView     `json:"files"`
-	ConfigErr  string               `json:"configError"`
-	EventRules *EventRuleEditorView `json:"eventRules,omitempty"`
+	Plugin     PluginView              `json:"plugin"`
+	Config     map[string]any          `json:"config"`
+	Files      []PluginFileView        `json:"files"`
+	ConfigErr  string                  `json:"configError"`
+	EventRules *EventRuleEditorView    `json:"eventRules,omitempty"`
+	Onboarding *plugin.OnboardingGuide `json:"onboarding,omitempty"`
 }
 
 type SimulationResult struct {
@@ -252,6 +256,7 @@ func NewApp() *App {
 	if err := a.refreshPluginManifests(); err != nil {
 		a.appendLog("插件信息加载失败：" + err.Error())
 	}
+	a.updateMgr = newUpdateManager(a)
 	return a
 }
 
@@ -270,6 +275,17 @@ func (a *App) startup(ctx context.Context) {
 			a.emitSnapshot()
 			a.autoConnectSavedLive()
 		}()
+	}
+	if a.updateMgr != nil {
+		go a.handlePostUpdateStartup()
+		if a.updateMgr.autoCheckEnabled() {
+			go func() {
+				time.Sleep(3 * time.Second)
+				if !a.closing.Load() {
+					_, _ = a.checkUpdatesInternal(false)
+				}
+			}()
+		}
 	}
 }
 

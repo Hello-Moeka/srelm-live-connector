@@ -1090,7 +1090,7 @@ export function EventRulesEditor(props: EditorProps) {
 
   return (
     <div className="er-wrap">
-      <section className="work-panel">
+      <section className="work-panel" data-tour-id="er-header-panel">
         <div className="panel-heading">
           <div>
             <h3>事件规则{meta.resultTitle ? ' · ' + meta.resultTitle : ''}</h3>
@@ -1177,7 +1177,7 @@ export function EventRulesEditor(props: EditorProps) {
       </section>
 
       <section className="work-panel er-list-panel">
-        <div className="er-tabs" role="tablist">
+        <div className="er-tabs" role="tablist" data-tour-id="er-tabs-bar">
           {EVENT_TABS.map((tab) => {
             const count = draft.rules.filter((item) => item.event === tab.id).length
             return (
@@ -1208,6 +1208,7 @@ export function EventRulesEditor(props: EditorProps) {
         <div
           aria-labelledby={'er-tab-' + activeEvent}
           className="er-list"
+          data-tour-id="er-rules-list"
           id={'er-panel-' + activeEvent}
           role="tabpanel"
         >

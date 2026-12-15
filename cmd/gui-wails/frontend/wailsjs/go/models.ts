@@ -262,6 +262,38 @@ export namespace main {
 	        this.version = source["version"];
 	    }
 	}
+	export class BaseUpdateView {
+	    currentVersion: string;
+	    latestVersion: string;
+	    updateAvailable: boolean;
+	    ignored: boolean;
+	    writable: boolean;
+	    readOnlyReason: string;
+	    staged: boolean;
+	    stagedVersion: string;
+	    changelog: string;
+	    size: number;
+	    assetId: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BaseUpdateView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.currentVersion = source["currentVersion"];
+	        this.latestVersion = source["latestVersion"];
+	        this.updateAvailable = source["updateAvailable"];
+	        this.ignored = source["ignored"];
+	        this.writable = source["writable"];
+	        this.readOnlyReason = source["readOnlyReason"];
+	        this.staged = source["staged"];
+	        this.stagedVersion = source["stagedVersion"];
+	        this.changelog = source["changelog"];
+	        this.size = source["size"];
+	        this.assetId = source["assetId"];
+	    }
+	}
 	export class EventRuleEditorView {
 	    available: boolean;
 	    path: string;
@@ -311,6 +343,36 @@ export namespace main {
 		    }
 		    return a;
 		}
+	}
+	export class InstallablePluginView {
+	    name: string;
+	    displayName: string;
+	    version: string;
+	    compatible: boolean;
+	    requiresBaseUpdate: boolean;
+	    minBaseVersion: string;
+	    incompatReason: string;
+	    changelog: string;
+	    size: number;
+	    assetId: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new InstallablePluginView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.displayName = source["displayName"];
+	        this.version = source["version"];
+	        this.compatible = source["compatible"];
+	        this.requiresBaseUpdate = source["requiresBaseUpdate"];
+	        this.minBaseVersion = source["minBaseVersion"];
+	        this.incompatReason = source["incompatReason"];
+	        this.changelog = source["changelog"];
+	        this.size = source["size"];
+	        this.assetId = source["assetId"];
+	    }
 	}
 	export class LiveEventView {
 	    schemaVersion: number;
@@ -569,6 +631,7 @@ export namespace main {
 	    files: PluginFileView[];
 	    configError: string;
 	    eventRules?: EventRuleEditorView;
+	    onboarding?: plugin.OnboardingGuide;
 	
 	    static createFrom(source: any = {}) {
 	        return new PluginDetail(source);
@@ -581,6 +644,7 @@ export namespace main {
 	        this.files = this.convertValues(source["files"], PluginFileView);
 	        this.configError = source["configError"];
 	        this.eventRules = this.convertValues(source["eventRules"], EventRuleEditorView);
+	        this.onboarding = this.convertValues(source["onboarding"], plugin.OnboardingGuide);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -603,6 +667,40 @@ export namespace main {
 	}
 	
 	
+	export class PluginUpdateView {
+	    name: string;
+	    displayName: string;
+	    currentVersion: string;
+	    latestVersion: string;
+	    updateAvailable: boolean;
+	    compatible: boolean;
+	    requiresBaseUpdate: boolean;
+	    minBaseVersion: string;
+	    incompatReason: string;
+	    changelog: string;
+	    size: number;
+	    assetId: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PluginUpdateView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.displayName = source["displayName"];
+	        this.currentVersion = source["currentVersion"];
+	        this.latestVersion = source["latestVersion"];
+	        this.updateAvailable = source["updateAvailable"];
+	        this.compatible = source["compatible"];
+	        this.requiresBaseUpdate = source["requiresBaseUpdate"];
+	        this.minBaseVersion = source["minBaseVersion"];
+	        this.incompatReason = source["incompatReason"];
+	        this.changelog = source["changelog"];
+	        this.size = source["size"];
+	        this.assetId = source["assetId"];
+	    }
+	}
 	
 	export class Snapshot {
 	    app: AppInfo;
@@ -712,6 +810,53 @@ export namespace main {
 	        this.interactType = source["interactType"];
 	    }
 	}
+	
+	export class UpdateStateView {
+	    checking: boolean;
+	    checkedAt: string;
+	    lastError: string;
+	    keyConfigured: boolean;
+	    autoCheckOnStartup: boolean;
+	    allowFallbackMirror: boolean;
+	    base: BaseUpdateView;
+	    plugins: Record<string, PluginUpdateView>;
+	    installablePlugins: InstallablePluginView[];
+	
+	    static createFrom(source: any = {}) {
+	        return new UpdateStateView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.checking = source["checking"];
+	        this.checkedAt = source["checkedAt"];
+	        this.lastError = source["lastError"];
+	        this.keyConfigured = source["keyConfigured"];
+	        this.autoCheckOnStartup = source["autoCheckOnStartup"];
+	        this.allowFallbackMirror = source["allowFallbackMirror"];
+	        this.base = this.convertValues(source["base"], BaseUpdateView);
+	        this.plugins = this.convertValues(source["plugins"], PluginUpdateView, true);
+	        this.installablePlugins = this.convertValues(source["installablePlugins"], InstallablePluginView);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 
 }
 
@@ -794,6 +939,67 @@ export namespace plugin {
 	        this.reloadCommand = source["reloadCommand"];
 	    }
 	}
+	export class OnboardingStep {
+	    id: string;
+	    targetId: string;
+	    tab?: string;
+	    title: string;
+	    content: string;
+	    tip?: string;
+	    preferredSide?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new OnboardingStep(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.targetId = source["targetId"];
+	        this.tab = source["tab"];
+	        this.title = source["title"];
+	        this.content = source["content"];
+	        this.tip = source["tip"];
+	        this.preferredSide = source["preferredSide"];
+	    }
+	}
+	export class OnboardingGuide {
+	    version: number;
+	    badge?: string;
+	    title?: string;
+	    steps: OnboardingStep[];
+	
+	    static createFrom(source: any = {}) {
+	        return new OnboardingGuide(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.version = source["version"];
+	        this.badge = source["badge"];
+	        this.title = source["title"];
+	        this.steps = this.convertValues(source["steps"], OnboardingStep);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
 	export class StatusField {
 	    key: string;
 	    label: string;

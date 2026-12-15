@@ -7,18 +7,27 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"lockchain-base/internal/updater"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
 
 func main() {
+	waitPID, afterUpdate := parseLaunchFlags(os.Args[1:])
+	if waitPID > 0 {
+		_ = updater.WaitForProcessExit(waitPID, 5*time.Second)
+	}
+
 	app := NewApp()
+	app.afterUpdate = afterUpdate
 
 	exitCode := runApplication(func() error {
 		return wails.Run(&options.App{
@@ -78,4 +87,25 @@ func singleInstanceIDForDir(dir string) string {
 	dir = strings.ToLower(filepath.Clean(dir))
 	sum := sha256.Sum256([]byte(dir))
 	return "SrelmBilibiliConnector-" + hex.EncodeToString(sum[:8])
+}
+
+func parseLaunchFlags(args []string) (waitPID int, afterUpdate bool) {
+	for i := 0; i < len(args); i++ {
+		arg := strings.TrimSpace(args[i])
+		switch {
+		case arg == "--after-update":
+			afterUpdate = true
+		case arg == "--wait-pid" && i+1 < len(args):
+			if pid, err := strconv.Atoi(strings.TrimSpace(args[i+1])); err == nil && pid > 0 {
+				waitPID = pid
+			}
+			i++
+		case strings.HasPrefix(arg, "--wait-pid="):
+			val := strings.TrimPrefix(arg, "--wait-pid=")
+			if pid, err := strconv.Atoi(strings.TrimSpace(val)); err == nil && pid > 0 {
+				waitPID = pid
+			}
+		}
+	}
+	return waitPID, afterUpdate
 }

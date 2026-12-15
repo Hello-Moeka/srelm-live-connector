@@ -1,0 +1,400 @@
+package main
+
+import (
+	"archive/zip"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"lockchain-base/internal/appdirs"
+	"lockchain-base/internal/config"
+	"lockchain-base/internal/events"
+	"lockchain-base/internal/plugin"
+	"lockchain-base/internal/updater"
+)
+
+func buildEchoPluginBytes(t *testing.T) []byte {
+	t.Helper()
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	outPath := filepath.Join(t.TempDir(), "echo-plugin.exe")
+	cmd := exec.Command("go", "build", "-trimpath", "-o", outPath, "./plugins/_echo-go")
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build echo plugin failed: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func makeSignedPluginZip(t *testing.T, name, version string, exeBytes []byte) ([]byte, int64, string) {
+	t.Helper()
+	zipPath := filepath.Join(t.TempDir(), name+"-"+version+".zip")
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+
+	manifestJSON := `{"name":"` + name + `","displayName":"` + name + `","version":"` + version + `","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["echo-plugin.exe"]}}`
+	w1, _ := zw.Create(name + "/plugin.json")
+	_, _ = w1.Write([]byte(manifestJSON))
+	w2, _ := zw.Create(name + "/echo-plugin.exe")
+	_, _ = w2.Write(exeBytes)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	return raw, int64(len(raw)), hex.EncodeToString(sum[:])
+}
+
+func makeSignedBaseZip(t *testing.T, exeContent string) ([]byte, int64, string) {
+	t.Helper()
+	zipPath := filepath.Join(t.TempDir(), "base.zip")
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w1, _ := zw.Create("SrelmB站玩法连接器/" + appName + ".exe")
+	_, _ = w1.Write([]byte(exeContent))
+	w2, _ := zw.Create("SrelmB站玩法连接器/README.md")
+	_, _ = w2.Write([]byte("UPDATED-README"))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	return raw, int64(len(raw)), hex.EncodeToString(sum[:])
+}
+
+func newTestAppWithDir(t *testing.T, baseDir string) *App {
+	t.Helper()
+	dirs := appdirs.New(baseDir)
+	if err := dirs.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(baseDir, "plugins"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{
+		baseDir:         baseDir,
+		dataDir:         dirs.DataDir(),
+		cfgPath:         dirs.ConfigPath(),
+		cfg:             config.Default(),
+		manifests:       map[string]plugin.Manifest{},
+		runnings:        map[string]*plugin.Running{},
+		lastError:       map[string]string{},
+		states:          map[string]map[string]any{},
+		restartCounts:   map[string]int{},
+		pending:         map[string]chan map[string]any{},
+		pluginInstances: map[string]uint64{},
+		dispatchQueue:   make(chan events.Event, 64),
+		dispatchStop:    make(chan struct{}),
+		dispatchDone:    make(chan struct{}),
+	}
+	app.updateMgr = newUpdateManager(app)
+	return app
+}
+
+func startMockUpdateServer(
+	t *testing.T,
+	priv ed25519.PrivateKey,
+	payload updater.ManifestPayload,
+	assets map[string][]byte,
+) *httptest.Server {
+	t.Helper()
+	rawPayload, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := ed25519.Sign(priv, rawPayload)
+	envBytes, _ := json.Marshal(updater.Envelope{
+		KeyID:           "test-key",
+		PayloadBase64:   base64.StdEncoding.EncodeToString(rawPayload),
+		SignatureBase64: base64.StdEncoding.EncodeToString(sig),
+	})
+
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/apps/srelm/manifest.json":
+			w.Header().Set("ETag", `"test-etag"`)
+			_, _ = w.Write(envBytes)
+		case "/v1/challenge":
+			asset := r.URL.Query().Get("asset")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"challengeId": "chg-" + asset,
+				"app":         "srelm",
+				"asset":       asset,
+				"channel":     "stable",
+				"nonce":       "testnonce",
+				"difficulty":  8,
+				"expiresAt":   1999999999,
+			})
+		case "/v1/ticket":
+			var req struct {
+				Asset string `json:"asset"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"downloadUrl": "/v1/download?asset=" + req.Asset,
+				"expiresIn":   60,
+				"maxUses":     3,
+			})
+		case "/v1/download":
+			asset := r.URL.Query().Get("asset")
+			b, ok := assets[asset]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write(b)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+}
+
+func TestOnlineHotUpdateKeepsRunningPluginAndData(t *testing.T) {
+	baseDir := t.TempDir()
+	app := newTestAppWithDir(t, baseDir)
+	exeBytes := buildEchoPluginBytes(t)
+
+	// 先在本地安装“1.0”旧版（验证两段版本号兼容），并启动它以及写入 plugin-data
+	pluginName := "leaf-demo"
+	localDir := filepath.Join(app.pluginsDir(), pluginName)
+	if err := os.MkdirAll(localDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(localDir, "plugin.json"), []byte(`{"name":"leaf-demo","displayName":"叶子示例","version":"1.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["echo-plugin.exe"]}}`), 0644)
+	_ = os.WriteFile(filepath.Join(localDir, "echo-plugin.exe"), exeBytes, 0755)
+
+	dataFile := filepath.Join(app.pluginDataDir(pluginName), "save.json")
+	_ = os.MkdirAll(filepath.Dir(dataFile), 0755)
+	_ = os.WriteFile(dataFile, []byte(`{"coins":99}`), 0644)
+
+	if err := app.refreshPluginManifests(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.StartPlugin(pluginName); err != nil {
+		t.Fatalf("StartPlugin failed: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = app.StopAllPlugins()
+	})
+
+	sv, err := updater.ParseSemVer(appVersion, false)
+	if err != nil {
+		t.Fatalf("parse appVersion failed: %v", err)
+	}
+	nextBaseVer := fmt.Sprintf("%d.%d.%d", sv.Major, sv.Minor, sv.Patch+1)
+	nextBaseAssetID := "base:" + nextBaseVer
+
+	// 准备远程新版本 1.0.1 + 一个未安装插件 extra-demo + 一个需要更高底座的 blocked-demo
+	zip101, size101, sha101 := makeSignedPluginZip(t, pluginName, "1.0.1", exeBytes)
+	zipExtra, sizeExtra, shaExtra := makeSignedPluginZip(t, "extra-demo", "1.0.0", exeBytes)
+	baseZip, baseSize, baseSha := makeSignedBaseZip(t, "NEW-BASE-EXE")
+
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	payload := updater.ManifestPayload{
+		SchemaVersion: 1,
+		AppID:         "srelm",
+		DisplayName:   "Srelm",
+		AppType:       updater.AppTypeDesktopModular,
+		Channel:       "stable",
+		GeneratedAt:   "2026-12-15T10:00:00Z",
+		Base: &updater.BaseRelease{
+			Version:            nextBaseVer,
+			PluginAPIVersion:   1,
+			EventSchemaVersion: 1,
+			AssetID:            nextBaseAssetID,
+			Filename:           "srelm-base-v" + nextBaseVer + ".zip",
+			Size:               baseSize,
+			SHA256:             baseSha,
+			Changelog:          "在线更新测试版本",
+		},
+		Plugins: map[string]updater.PluginRelease{
+			pluginName: {
+				DisplayName:        "叶子示例",
+				Version:            "1.0.1",
+				PluginAPIVersion:   1,
+				EventSchemaVersion: 1,
+				MinBaseVersion:     appVersion,
+				AssetID:            "plugin:leaf-demo:1.0.1",
+				Filename:           "leaf-demo-v1.0.1.zip",
+				Size:               size101,
+				SHA256:             sha101,
+			},
+			"extra-demo": {
+				DisplayName:        "扩展插件",
+				Version:            "1.0.0",
+				PluginAPIVersion:   1,
+				EventSchemaVersion: 1,
+				MinBaseVersion:     appVersion,
+				AssetID:            "plugin:extra-demo:1.0.0",
+				Filename:           "extra-demo-v1.0.0.zip",
+				Size:               sizeExtra,
+				SHA256:             shaExtra,
+			},
+			"blocked-demo": {
+				DisplayName:        "需新底座插件",
+				Version:            "2.0.0",
+				PluginAPIVersion:   1,
+				EventSchemaVersion: 1,
+				MinBaseVersion:     nextBaseVer,
+				AssetID:            "plugin:blocked:2.0.0",
+				Filename:           "blocked-v2.0.0.zip",
+				Size:               123,
+				SHA256:             strings.Repeat("c", 64),
+			},
+		},
+	}
+
+	srv := startMockUpdateServer(t, priv, payload, map[string][]byte{
+		"plugin:leaf-demo:1.0.1":  zip101,
+		"plugin:extra-demo:1.0.0": zipExtra,
+		nextBaseAssetID:           baseZip,
+	})
+	defer srv.Close()
+
+	app.updateMgr.mu.Lock()
+	app.updateMgr.baseURL = srv.URL
+	app.updateMgr.publicKeys = map[string]ed25519.PublicKey{"test-key": pub}
+	app.updateMgr.httpClient = srv.Client()
+	app.updateMgr.mu.Unlock()
+
+	view, err := app.CheckUpdates(true)
+	if err != nil {
+		t.Fatalf("CheckUpdates failed: %v", err)
+	}
+	if !view.Base.UpdateAvailable || !view.Plugins[pluginName].UpdateAvailable || !view.Plugins[pluginName].Compatible {
+		t.Fatalf("unexpected update view: %+v", view)
+	}
+	if len(view.InstallablePlugins) != 2 {
+		t.Fatalf("expected 2 installable plugins, got %d", len(view.InstallablePlugins))
+	}
+	var blockedFound bool
+	for _, item := range view.InstallablePlugins {
+		if item.Name == "blocked-demo" {
+			blockedFound = true
+			if item.Compatible || !item.RequiresBaseUpdate {
+				t.Fatalf("blocked-demo should require base update: %+v", item)
+			}
+		}
+	}
+	if !blockedFound {
+		t.Fatal("blocked-demo missing from installablePlugins")
+	}
+
+	// 1. 热更新运行中的 leaf-demo：必须自动停旧→替换→重拉起，且保留 plugin-data
+	snap, err := app.UpdatePluginOnline(pluginName)
+	if err != nil {
+		t.Fatalf("UpdatePluginOnline failed: %v", err)
+	}
+	var updatedItem *PluginView
+	for i := range snap.Plugins {
+		if snap.Plugins[i].Name == pluginName {
+			updatedItem = &snap.Plugins[i]
+			break
+		}
+	}
+	if updatedItem == nil || updatedItem.Version != "1.0.1" || !updatedItem.Running {
+		t.Fatalf("expected plugin running at 1.0.1 after hot update, got %+v", updatedItem)
+	}
+	savedData, err := os.ReadFile(dataFile)
+	if err != nil || string(savedData) != `{"coins":99}` {
+		t.Fatalf("plugin-data was lost: %v %q", err, savedData)
+	}
+
+	// 2. 在线安装未安装的 extra-demo
+	if _, err := app.InstallPluginOnline("extra-demo"); err != nil {
+		t.Fatalf("InstallPluginOnline failed: %v", err)
+	}
+	if _, err := app.installedPluginManifest("extra-demo"); err != nil {
+		t.Fatalf("extra-demo not installed: %v", err)
+	}
+
+	// 3. 测试偏好保存不污染 config.json
+	if _, err := app.SetUpdatePrefs(false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.Load(app.cfgPath); err != nil {
+		// config.json 若尚未落盘则忽略 NotExist，若存在必须严格可解析
+		if !os.IsNotExist(err) {
+			t.Fatalf("config.json polluted: %v", err)
+		}
+	}
+
+	// 4. 底座下载 + 原地重启应用 + 新进程恢复运行中插件
+	_ = os.WriteFile(filepath.Join(baseDir, appName+".exe"), []byte("OLD-BASE-EXE"), 0644)
+	stateView, err := app.DownloadBaseUpdate()
+	if err != nil {
+		t.Fatalf("DownloadBaseUpdate failed: %v", err)
+	}
+	if !stateView.Base.Staged || stateView.Base.StagedVersion != nextBaseVer {
+		t.Fatalf("base should be staged, got %+v", stateView.Base)
+	}
+
+	var relaunched bool
+	app.updateMgr.mu.Lock()
+	app.updateMgr.launchFn = func(exePath string, args []string) error {
+		relaunched = true
+		return nil
+	}
+	app.updateMgr.exitFn = nil
+	app.updateMgr.mu.Unlock()
+
+	if err := app.ApplyBaseUpdateAndRestart(); err != nil {
+		t.Fatalf("ApplyBaseUpdateAndRestart failed: %v", err)
+	}
+	if !relaunched {
+		t.Fatal("expected new base exe launch")
+	}
+	newExeBytes, _ := os.ReadFile(filepath.Join(baseDir, appName+".exe"))
+	if string(newExeBytes) != "NEW-BASE-EXE" {
+		t.Fatalf("base exe not replaced: %q", newExeBytes)
+	}
+
+	// 模拟新进程启动后的恢复逻辑：应自动把重启前运行中的 leaf-demo 重新拉起
+	newApp := newTestAppWithDir(t, baseDir)
+	newApp.afterUpdate = true
+	if err := newApp.refreshPluginManifests(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = newApp.StopAllPlugins()
+	})
+	newApp.handlePostUpdateStartup()
+	if !newApp.pluginRunning(pluginName) {
+		t.Fatalf("expected %s to auto-resume after base update restart", pluginName)
+	}
+}

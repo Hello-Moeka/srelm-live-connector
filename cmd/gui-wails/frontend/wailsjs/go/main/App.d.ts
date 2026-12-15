@@ -4,13 +4,19 @@ import {eventrules} from '../models';
 import {main} from '../models';
 import {live} from '../models';
 
+export function ApplyBaseUpdateAndRestart():Promise<void>;
+
 export function ApplyEventRules(arg1:string,arg2:eventrules.Document):Promise<main.EventRuleEditorView>;
+
+export function CheckUpdates(arg1:boolean):Promise<main.UpdateStateView>;
 
 export function ClearLogs():Promise<main.Snapshot>;
 
 export function ConnectLive(arg1:string):Promise<main.LiveConnectionView>;
 
 export function DisconnectLive():Promise<main.LiveConnectionView>;
+
+export function DownloadBaseUpdate():Promise<main.UpdateStateView>;
 
 export function GetBilibiliAuth():Promise<live.AuthView>;
 
@@ -22,9 +28,15 @@ export function GetPluginDetail(arg1:string):Promise<main.PluginDetail>;
 
 export function GetSnapshot():Promise<main.Snapshot>;
 
+export function GetUpdateState():Promise<main.UpdateStateView>;
+
+export function IgnoreBaseUpdate(arg1:string):Promise<main.UpdateStateView>;
+
 export function ImportPluginFolder():Promise<main.Snapshot>;
 
 export function ImportPluginZip():Promise<main.Snapshot>;
+
+export function InstallPluginOnline(arg1:string):Promise<main.Snapshot>;
 
 export function LogoutBilibili():Promise<live.AuthView>;
 
@@ -54,6 +66,8 @@ export function SendSimulator(arg1:main.SimulatorRequest):Promise<main.Simulatio
 
 export function SetPluginEnabled(arg1:string,arg2:boolean):Promise<main.Snapshot>;
 
+export function SetUpdatePrefs(arg1:boolean,arg2:boolean):Promise<main.UpdateStateView>;
+
 export function StartEnabledPlugins():Promise<main.Snapshot>;
 
 export function StartPlugin(arg1:string):Promise<main.Snapshot>;
@@ -69,5 +83,7 @@ export function TestEventRule(arg1:string,arg2:eventrules.Rule,arg3:eventrules.T
 export function UninstallPlugin(arg1:string):Promise<main.Snapshot>;
 
 export function UpdatePluginFolder(arg1:string):Promise<main.Snapshot>;
+
+export function UpdatePluginOnline(arg1:string):Promise<main.Snapshot>;
 
 export function UpdatePluginZip(arg1:string):Promise<main.Snapshot>;

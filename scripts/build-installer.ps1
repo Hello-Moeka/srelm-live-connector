@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = "1.2.9",
+    [string]$Version = "1.2.11",
     [string]$LeafPluginDir = "",
     [string]$MonopolyPluginDir = "",
     [string]$ISCCPath = ""
@@ -131,6 +131,7 @@ function Copy-PluginFiles {
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
     Copy-Item -LiteralPath $pluginExe -Destination (Join-Path $Destination "$pluginName.exe")
     Copy-Item -LiteralPath $pluginManifestPath -Destination (Join-Path $Destination "plugin.json")
+    Copy-Item -LiteralPath (Join-Path $pluginSourceDir "onboarding.json") -Destination (Join-Path $Destination "onboarding.json")
     Copy-Item -LiteralPath (Join-Path $pluginSourceDir "rules.schema.json") -Destination $Destination
     Copy-Item -LiteralPath (Join-Path $pluginSourceDir "README.md") -Destination $Destination
     Copy-Item -LiteralPath $licensePath -Destination $Destination

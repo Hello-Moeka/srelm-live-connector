@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = "1.2.9",
+    [string]$Version = "1.2.11",
     [string]$LeafPluginDir = "",
     [string]$MonopolyPluginDir = "",
     [switch]$SkipInstaller
@@ -213,6 +213,7 @@ function Copy-PluginFiles {
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
     Copy-Item -LiteralPath $pluginExe -Destination (Join-Path $Destination "$pluginName.exe")
     Copy-Item -LiteralPath $pluginManifestPath -Destination (Join-Path $Destination "plugin.json")
+    Copy-Item -LiteralPath (Join-Path $pluginSourceDir "onboarding.json") -Destination (Join-Path $Destination "onboarding.json")
     Copy-Item -LiteralPath (Join-Path $pluginSourceDir "rules.schema.json") -Destination $Destination
     Copy-Item -LiteralPath (Join-Path $pluginSourceDir "README.md") -Destination $Destination
     Copy-Item -LiteralPath $licensePath -Destination $Destination
@@ -356,7 +357,7 @@ try {
         -ForbiddenEntries @("${bundledPluginRoot}plugin.json", "${bundledLeafRoot}plugin.json", "${bundledMonopolyRoot}plugin.json", "${appRoot}session.dat")
     Assert-ReleaseZip `
         -Path $pluginZipPath `
-        -RequiredEntries @("${pluginRoot}plugin.json", "${pluginRoot}$pluginName.exe", "${pluginRoot}README.md", "${pluginRoot}LICENSE") `
+        -RequiredEntries @("${pluginRoot}plugin.json", "${pluginRoot}onboarding.json", "${pluginRoot}$pluginName.exe", "${pluginRoot}README.md", "${pluginRoot}LICENSE") `
         -ForbiddenEntries @("${pluginRoot}session.dat", "${pluginRoot}rules.json")
     Assert-ReleaseZip `
         -Path $leafZipPath `
@@ -373,6 +374,7 @@ try {
             "${appRoot}OFL.txt",
             "${appRoot}docs/SRELM-CHAIN-PRANK.md",
             "${bundledPluginRoot}plugin.json",
+            "${bundledPluginRoot}onboarding.json",
             "${bundledPluginRoot}$pluginName.exe",
             "${bundledLeafRoot}plugin.json",
             "${bundledLeafRoot}$leafPluginName.exe",

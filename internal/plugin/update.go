@@ -6,24 +6,26 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
-// ReplaceZip 安全更新已安装插件：解压到临时目录，校验清单与大小限制，
-// 备份旧目录后原子替换，失败时恢复旧目录。
-// zip 仍只能包含单个插件根目录；不得包含路径穿越或符号链接。
-// 目标插件必须已存在，否则返回错误（请先用 ImportZip 安装）。
-func ReplaceZip(zipPath, pluginsDir string) (Manifest, error) {
-	return replaceZip(zipPath, pluginsDir, "")
+// StagedPlugin 表示已完成解压、路径安全校验与清单校验的待热替换插件目录。
+type StagedPlugin struct {
+	Dir        string
+	PluginsDir string
+	Manifest   Manifest
 }
 
-// ReplaceZipFor updates one specific installed plugin and rejects packages
-// whose manifest name differs from expectedName.
-func ReplaceZipFor(zipPath, pluginsDir, expectedName string) (Manifest, error) {
-	return replaceZip(zipPath, pluginsDir, expectedName)
+// Cleanup 删除未提交的暂存插件目录。
+func (s *StagedPlugin) Cleanup() {
+	if s != nil && strings.TrimSpace(s.Dir) != "" {
+		_ = os.RemoveAll(s.Dir)
+	}
 }
 
-func replaceZip(zipPath, pluginsDir, expectedName string) (Manifest, error) {
-	var zero Manifest
+// StageZipFor 在不中断旧插件运行的前提下，把更新 ZIP 预解压并校验到 pluginsDir/.plugin-replace-*。
+func StageZipFor(zipPath, pluginsDir, expectedName string) (StagedPlugin, error) {
+	var zero StagedPlugin
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return zero, err
@@ -48,7 +50,12 @@ func replaceZip(zipPath, pluginsDir, expectedName string) (Manifest, error) {
 	if err != nil {
 		return zero, err
 	}
-	defer os.RemoveAll(tempDir)
+	cleanupOnErr := true
+	defer func() {
+		if cleanupOnErr {
+			_ = os.RemoveAll(tempDir)
+		}
+	}()
 
 	// remaining 是实际解压字节的硬预算（头字段可伪造，以实际字节为准）。
 	var remaining = maxPluginImportBytes
@@ -95,11 +102,52 @@ func replaceZip(zipPath, pluginsDir, expectedName string) (Manifest, error) {
 	if expectedName != "" && m.Name != expectedName {
 		return zero, fmt.Errorf("更新包属于插件 %s，与当前插件 %s 不一致", m.Name, expectedName)
 	}
-	installed, err := swapPluginDir(cleanPluginsDir, m.Name, tempDir)
+	cleanupOnErr = false
+	return StagedPlugin{
+		Dir:        tempDir,
+		PluginsDir: cleanPluginsDir,
+		Manifest:   m,
+	}, nil
+}
+
+// CommitStagedPlugin 把预暂存插件目录原子交换到目标安装位置。
+func CommitStagedPlugin(pluginsDir string, staged StagedPlugin) (Manifest, error) {
+	if strings.TrimSpace(staged.Dir) == "" {
+		return Manifest{}, fmt.Errorf("预暂存插件目录为空")
+	}
+	cleanPluginsDir, err := validatePluginsDir(pluginsDir)
 	if err != nil {
-		return zero, err
+		staged.Cleanup()
+		return Manifest{}, err
+	}
+	installed, err := swapPluginDir(cleanPluginsDir, staged.Manifest.Name, staged.Dir)
+	if err != nil {
+		staged.Cleanup()
+		return Manifest{}, err
 	}
 	return installed, nil
+}
+
+// ReplaceZip 安全更新已安装插件：解压到临时目录，校验清单与大小限制，
+// 备份旧目录后原子替换，失败时恢复旧目录。
+// zip 仍只能包含单个插件根目录；不得包含路径穿越或符号链接。
+// 目标插件必须已存在，否则返回错误（请先用 ImportZip 安装）。
+func ReplaceZip(zipPath, pluginsDir string) (Manifest, error) {
+	return replaceZip(zipPath, pluginsDir, "")
+}
+
+// ReplaceZipFor updates one specific installed plugin and rejects packages
+// whose manifest name differs from expectedName.
+func ReplaceZipFor(zipPath, pluginsDir, expectedName string) (Manifest, error) {
+	return replaceZip(zipPath, pluginsDir, expectedName)
+}
+
+func replaceZip(zipPath, pluginsDir, expectedName string) (Manifest, error) {
+	staged, err := StageZipFor(zipPath, pluginsDir, expectedName)
+	if err != nil {
+		return Manifest{}, err
+	}
+	return CommitStagedPlugin(pluginsDir, staged)
 }
 
 // ReplaceDir 用文件夹内容安全更新已安装插件，流程与 ReplaceZip 一致：
@@ -193,11 +241,11 @@ func swapPluginDirWithLoader(
 		return zero, err
 	}
 	backupDir := backupHolder
-	if err := os.Rename(dest, backupDir); err != nil {
+	if err := renamePluginDirWithRetry(dest, backupDir); err != nil {
 		_ = os.RemoveAll(backupHolder)
 		return zero, err
 	}
-	if err := os.Rename(tempDir, dest); err != nil {
+	if err := renamePluginDirWithRetry(tempDir, dest); err != nil {
 		return zero, rollbackPluginSwap(dest, tempDir, backupDir, err)
 	}
 	installed, err := loadManifest(filepath.Join(dest, "plugin.json"))
@@ -214,6 +262,21 @@ func swapPluginDirWithLoader(
 	}
 	_ = os.RemoveAll(backupDir)
 	return installed, nil
+}
+
+func renamePluginDirWithRetry(src, dst string) error {
+	var err error
+	for i := 0; i < 10; i++ {
+		err = os.Rename(src, dst)
+		if err == nil {
+			return nil
+		}
+		if os.IsNotExist(err) {
+			return err
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	return err
 }
 
 func rollbackPluginSwap(dest, tempDir, backupDir string, primaryErr error) error {

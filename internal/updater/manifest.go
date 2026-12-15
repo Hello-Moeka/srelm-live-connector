@@ -1,0 +1,290 @@
+package updater
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const (
+	CurrentSchemaVersion  = 1
+	AppTypeDesktopModular = "desktop-modular"
+)
+
+var (
+	appIDPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]?$`)
+	channelPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]?$`)
+	filenamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+	sha256Pattern   = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+// Envelope 是带 Ed25519 签名的清单一级封装。
+type Envelope struct {
+	KeyID           string `json:"keyId"`
+	PayloadBase64   string `json:"payloadBase64"`
+	SignatureBase64 string `json:"signatureBase64"`
+}
+
+// ManifestPayload 是解码后的 Srelm desktop-modular 清单主体。
+type ManifestPayload struct {
+	SchemaVersion int                      `json:"schemaVersion"`
+	AppID         string                   `json:"appId"`
+	DisplayName   string                   `json:"displayName"`
+	AppType       string                   `json:"appType"`
+	Channel       string                   `json:"channel"`
+	GeneratedAt   string                   `json:"generatedAt"`
+	Summary       string                   `json:"summary,omitempty"`
+	Base          *BaseRelease             `json:"base,omitempty"`
+	Plugins       map[string]PluginRelease `json:"plugins,omitempty"`
+}
+
+// BaseRelease 描述 Srelm 底座主程序包及可选安装程序。
+type BaseRelease struct {
+	Version            string          `json:"version"`
+	PluginAPIVersion   int             `json:"pluginApiVersion"`
+	EventSchemaVersion int             `json:"eventSchemaVersion"`
+	AssetID            string          `json:"assetId"`
+	Filename           string          `json:"filename"`
+	Size               int64           `json:"size"`
+	SHA256             string          `json:"sha256"`
+	Changelog          string          `json:"changelog,omitempty"`
+	FallbackURLs       []string        `json:"fallbackUrls,omitempty"`
+	Installer          *InstallerAsset `json:"installer,omitempty"`
+}
+
+// InstallerAsset 描述门户页展示的桌面端安装程序（如 Setup.exe）。
+type InstallerAsset struct {
+	AssetID      string   `json:"assetId"`
+	Filename     string   `json:"filename"`
+	Size         int64    `json:"size"`
+	SHA256       string   `json:"sha256"`
+	FallbackURLs []string `json:"fallbackUrls,omitempty"`
+}
+
+// PluginRelease 描述独立子进程插件发布包。
+type PluginRelease struct {
+	DisplayName        string   `json:"displayName"`
+	Version            string   `json:"version"`
+	PluginAPIVersion   int      `json:"pluginApiVersion"`
+	EventSchemaVersion int      `json:"eventSchemaVersion"`
+	MinBaseVersion     string   `json:"minBaseVersion"`
+	AssetID            string   `json:"assetId"`
+	Filename           string   `json:"filename"`
+	Size               int64    `json:"size"`
+	SHA256             string   `json:"sha256"`
+	Changelog          string   `json:"changelog,omitempty"`
+	FallbackURLs       []string `json:"fallbackUrls,omitempty"`
+}
+
+// AssetSpec 表示下载器统一消费的受保护资产信息。
+type AssetSpec struct {
+	Target       string
+	AssetID      string
+	Filename     string
+	Size         int64
+	SHA256       string
+	FallbackURLs []string
+}
+
+// AssetSpec 返回底座 ZIP 下载规格。
+func (b *BaseRelease) AssetSpec() AssetSpec {
+	return AssetSpec{
+		Target:       "base",
+		AssetID:      b.AssetID,
+		Filename:     b.Filename,
+		Size:         b.Size,
+		SHA256:       b.SHA256,
+		FallbackURLs: append([]string(nil), b.FallbackURLs...),
+	}
+}
+
+// AssetSpec 返回插件 ZIP 下载规格。
+func (p PluginRelease) AssetSpec(name string) AssetSpec {
+	return AssetSpec{
+		Target:       name,
+		AssetID:      p.AssetID,
+		Filename:     p.Filename,
+		Size:         p.Size,
+		SHA256:       p.SHA256,
+		FallbackURLs: append([]string(nil), p.FallbackURLs...),
+	}
+}
+
+// DecodeAndVerifyEnvelope 解析签名信封、执行 Fail-Closed Ed25519 验签并校验 Payload。
+func DecodeAndVerifyEnvelope(raw []byte, pubKeys map[string]ed25519.PublicKey) (Envelope, ManifestPayload, error) {
+	var env Envelope
+	var payload ManifestPayload
+
+	if len(pubKeys) == 0 {
+		return env, payload, fmt.Errorf("未提供受信任的 Ed25519 公钥")
+	}
+	if err := decodeSingleJSON(raw, &env); err != nil {
+		return env, payload, fmt.Errorf("解析签名信封失败: %w", err)
+	}
+	if strings.TrimSpace(env.KeyID) == "" {
+		return env, payload, fmt.Errorf("签名信封缺少 keyId")
+	}
+
+	payloadBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(env.PayloadBase64))
+	if err != nil {
+		return env, payload, fmt.Errorf("payloadBase64 解码失败: %w", err)
+	}
+	sigBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(env.SignatureBase64))
+	if err != nil {
+		return env, payload, fmt.Errorf("signatureBase64 解码失败: %w", err)
+	}
+
+	pub, ok := pubKeys[env.KeyID]
+	if !ok {
+		return env, payload, fmt.Errorf("未知签名公钥 keyId=%q", env.KeyID)
+	}
+	if len(pub) != ed25519.PublicKeySize || len(sigBytes) != ed25519.SignatureSize || !ed25519.Verify(pub, payloadBytes, sigBytes) {
+		return env, payload, fmt.Errorf("清单 Ed25519 签名验证失败 (keyId=%q)", env.KeyID)
+	}
+
+	if err := decodeSingleJSON(payloadBytes, &payload); err != nil {
+		return env, payload, fmt.Errorf("解析 payload JSON 失败: %w", err)
+	}
+	if err := payload.Validate(); err != nil {
+		return env, payload, err
+	}
+	return env, payload, nil
+}
+
+func decodeSingleJSON(raw []byte, dst any) error {
+	clean := bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
+	dec := json.NewDecoder(bytes.NewReader(clean))
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("JSON 内容包含多余数据")
+		}
+		return err
+	}
+	return nil
+}
+
+// ValidateSafeFilename 校验文件名是否为单层安全 ASCII 文件名。
+func ValidateSafeFilename(name string) error {
+	if name == "" || name == "." || name == ".." {
+		return fmt.Errorf("文件名不能为空或相对路径")
+	}
+	if strings.ContainsAny(name, `/\`) {
+		return fmt.Errorf("文件名 %q 不允许包含路径分隔符", name)
+	}
+	if !filenamePattern.MatchString(name) {
+		return fmt.Errorf("文件名 %q 必须仅包含 ASCII 字母、数字、点、下划线或连字符", name)
+	}
+	return nil
+}
+
+func validateAssetMeta(assetID, filename string, size int64, sha string, fallbacks []string) error {
+	if strings.TrimSpace(assetID) == "" {
+		return fmt.Errorf("assetId 不能为空")
+	}
+	if err := ValidateSafeFilename(filename); err != nil {
+		return err
+	}
+	if size <= 0 {
+		return fmt.Errorf("资产 %s 的 size 必须大于 0", assetID)
+	}
+	if !sha256Pattern.MatchString(sha) {
+		return fmt.Errorf("资产 %s 的 sha256 格式无效（需 64 位小写十六进制）", assetID)
+	}
+	for _, rawURL := range fallbacks {
+		u, err := url.Parse(strings.TrimSpace(rawURL))
+		if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
+			return fmt.Errorf("资产 %s 的 fallbackUrl %q 必须为合法 https:// 地址", assetID, rawURL)
+		}
+	}
+	return nil
+}
+
+// Validate 校验 ManifestPayload 完整性与安全约束。
+func (p *ManifestPayload) Validate() error {
+	if p.SchemaVersion != CurrentSchemaVersion {
+		return fmt.Errorf("不支持的 schemaVersion=%d", p.SchemaVersion)
+	}
+	if !appIDPattern.MatchString(p.AppID) || p.AppID != DefaultAppID {
+		return fmt.Errorf("appId %q 与预期 %q 不一致", p.AppID, DefaultAppID)
+	}
+	if strings.TrimSpace(p.DisplayName) == "" {
+		return fmt.Errorf("displayName 不能为空")
+	}
+	if p.AppType != AppTypeDesktopModular {
+		return fmt.Errorf("appType %q 不受支持，预期为 %q", p.AppType, AppTypeDesktopModular)
+	}
+	if p.Channel == "" {
+		p.Channel = DefaultChannel
+	}
+	if !channelPattern.MatchString(p.Channel) {
+		return fmt.Errorf("channel %q 格式无效", p.Channel)
+	}
+	if _, err := time.Parse(time.RFC3339, strings.TrimSpace(p.GeneratedAt)); err != nil {
+		return fmt.Errorf("generatedAt %q 必须为合法 RFC3339 时间: %w", p.GeneratedAt, err)
+	}
+	if p.Base == nil && len(p.Plugins) == 0 {
+		return fmt.Errorf("desktop-modular 清单至少需包含 base 或 plugins")
+	}
+	if p.Base != nil {
+		if _, err := ParseSemVer(p.Base.Version, false); err != nil {
+			return fmt.Errorf("base.version 无效: %w", err)
+		}
+		if err := validateAssetMeta(p.Base.AssetID, p.Base.Filename, p.Base.Size, p.Base.SHA256, p.Base.FallbackURLs); err != nil {
+			return fmt.Errorf("base 资产校验失败: %w", err)
+		}
+		if p.Base.Installer != nil {
+			inst := p.Base.Installer
+			if err := validateAssetMeta(inst.AssetID, inst.Filename, inst.Size, inst.SHA256, inst.FallbackURLs); err != nil {
+				return fmt.Errorf("base.installer 资产校验失败: %w", err)
+			}
+		}
+	}
+	for name, pl := range p.Plugins {
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("存在空的插件名称")
+		}
+		if _, err := ParseSemVer(pl.Version, false); err != nil {
+			return fmt.Errorf("插件 %s 版本无效: %w", name, err)
+		}
+		if strings.TrimSpace(pl.MinBaseVersion) != "" {
+			if _, err := ParseSemVer(pl.MinBaseVersion, true); err != nil {
+				return fmt.Errorf("插件 %s minBaseVersion 无效: %w", name, err)
+			}
+		}
+		if err := validateAssetMeta(pl.AssetID, pl.Filename, pl.Size, pl.SHA256, pl.FallbackURLs); err != nil {
+			return fmt.Errorf("插件 %s 资产校验失败: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// CheckAntiRollback 校验新清单的 generatedAt 不早于本地已信任的最近清单时间，防止旧签名清单重放降级。
+func CheckAntiRollback(generatedAt, lastGeneratedAt string) error {
+	lastTrim := strings.TrimSpace(lastGeneratedAt)
+	if lastTrim == "" {
+		return nil
+	}
+	prevTime, err := time.Parse(time.RFC3339, lastTrim)
+	if err != nil {
+		return nil
+	}
+	nextTime, err := time.Parse(time.RFC3339, strings.TrimSpace(generatedAt))
+	if err != nil {
+		return fmt.Errorf("新清单 generatedAt 无效: %w", err)
+	}
+	if nextTime.Before(prevTime) {
+		return fmt.Errorf("检测到清单时间戳回退（新清单 %s 早于本地已信任清单 %s），已拒绝", generatedAt, lastGeneratedAt)
+	}
+	return nil
+}

@@ -9,17 +9,22 @@ import {
   Activity,
   AlertCircle,
   ArrowLeft,
+  ArrowUpCircle,
   Blocks,
   Check,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   CircleDot,
   Clipboard,
+  Download,
   Eye,
   EyeOff,
   FileArchive,
   Files,
   FlaskConical,
   FolderInput,
+  HelpCircle,
   Keyboard,
   LayoutDashboard,
   Link2,
@@ -30,6 +35,7 @@ import {
   QrCode,
   Radio,
   RefreshCw,
+  RotateCw,
   Save,
   ScanLine,
   ScrollText,
@@ -47,13 +53,19 @@ import {
   Zap,
 } from 'lucide-react'
 import {
+  ApplyBaseUpdateAndRestart,
+  CheckUpdates,
   ClearLogs,
   ConnectLive,
   DisconnectLive,
+  DownloadBaseUpdate,
   GetPluginDetail,
   GetSnapshot,
+  GetUpdateState,
+  IgnoreBaseUpdate,
   ImportPluginFolder,
   ImportPluginZip,
+  InstallPluginOnline,
   LogoutBilibili,
   PollQrLogin,
   RefreshPlugins,
@@ -67,6 +79,7 @@ import {
   ScanPluginOptions,
   SendSimulator,
   SetPluginEnabled,
+  SetUpdatePrefs,
   StartQrLogin,
   StartEnabledPlugins,
   StartPlugin,
@@ -74,12 +87,21 @@ import {
   StopPlugin,
   UninstallPlugin,
   UpdatePluginFolder,
+  UpdatePluginOnline,
   UpdatePluginZip,
 } from '../wailsjs/go/main/App'
 import { live, main, plugin } from '../wailsjs/go/models'
 import { ClipboardSetText, EventsOn } from '../wailsjs/runtime/runtime'
 import { EventRulesEditor } from './EventRulesEditor'
 import type { EventRuleEditorView } from './EventRulesEditor'
+import {
+  BASE_ONBOARDING_STEPS,
+  BASE_ONBOARDING_STORAGE_KEY,
+  OnboardingTour,
+  pluginOnboardingStorageKey,
+  type TourBubbleSide,
+  type TourStep,
+} from './OnboardingTour'
 import { formatError, shouldFollowLogs } from './uiUtils'
 import './App.css'
 
@@ -102,6 +124,22 @@ type ConfirmRequest = {
 }
 type CloseRequest = {
   trayAvailable: boolean
+}
+type UpdateProgress = {
+  target: string
+  stage: string
+  source: string
+  message: string
+  downloaded: number
+  total: number
+  percent: number
+}
+type UpdateResumedNotice = {
+  fromVersion: string
+  toVersion: string
+  restoredCount: number
+  restoredNames?: string[]
+  failedMessages?: string[]
 }
 
 const navigation: Array<{
@@ -187,6 +225,13 @@ export default function App() {
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
   const [closeRequest, setCloseRequest] = useState<CloseRequest | null>(null)
   const [loadError, setLoadError] = useState('')
+  const [baseTourOpen, setBaseTourOpen] = useState(false)
+  const [pluginTourOpen, setPluginTourOpen] = useState(false)
+  const [updateState, setUpdateState] = useState<main.UpdateStateView | null>(null)
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null)
+  const [baseChangelogOpen, setBaseChangelogOpen] = useState(false)
+  const [updatePrefsOpen, setUpdatePrefsOpen] = useState(false)
+  const baseTourCheckedRef = useRef(false)
   const dialogRef = useRef<HTMLFormElement>(null)
 
   useEffect(() => {
@@ -199,10 +244,35 @@ export default function App() {
       .catch((error) => {
         if (alive) setLoadError(formatError(error))
       })
+    GetUpdateState()
+      .then((next) => {
+        if (alive) setUpdateState(next)
+      })
+      .catch(() => {})
 
     const cancelSnapshot = EventsOn('app:snapshot', (...data: any[]) => {
       const next = eventPayload<main.Snapshot>(data)
       if (next) applySnapshot(next)
+    })
+    const cancelUpdateState = EventsOn('updater:state', (...data: any[]) => {
+      const next = eventPayload<main.UpdateStateView>(data)
+      if (next) setUpdateState(next)
+    })
+    const cancelUpdateProgress = EventsOn('updater:progress', (...data: any[]) => {
+      const next = eventPayload<UpdateProgress>(data)
+      if (!next) return
+      setUpdateProgress(next)
+      if (next.stage === 'done' || next.stage === 'ready') {
+        window.setTimeout(() => {
+          setUpdateProgress((cur) => (cur?.target === next.target && cur?.stage === next.stage ? null : cur))
+        }, 2500)
+      }
+    })
+    const cancelUpdateResumed = EventsOn('updater:resumed', (...data: any[]) => {
+      const next = eventPayload<UpdateResumedNotice>(data)
+      if (!next) return
+      const restored = next.restoredCount > 0 ? `，已恢复 ${next.restoredCount} 个插件` : ''
+      showNotice(`底座已在线更新至 v${next.toVersion}${restored}`)
     })
     const cancelState = EventsOn('plugin:state', (...data: any[]) => {
       const payload = eventPayload<{ name: string; state: Record<string, any> }>(data)
@@ -254,6 +324,9 @@ export default function App() {
     return () => {
       alive = false
       cancelSnapshot()
+      cancelUpdateState()
+      cancelUpdateProgress()
+      cancelUpdateResumed()
       cancelState()
       cancelLiveState()
       cancelLog()
@@ -266,6 +339,46 @@ export default function App() {
     const timer = window.setTimeout(() => setNotice(null), 4200)
     return () => window.clearTimeout(timer)
   }, [notice])
+
+  useEffect(() => {
+    if (!snapshot || baseTourCheckedRef.current) return
+    baseTourCheckedRef.current = true
+    try {
+      const seen = window.localStorage.getItem(BASE_ONBOARDING_STORAGE_KEY)
+      if (!seen) {
+        const id = window.setTimeout(() => setBaseTourOpen(true), 450)
+        return () => window.clearTimeout(id)
+      }
+    } catch {
+      // 忽略本地存储不可用情况
+    }
+  }, [Boolean(snapshot)])
+
+  useEffect(() => {
+    const pluginName = detail?.plugin.name
+    const stepCount = detail?.onboarding?.steps?.length ?? 0
+    if (!pluginName || stepCount === 0) {
+      setPluginTourOpen(false)
+      return
+    }
+    if (baseTourOpen || confirmRequest || closeRequest) return
+    try {
+      const seen = window.localStorage.getItem(pluginOnboardingStorageKey(pluginName))
+      if (!seen) {
+        const id = window.setTimeout(() => setPluginTourOpen(true), 450)
+        return () => window.clearTimeout(id)
+      }
+    } catch {
+      // 忽略本地存储不可用情况
+    }
+  }, [detail?.plugin.name, detail?.onboarding?.steps?.length, baseTourOpen, Boolean(confirmRequest), Boolean(closeRequest)])
+
+  useEffect(() => {
+    if (confirmRequest || closeRequest) {
+      setBaseTourOpen(false)
+      setPluginTourOpen(false)
+    }
+  }, [Boolean(confirmRequest), Boolean(closeRequest)])
 
   useEffect(() => {
     if (!confirmRequest && !closeRequest) return
@@ -454,11 +567,43 @@ export default function App() {
   }
 
   const leaveDetail = () => {
+    setPluginTourOpen(false)
     setDetail(null)
     setPluginTab('overview')
     setConfigDraft({})
     setScanOptions({})
   }
+
+  const closeBaseTour = () => {
+    setBaseTourOpen(false)
+    try {
+      window.localStorage.setItem(BASE_ONBOARDING_STORAGE_KEY, 'done')
+    } catch {
+      // 忽略本地存储不可用情况
+    }
+  }
+
+  const closePluginTour = () => {
+    setPluginTourOpen(false)
+    const name = detail?.plugin.name
+    if (!name) return
+    try {
+      window.localStorage.setItem(pluginOnboardingStorageKey(name), 'done')
+    } catch {
+      // 忽略本地存储不可用情况
+    }
+  }
+
+  const openBaseTour = () => {
+    setPluginTourOpen(false)
+    if (detail) {
+      leaveDetail()
+    }
+    setActivePage('live')
+    setBaseTourOpen(true)
+  }
+
+  const pluginTourSteps = toPluginTourSteps(detail?.onboarding)
 
   const confirmInputText = confirmRequest?.input?.value.trim() ?? ''
   const confirmInputNumber = Number(confirmInputText)
@@ -489,6 +634,87 @@ export default function App() {
   const enabledCount = snapshot.plugins.filter((item) => item.enabled).length
   const runningCount = snapshot.plugins.filter((item) => item.running).length
   const activeNavigation = navigation.find((item) => item.key === activePage)!
+  const pluginUpdates = updateState?.plugins ?? {}
+  const pluginUpdateCount = Object.values(pluginUpdates).filter((item) => item.updateAvailable).length
+  const baseUpdatePending = Boolean(updateState?.base?.updateAvailable && !updateState.base.ignored)
+  const baseProgress = updateProgress?.target === 'base' ? updateProgress : null
+  const showBaseUpdateBanner = Boolean(
+    updateState?.base?.staged || baseUpdatePending || baseProgress,
+  )
+  const availableUpdateCount = (baseUpdatePending ? 1 : 0) + pluginUpdateCount
+
+  const handleCheckUpdates = () =>
+    execute('check-updates', async () => {
+      const next = await CheckUpdates(true)
+      setUpdateState(next)
+      const count =
+        (next.base?.updateAvailable ? 1 : 0) +
+        Object.values(next.plugins ?? {}).filter((item) => item.updateAvailable).length
+      showNotice(count > 0 ? `发现 ${count} 项可用更新` : '当前底座和已安装插件均已是最新版本', 'info')
+    })
+
+  const handleDownloadBaseUpdate = () =>
+    execute(
+      'download-base-update',
+      async () => {
+        const next = await DownloadBaseUpdate()
+        setUpdateState(next)
+      },
+      '底座更新包已下载就绪，可随时重启生效',
+    )
+
+  const handleApplyBaseRestart = () => {
+    const targetVer = updateState?.base?.stagedVersion || updateState?.base?.latestVersion || ''
+    confirmAndRun(
+      '立即重启并更新底座',
+      `即将把底座升级到 v${targetVer}。过程会短暂断开直播连接，重启完成后会自动恢复当前运行中的插件，B站登录态与插件数据不会丢失。`,
+      '立即重启更新',
+      'primary',
+      async () => {
+        await ApplyBaseUpdateAndRestart()
+      },
+    )
+  }
+
+  const handleUpdatePluginOnline = (name: string) => {
+    const item = snapshot.plugins.find((p) => p.name === name)
+    const remote = pluginUpdates[name]
+    const run = async () => {
+      await execute(
+        `online-update:${name}`,
+        async () => {
+          const next = await UpdatePluginOnline(name)
+          applySnapshot(next)
+          setDetail(null)
+          setUpdateState(await GetUpdateState())
+        },
+        `插件 ${pluginLabel(name)} 已热更新至 v${remote?.latestVersion || ''}`,
+        { refreshOnError: true },
+      )
+    }
+    if (name === 'Srelm锁链整蛊' && Boolean(item?.state?.locked)) {
+      confirmAndRun(
+        '确认热更新锁链插件',
+        '检测到「Srelm锁链整蛊」当前正在锁定接管中，立即热更新会短暂停止插件再重启恢复。是否现在热更新？',
+        '立即热更新',
+        'primary',
+        run,
+      )
+      return
+    }
+    void run()
+  }
+
+  const handleInstallPluginOnline = (name: string, displayName: string) =>
+    execute(
+      `online-install:${name}`,
+      async () => {
+        const next = await InstallPluginOnline(name)
+        applySnapshot(next)
+        setUpdateState(await GetUpdateState())
+      },
+      `已在线安装插件 ${displayName || name}`,
+    )
 
   return (
     <div className="app-shell">
@@ -503,7 +729,7 @@ export default function App() {
           </div>
         </div>
 
-        <nav className="primary-nav" aria-label="主导航">
+        <nav className="primary-nav" aria-label="主导航" data-tour-id="sidebar-nav">
           {navigation.map((item) => {
             const Icon = item.icon
             const active = activePage === item.key
@@ -535,7 +761,28 @@ export default function App() {
           </div>
           <div className="version-line">
             <span>v{snapshot.app.version}</span>
-            <span>桌面版</span>
+            <div className="sidebar-update-actions">
+              <button
+                className="sidebar-update-btn"
+                disabled={Boolean(busy) || Boolean(updateState?.checking)}
+                onClick={() => void handleCheckUpdates()}
+                title="检查底座与插件在线更新"
+                type="button"
+              >
+                <RotateCw className={updateState?.checking || busy === 'check-updates' ? 'spin' : ''} size={12} />
+                <span>{updateState?.checking ? '检查中' : '检查更新'}</span>
+                {availableUpdateCount > 0 && <span className="sidebar-update-dot" />}
+              </button>
+              <button
+                aria-label="更新设置"
+                className="sidebar-update-gear"
+                onClick={() => setUpdatePrefsOpen((prev) => !prev)}
+                title="在线更新偏好设置"
+                type="button"
+              >
+                <Settings2 size={13} />
+              </button>
+            </div>
           </div>
         </div>
       </aside>
@@ -547,6 +794,15 @@ export default function App() {
             <h1>{activeNavigation.label}</h1>
           </div>
           <div className="header-status">
+            <button
+              className="button secondary header-guide-btn"
+              onClick={openBaseTour}
+              title="查看底座新手使用引导"
+              type="button"
+            >
+              <HelpCircle size={15} />
+              <span>使用引导</span>
+            </button>
             <div className={`credential-state ${snapshot.live.credentialConfigured ? 'ok' : 'warn'}`}>
               {snapshot.live.credentialConfigured ? (
                 <ShieldCheck size={16} />
@@ -567,6 +823,144 @@ export default function App() {
         </header>
 
         <section className="workspace-body">
+          {updatePrefsOpen && updateState && (
+            <div className="update-prefs-bar">
+              <div className="update-prefs-title">
+                <strong>在线更新设置</strong>
+                <span>
+                  {updateState.checkedAt
+                    ? `上次检查：${formatUpdateTime(updateState.checkedAt)}`
+                    : '尚未检查过在线更新'}
+                  {updateState.lastError ? ` · 异常：${updateState.lastError}` : ''}
+                </span>
+              </div>
+              <div className="update-prefs-controls">
+                <label className="update-pref-check">
+                  <input
+                    checked={updateState.autoCheckOnStartup}
+                    disabled={Boolean(busy)}
+                    onChange={(event) =>
+                      void execute('update-prefs', async () => {
+                        setUpdateState(
+                          await SetUpdatePrefs(event.target.checked, updateState.allowFallbackMirror),
+                        )
+                      })
+                    }
+                    type="checkbox"
+                  />
+                  <span>启动时自动检查更新</span>
+                </label>
+                <label className="update-pref-check">
+                  <input
+                    checked={updateState.allowFallbackMirror}
+                    disabled={Boolean(busy)}
+                    onChange={(event) =>
+                      void execute('update-prefs', async () => {
+                        setUpdateState(
+                          await SetUpdatePrefs(updateState.autoCheckOnStartup, event.target.checked),
+                        )
+                      })
+                    }
+                    type="checkbox"
+                  />
+                  <span>主源繁忙时回退 GitHub 备用源</span>
+                </label>
+                <button
+                  className="button subtle small-btn"
+                  onClick={() => setUpdatePrefsOpen(false)}
+                  type="button"
+                >
+                  收起
+                </button>
+              </div>
+            </div>
+          )}
+
+          {showBaseUpdateBanner && updateState && (
+            <div className={`base-update-banner ${updateState.base.staged ? 'ready' : ''}`}>
+              <div className="base-update-main">
+                <div className="base-update-copy">
+                  <div className="base-update-heading">
+                    <ArrowUpCircle size={17} />
+                    <strong>
+                      {updateState.base.staged
+                        ? `底座 v${updateState.base.stagedVersion} 已下载就绪，可重启生效`
+                        : `发现底座新版本 v${updateState.base.latestVersion}`}
+                    </strong>
+                    {updateState.base.size > 0 && (
+                      <span className="update-size-pill">{formatBytes(updateState.base.size)}</span>
+                    )}
+                  </div>
+                  {!updateState.base.writable && updateState.base.readOnlyReason && (
+                    <p className="base-update-warn">{updateState.base.readOnlyReason}</p>
+                  )}
+                  {baseProgress && (
+                    <div className="update-progress-wrap">
+                      <div className="update-progress-bar">
+                        <div
+                          className="update-progress-fill"
+                          style={{ width: `${Math.min(100, Math.max(4, baseProgress.percent))}%` }}
+                        />
+                      </div>
+                      <span className="update-progress-text">
+                        {formatProgressText(baseProgress)}
+                      </span>
+                    </div>
+                  )}
+                  {baseChangelogOpen && updateState.base.changelog && (
+                    <pre className="update-changelog">{updateState.base.changelog}</pre>
+                  )}
+                </div>
+                <div className="base-update-actions">
+                  {updateState.base.changelog && (
+                    <button
+                      className="button subtle small-btn"
+                      onClick={() => setBaseChangelogOpen((prev) => !prev)}
+                      type="button"
+                    >
+                      {baseChangelogOpen ? '收起说明' : '更新说明'}
+                    </button>
+                  )}
+                  {!updateState.base.staged && updateState.base.latestVersion && (
+                    <button
+                      className="button subtle small-btn"
+                      disabled={Boolean(busy)}
+                      onClick={() =>
+                        void execute('ignore-base-update', async () => {
+                          setUpdateState(await IgnoreBaseUpdate(updateState.base.latestVersion))
+                        })
+                      }
+                      type="button"
+                    >
+                      忽略此版本
+                    </button>
+                  )}
+                  {updateState.base.staged ? (
+                    <button
+                      className="button primary small-btn"
+                      disabled={Boolean(busy)}
+                      onClick={handleApplyBaseRestart}
+                      type="button"
+                    >
+                      <RotateCw size={14} />
+                      立即重启更新
+                    </button>
+                  ) : (
+                    <button
+                      className="button primary small-btn"
+                      disabled={Boolean(busy) || !updateState.base.writable}
+                      onClick={() => void handleDownloadBaseUpdate()}
+                      type="button"
+                    >
+                      <Download size={14} />
+                      {busy === 'download-base-update' ? '正在下载…' : '下载更新'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {activePage === 'live' && (
             <LivePage
               auth={snapshot.auth}
@@ -787,6 +1181,11 @@ export default function App() {
                   },
                 )
               }
+              updateState={updateState}
+              updateProgress={updateProgress}
+              onCheckUpdates={() => void handleCheckUpdates()}
+              onUpdateOnline={(name) => handleUpdatePluginOnline(name)}
+              onInstallOnline={(name, displayName) => void handleInstallPluginOnline(name, displayName)}
             />
           )}
 
@@ -799,6 +1198,7 @@ export default function App() {
               scanOptions={scanOptions}
               onBack={leaveDetail}
               onTab={setPluginTab}
+              onOpenGuide={() => setPluginTourOpen(true)}
               onNotice={showNotice}
               onConfigChange={(key, value) =>
                 setConfigDraft((current) => ({ ...current, [key]: value }))
@@ -1077,6 +1477,35 @@ export default function App() {
           </form>
         </div>
       )}
+
+      <OnboardingTour
+        open={baseTourOpen}
+        steps={BASE_ONBOARDING_STEPS}
+        badgeLabel="底座新手引导"
+        ariaLabel="Srelm 直播底座使用引导"
+        onClose={closeBaseTour}
+        onActivateStep={(step) => {
+          if (detail) {
+            leaveDetail()
+          }
+          if (step.page) {
+            setActivePage(step.page)
+          }
+        }}
+      />
+
+      <OnboardingTour
+        open={pluginTourOpen && Boolean(detail) && pluginTourSteps.length > 0}
+        steps={pluginTourSteps}
+        badgeLabel={detail?.onboarding?.badge || `${detail?.plugin.displayName || '插件'}引导`}
+        ariaLabel={detail?.onboarding?.title || '插件新手引导'}
+        onClose={closePluginTour}
+        onActivateStep={(step) => {
+          if (step.tab) {
+            setPluginTab(step.tab)
+          }
+        }}
+      />
     </div>
   )
 
@@ -1147,7 +1576,7 @@ function LivePage({
         </div>
       </section>
 
-      <section className="auth-panel">
+      <section className="auth-panel" data-tour-id="live-auth-panel">
         <div className="auth-copy">
           <div className="auth-heading">
             <div className="auth-icon">
@@ -1253,7 +1682,7 @@ function LivePage({
         </div>
       </section>
 
-      <form className="work-panel live-form" onSubmit={submit}>
+      <form className="work-panel live-form" data-tour-id="live-room-form" onSubmit={submit}>
         <div className="panel-heading">
           <div>
             <h3>连接参数</h3>
@@ -1309,7 +1738,7 @@ function LivePage({
         </div>
       </form>
 
-      <section className="work-panel connection-panel">
+      <section className="work-panel connection-panel" data-tour-id="live-connection-panel">
         <div className="panel-heading">
           <div>
             <h3>真实直播连接</h3>
@@ -1498,6 +1927,11 @@ function PluginsPage({
   onUninstall,
   onStartAll,
   onStopAll,
+  updateState,
+  updateProgress,
+  onCheckUpdates,
+  onUpdateOnline,
+  onInstallOnline,
 }: {
   plugins: main.PluginView[]
   selected: string
@@ -1515,10 +1949,21 @@ function PluginsPage({
   onUninstall: (name: string) => void
   onStartAll: () => void
   onStopAll: () => void
+  updateState: main.UpdateStateView | null
+  updateProgress: UpdateProgress | null
+  onCheckUpdates: () => void
+  onUpdateOnline: (name: string) => void
+  onInstallOnline: (name: string, displayName: string) => void
 }) {
+  const [installableOpen, setInstallableOpen] = useState(true)
   const current = plugins.find((item) => item.name === selected) ?? null
   const runningCount = plugins.filter((item) => item.running).length
   const enabledCount = plugins.filter((item) => item.enabled).length
+  const pluginUpdates = updateState?.plugins ?? {}
+  const currentUpdate = current ? pluginUpdates[current.name] : undefined
+  const installable = updateState?.installablePlugins ?? []
+  const activePluginProgress =
+    updateProgress && updateProgress.target !== 'base' ? updateProgress : null
 
   return (
     <div className="page-stack">
@@ -1545,12 +1990,21 @@ function PluginsPage({
       </section>
 
       <section className="work-panel plugins-panel">
-        <div className="table-toolbar">
+        <div className="table-toolbar" data-tour-id="plugins-toolbar">
           <div className="toolbar-title">
             <h3>插件列表</h3>
             <span>本地插件</span>
           </div>
           <div className="toolbar-actions">
+            <button
+              className="icon-text-button"
+              disabled={Boolean(busy) || Boolean(updateState?.checking)}
+              onClick={onCheckUpdates}
+              type="button"
+            >
+              <RotateCw className={busy === 'check-updates' || updateState?.checking ? 'spin' : ''} size={16} />
+              检查更新
+            </button>
             <button
               className="icon-text-button"
               disabled={Boolean(busy)}
@@ -1643,7 +2097,23 @@ function PluginsPage({
                       </div>
                     </div>
                   </td>
-                  <td className="mono-cell">{item.version}</td>
+                  <td className="mono-cell">
+                    <div className="plugin-version-cell">
+                      <span>{item.version}</span>
+                      {pluginUpdates[item.name]?.updateAvailable && (
+                        <span
+                          className={`plugin-update-pill ${pluginUpdates[item.name].compatible ? '' : 'blocked'}`}
+                          title={
+                            pluginUpdates[item.name].compatible
+                              ? `可热更新到 v${pluginUpdates[item.name].latestVersion}`
+                              : pluginUpdates[item.name].incompatReason
+                          }
+                        >
+                          → v{pluginUpdates[item.name].latestVersion}
+                        </span>
+                      )}
+                    </div>
+                  </td>
                   <td>
                     <StatusBadge plugin={item} />
                   </td>
@@ -1682,17 +2152,35 @@ function PluginsPage({
           )}
         </div>
 
-        <div className="plugin-actions">
+        {activePluginProgress && (
+          <div className="plugin-progress-strip">
+            <div className="update-progress-bar">
+              <div
+                className="update-progress-fill"
+                style={{ width: `${Math.min(100, Math.max(5, activePluginProgress.percent))}%` }}
+              />
+            </div>
+            <span className="update-progress-text">
+              [{pluginLabelForList(plugins, activePluginProgress.target)}] {formatProgressText(activePluginProgress)}
+            </span>
+          </div>
+        )}
+
+        <div className="plugin-actions" data-tour-id="plugins-actions-bar">
           <div className="selection-note">
             {current ? (
               <>
                 <strong>{current.displayName || current.name}</strong>
                 <span>
-                  {current.running
-                    ? '已启动，可进入详情'
-                    : current.enabled
-                      ? '已启用，等待启动'
-                      : '当前已停用'}
+                  {currentUpdate?.updateAvailable
+                    ? currentUpdate.compatible
+                      ? `可热更新至 v${currentUpdate.latestVersion}（${formatBytes(currentUpdate.size)}）`
+                      : currentUpdate.incompatReason
+                    : current.running
+                      ? '已启动，可进入详情'
+                      : current.enabled
+                        ? '已启用，等待启动'
+                        : '当前已停用'}
                 </span>
               </>
             ) : (
@@ -1700,6 +2188,20 @@ function PluginsPage({
             )}
           </div>
           <div className="action-row">
+            {current && currentUpdate?.updateAvailable && (
+              <button
+                className="button primary"
+                disabled={!currentUpdate.compatible || Boolean(busy)}
+                onClick={() => onUpdateOnline(current.name)}
+                title={currentUpdate.compatible ? '不断播在线热更新' : currentUpdate.incompatReason}
+                type="button"
+              >
+                <Download size={15} />
+                {busy === `online-update:${current.name}`
+                  ? '热更新中…'
+                  : `热更新 v${currentUpdate.latestVersion}`}
+              </button>
+            )}
             <button
               className="button secondary"
               disabled={!current?.enabled || current.running || Boolean(busy)}
@@ -1756,6 +2258,50 @@ function PluginsPage({
           </div>
         </div>
       </section>
+
+      {installable.length > 0 && (
+        <section className="work-panel installable-panel">
+          <button
+            className="installable-header"
+            onClick={() => setInstallableOpen((prev) => !prev)}
+            type="button"
+          >
+            <div className="toolbar-title">
+              <h3>可在线安装的官方插件</h3>
+              <span>{installable.length} 个未安装</span>
+            </div>
+            {installableOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          </button>
+          {installableOpen && (
+            <div className="installable-list">
+              {installable.map((item) => (
+                <div className="installable-card" key={item.name}>
+                  <div className="installable-info">
+                    <div className="installable-title">
+                      <strong>{item.displayName || item.name}</strong>
+                      <span className="mono-badge">v{item.version}</span>
+                      {item.size > 0 && <span className="update-size-pill">{formatBytes(item.size)}</span>}
+                    </div>
+                    {item.changelog && <p>{item.changelog}</p>}
+                    {!item.compatible && item.incompatReason && (
+                      <p className="error-text">{item.incompatReason}</p>
+                    )}
+                  </div>
+                  <button
+                    className="button primary small-btn"
+                    disabled={!item.compatible || Boolean(busy)}
+                    onClick={() => onInstallOnline(item.name, item.displayName)}
+                    type="button"
+                  >
+                    <Download size={14} />
+                    {busy === `online-install:${item.name}` ? '安装中…' : '在线安装'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   )
 }
@@ -1768,6 +2314,7 @@ function PluginDetailPage({
   scanOptions,
   onBack,
   onTab,
+  onOpenGuide,
   onNotice,
   onConfigChange,
   onScan,
@@ -1782,6 +2329,7 @@ function PluginDetailPage({
   scanOptions: Record<string, string[]>
   onBack: () => void
   onTab: (tab: PluginTab) => void
+  onOpenGuide: () => void
   onNotice: (text: string, tone?: 'success' | 'error' | 'info') => void
   onConfigChange: (key: string, value: any) => void
   onScan: (key: string) => void
@@ -1832,9 +2380,20 @@ function PluginDetailPage({
             <p>配置与文件仅在插件运行时开放。</p>
           </div>
         </div>
+        {detail.onboarding && detail.onboarding.steps.length > 0 && (
+          <button
+            className="button secondary detail-guide-btn"
+            onClick={onOpenGuide}
+            title={detail.onboarding.title || '查看插件使用引导'}
+            type="button"
+          >
+            <HelpCircle size={15} />
+            <span>使用引导</span>
+          </button>
+        )}
       </section>
 
-      <div className="detail-tabs" role="tablist">
+      <div className="detail-tabs" role="tablist" data-tour-id="plugin-detail-tabs">
         <button
           aria-controls="plugin-panel-overview"
           aria-selected={tab === 'overview'}
@@ -1909,7 +2468,7 @@ function PluginDetailPage({
           id="plugin-panel-overview"
           role="tabpanel"
         >
-          <section className="work-panel">
+          <section className="work-panel" data-tour-id="plugin-status-panel">
             <div className="panel-heading">
               <div>
                 <h3>运行状态</h3>
@@ -1933,7 +2492,7 @@ function PluginDetailPage({
             </div>
           </section>
 
-          <section className="work-panel">
+          <section className="work-panel" data-tour-id="plugin-stats-panel">
             <div className="panel-heading">
               <div>
                 <h3>运行统计</h3>
@@ -1968,7 +2527,7 @@ function PluginDetailPage({
             </div>
           </section>
 
-          <section className="work-panel">
+          <section className="work-panel" data-tour-id="plugin-actions-panel">
             <div className="panel-heading">
               <div>
                 <h3>插件操作</h3>
@@ -2054,7 +2613,7 @@ function PluginDetailPage({
               </div>
             )}
           </div>
-          <div className="panel-footer">
+          <div className="panel-footer" data-tour-id="config-save-footer">
             <div className={`inline-status ${configDirty ? 'dirty' : ''}`}>
               {configInvalid || configDirty ? (
                 <CircleDot size={15} />
@@ -2276,7 +2835,7 @@ function ConfigField({
   }, [capturingKey, onChange, onNotice])
 
   return (
-    <div className="config-field">
+    <div className="config-field" data-tour-id={`config-field-${fieldKey}`}>
       <div className="config-label">
         <label htmlFor={`config-${fieldKey}`}>{title}</label>
       </div>
@@ -2553,7 +3112,7 @@ function SimulatorPage({
         </div>
       </section>
 
-      <section className="work-panel simulator-panel">
+      <section className="work-panel simulator-panel" data-tour-id="simulator-panel">
         <div className="event-kind-grid">
           {eventKinds.map((item) => (
             <button
@@ -2764,7 +3323,7 @@ function LogsPage({
         </div>
       </section>
 
-      <section className="work-panel logs-panel">
+      <section className="work-panel logs-panel" data-tour-id="logs-panel">
         <div className="log-toolbar">
           <label className="search-box">
             <Search size={16} />
@@ -3126,6 +3685,35 @@ function humanize(value: string): string {
     .replace(/\b\w/g, (character) => character.toUpperCase())
 }
 
+function toPluginTourSteps(guide?: plugin.OnboardingGuide): TourStep[] {
+  if (!guide || !Array.isArray(guide.steps)) return []
+  return guide.steps.map((step) => {
+    const tab =
+      step.tab === 'overview' ||
+      step.tab === 'config' ||
+      step.tab === 'rules' ||
+      step.tab === 'files'
+        ? step.tab
+        : undefined
+    const preferredSide: TourBubbleSide =
+      step.preferredSide === 'top' ||
+      step.preferredSide === 'bottom' ||
+      step.preferredSide === 'left' ||
+      step.preferredSide === 'right'
+        ? step.preferredSide
+        : 'bottom'
+    return {
+      id: step.id,
+      targetId: step.targetId,
+      tab,
+      title: step.title,
+      content: step.content,
+      tip: step.tip || undefined,
+      preferredSide,
+    }
+  })
+}
+
 function configFields(schema: Record<string, any>) {
   const properties = (schema?.properties || {}) as Record<string, Record<string, any>>
   return Object.entries(properties)
@@ -3137,4 +3725,43 @@ function configFields(schema: Record<string, any>) {
         ? left.key.localeCompare(right.key)
         : leftOrder - rightOrder
     })
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return ''
+  if (bytes < 1024) return `${bytes} B`
+  const kb = bytes / 1024
+  if (kb < 1024) return `${kb.toFixed(1)} KB`
+  return `${(kb / 1024).toFixed(2)} MB`
+}
+
+function formatUpdateTime(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleString('zh-CN', {
+    hour12: false,
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+function formatProgressText(progress: UpdateProgress): string {
+  const sourceLabel =
+    progress.source === 'fallback'
+      ? 'GitHub 备用源'
+      : progress.source === 'cache'
+        ? '本地缓存'
+        : '国内高速源'
+  if (progress.total > 0 && progress.stage === 'downloading') {
+    const pct = Math.min(100, Math.max(0, Math.round(progress.percent)))
+    return `${progress.message}（${sourceLabel} · ${pct}% · ${formatBytes(progress.downloaded)} / ${formatBytes(progress.total)}）`
+  }
+  return progress.source ? `${progress.message}（${sourceLabel}）` : progress.message
+}
+
+function pluginLabelForList(plugins: main.PluginView[], name: string): string {
+  const found = plugins.find((item) => item.name === name)
+  return found?.displayName || name
 }

@@ -306,3 +306,45 @@ func TestDiscoverAllRestoresBackupWhenDestinationIsInvalid(t *testing.T) {
 		t.Fatalf("backup should be restored, stat err = %v", err)
 	}
 }
+
+func TestStageZipForAndCommitStagedPlugin(t *testing.T) {
+	root := t.TempDir()
+	pluginsDir := filepath.Join(root, "plugins")
+	writePluginDir(t, pluginsDir, "demo", "1.0.0", "old.txt", "old")
+
+	zipPath := filepath.Join(root, "demo-v1.0.1.zip")
+	writeTestZip(t, zipPath, map[string]string{
+		"demo/plugin.json": `{"name":"demo","version":"1.0.1","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`,
+		"demo/new.txt":     "new",
+	})
+
+	staged, err := StageZipFor(zipPath, pluginsDir, "demo")
+	if err != nil {
+		t.Fatalf("StageZipFor failed: %v", err)
+	}
+	defer staged.Cleanup()
+
+	// 预解压阶段旧插件目录应保持完好
+	if _, err := os.Stat(filepath.Join(pluginsDir, "demo", "old.txt")); err != nil {
+		t.Fatalf("old plugin touched during staging: %v", err)
+	}
+
+	installed, err := CommitStagedPlugin(pluginsDir, staged)
+	if err != nil {
+		t.Fatalf("CommitStagedPlugin failed: %v", err)
+	}
+	if installed.Version != "1.0.1" {
+		t.Fatalf("version = %q, want 1.0.1", installed.Version)
+	}
+	if _, err := os.Stat(filepath.Join(pluginsDir, "demo", "new.txt")); err != nil {
+		t.Fatalf("new file missing after commit: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(pluginsDir, "demo", "old.txt")); !os.IsNotExist(err) {
+		t.Fatalf("old file should be removed, stat err=%v", err)
+	}
+
+	// 名称不一致必须拒绝且不污染现有插件
+	if _, err := StageZipFor(zipPath, pluginsDir, "other"); err == nil {
+		t.Fatal("mismatched expectedName must fail")
+	}
+}

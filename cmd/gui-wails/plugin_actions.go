@@ -20,6 +20,7 @@ import (
 	"lockchain-base/internal/events"
 	"lockchain-base/internal/fsutil"
 	"lockchain-base/internal/plugin"
+	"lockchain-base/internal/updater"
 )
 
 const (
@@ -259,15 +260,15 @@ func pluginUpdateDialogConfirmed(result string) bool {
 }
 
 func validatePluginUpdateVersion(current, target string) error {
-	currentParts, err := parsePluginVersion(current)
+	currentVer, err := updater.ParseSemVer(current, true)
 	if err != nil {
 		return fmt.Errorf("当前插件版本 %q 无法比较：%w", current, err)
 	}
-	targetParts, err := parsePluginVersion(target)
+	targetVer, err := updater.ParseSemVer(target, false)
 	if err != nil {
 		return fmt.Errorf("更新包版本 %q 无法比较：%w", target, err)
 	}
-	comparison := comparePluginVersion(currentParts, targetParts)
+	comparison := currentVer.Compare(targetVer)
 	if comparison == 0 {
 		return fmt.Errorf("更新包版本 %s 与当前版本相同，无需更新", target)
 	}
@@ -275,34 +276,6 @@ func validatePluginUpdateVersion(current, target string) error {
 		return fmt.Errorf("不允许降级：当前版本 %s，更新包版本 %s", current, target)
 	}
 	return nil
-}
-
-func parsePluginVersion(value string) ([3]int, error) {
-	var out [3]int
-	match := regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)$`).FindStringSubmatch(strings.TrimSpace(value))
-	if len(match) != 4 {
-		return out, fmt.Errorf("版本号必须使用 x.y.z 格式")
-	}
-	for index := 0; index < 3; index++ {
-		number, err := strconv.Atoi(match[index+1])
-		if err != nil {
-			return out, err
-		}
-		out[index] = number
-	}
-	return out, nil
-}
-
-func comparePluginVersion(left, right [3]int) int {
-	for index := 0; index < 3; index++ {
-		if left[index] < right[index] {
-			return -1
-		}
-		if left[index] > right[index] {
-			return 1
-		}
-	}
-	return 0
 }
 
 func (a *App) UninstallPlugin(name string) (Snapshot, error) {
@@ -804,6 +777,11 @@ func (a *App) pluginDetail(name string) (PluginDetail, error) {
 	}
 	if configErr != nil {
 		detail.ConfigErr = configErr.Error()
+	}
+	if guide, err := plugin.LoadOnboarding(manifest.Dir); err != nil {
+		a.appendLog("插件 " + name + " 新手引导读取失败：" + err.Error())
+	} else {
+		detail.Onboarding = guide
 	}
 	for _, file := range manifest.EditableFiles {
 		item := PluginFileView{
