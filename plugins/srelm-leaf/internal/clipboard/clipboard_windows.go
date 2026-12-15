@@ -24,6 +24,7 @@ var (
 	globalLock       = kernel32.NewProc("GlobalLock")
 	globalUnlock     = kernel32.NewProc("GlobalUnlock")
 	globalFree       = kernel32.NewProc("GlobalFree")
+	rtlMoveMemory    = kernel32.NewProc("RtlMoveMemory")
 )
 
 func WriteText(text string) error {
@@ -41,8 +42,9 @@ func WriteText(text string) error {
 		_, _, _ = globalFree.Call(hMem)
 		return fmt.Errorf("clipboard: GlobalLock: %v", lockErr)
 	}
-	dst := unsafe.Slice((*uint16)(unsafe.Pointer(ptr)), len(utf16))
-	copy(dst, utf16)
+	if len(utf16) > 0 {
+		_, _, _ = rtlMoveMemory.Call(ptr, uintptr(unsafe.Pointer(&utf16[0])), uintptr(byteLen))
+	}
 	_, _, _ = globalUnlock.Call(hMem)
 
 	ok, _, openErr := openClipboard.Call(0)

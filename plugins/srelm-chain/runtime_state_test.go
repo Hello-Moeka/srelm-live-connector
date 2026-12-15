@@ -11,12 +11,7 @@ import (
 
 func runtimeStateTestDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp(".", ".runtime-state-test-*")
-	if err != nil {
-		t.Fatalf("create runtime state test dir: %v", err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
+	return t.TempDir()
 }
 
 func TestRuntimeStateStoreCoalescesAndFlushesOnClose(t *testing.T) {
