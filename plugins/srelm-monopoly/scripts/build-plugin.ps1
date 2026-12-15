@@ -10,7 +10,10 @@ $pluginGoDir = Join-Path $root "plugin"
 $webDist = Join-Path $webDir "dist"
 $embedDir = Join-Path $pluginGoDir "webdist"
 $distPluginDir = Join-Path $root "dist\srelm-monopoly"
-$zipPath = Join-Path $root "dist\srelm-monopoly-v1.0.0-plugin.zip"
+$manifestPath = Join-Path $root "plugin.json"
+$manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$pluginVersion = [string]$manifest.version
+$zipPath = Join-Path $root "dist\srelm-monopoly-v$pluginVersion-plugin.zip"
 
 Push-Location $webDir
 try {
@@ -51,6 +54,9 @@ finally {
 }
 
 Copy-Item -LiteralPath (Join-Path $root "plugin.json") -Destination (Join-Path $distPluginDir "plugin.json") -Force
+if (Test-Path -LiteralPath (Join-Path $root "onboarding.json")) {
+    Copy-Item -LiteralPath (Join-Path $root "onboarding.json") -Destination (Join-Path $distPluginDir "onboarding.json") -Force
+}
 if (Test-Path -LiteralPath (Join-Path $root "README.md")) {
     Copy-Item -LiteralPath (Join-Path $root "README.md") -Destination (Join-Path $distPluginDir "README.md") -Force
 }

@@ -22,7 +22,7 @@ import (
 
 const (
 	pluginName    = "捡叶子模拟器"
-	pluginVersion = "1.0"
+	pluginVersion = "1.0.1"
 )
 
 type pluginStatus struct {
@@ -116,7 +116,7 @@ func runStandalone(port int, webDir string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("捡叶子模拟器 v1.0 独立模式已启动:\n")
+	fmt.Printf("捡叶子模拟器 v%s 独立模式已启动:\n", pluginVersion)
 	fmt.Printf("  游戏地址: http://%s/\n", addr)
 	fmt.Printf("  调试地址: http://%s/?debug=1\n", addr)
 

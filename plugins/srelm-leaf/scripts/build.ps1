@@ -4,7 +4,8 @@ $Root = Split-Path -Parent $PSScriptRoot
 $WebDir = Join-Path $Root "web"
 $DistDir = Join-Path $Root "dist"
 $PluginName = "捡叶子模拟器"
-$Version = "1.0"
+$Manifest = Get-Content -LiteralPath (Join-Path $Root "plugin.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+$Version = [string]$Manifest.version
 $StageDir = Join-Path $DistDir $PluginName
 $ZipPath = Join-Path $DistDir "${PluginName}_v${Version}.zip"
 
@@ -35,6 +36,9 @@ finally {
 }
 
 Copy-Item -Path (Join-Path $Root "plugin.json") -Destination (Join-Path $StageDir "plugin.json") -Force
+if (Test-Path -LiteralPath (Join-Path $Root "onboarding.json")) {
+    Copy-Item -LiteralPath (Join-Path $Root "onboarding.json") -Destination (Join-Path $StageDir "onboarding.json") -Force
+}
 
 Write-Host "==> 3. Creating release zip: $ZipPath"
 if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }

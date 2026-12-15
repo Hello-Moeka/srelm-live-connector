@@ -47,7 +47,7 @@
 
 | 发布产物 | 适合场景 | 内容 |
 | --- | --- | --- |
-| `Setup` | 桌面一键安装与覆盖升级 | 安装向导，可选预装 `Srelm锁链整蛊 v1.1.7`、`直播间大富翁 v1.0.0`、`捡叶子模拟器 v1.0` |
+| `Setup` | 桌面一键安装与覆盖升级 | 安装向导，可选预装 `Srelm锁链整蛊 v1.1.7`、`直播间大富翁 v1.0.1`、`捡叶子模拟器 v1.0.1` |
 | `bundle` | 绿色便携、开箱即用 | 底座 `v1.2.12` + 上述三个官方插件全部预装启用 |
 | `base` | 只使用底座或自研插件 | 底座 `v1.2.12`，不含官方插件 |
 | `plugin` | 已有底座，单独安装或更新 | 分别对应三个官方插件的独立 ZIP 包 |
@@ -108,8 +108,8 @@
 | 插件 | 版本 | 说明 | 文档 |
 | --- | --- | --- | --- |
 | `Srelm锁链整蛊` | `v1.1.7` | 直播事件换算为锁链计数，支持全屏覆盖、窗口跟随与 OBS 浏览器源 | [插件 README](./plugins/srelm-chain/README.md) · [使用说明](./docs/SRELM-CHAIN-PRANK.md) |
-| `直播间大富翁` (`srelm-monopoly`) | `v1.0.0` | 双窗口大富翁棋盘互动玩法，支持 5 套造型、自定义配色、头像代理与 OBS 透明源 | [插件 README](./plugins/srelm-monopoly/README.md) |
-| `捡叶子模拟器` (`srelm-leaf`) | `v1.0` | 直播事件驱动的捡叶子互动游戏，包含 25 节点技能树、特殊叶连锁与调试面板 | [插件 README](./plugins/srelm-leaf/README.md) |
+| `直播间大富翁` (`srelm-monopoly`) | `v1.0.1` | 双窗口大富翁棋盘互动玩法，支持 5 套造型、自定义配色、头像代理与 OBS 透明源 | [插件 README](./plugins/srelm-monopoly/README.md) |
+| `捡叶子模拟器` (`srelm-leaf`) | `v1.0.1` | 直播事件驱动的捡叶子互动游戏，包含 25 节点技能树、特殊叶连锁与调试面板 | [插件 README](./plugins/srelm-leaf/README.md) |
 
 ### Srelm锁链整蛊要点
 
@@ -179,8 +179,8 @@ powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1 -Version 1.
 dist/srelm-live-connector-v1.2.12-base.zip
 dist/srelm-live-connector-v1.2.12-bundle.zip
 dist/srelm-chain-prank-v1.1.7-plugin.zip
-dist/srelm-monopoly-v1.0.0-plugin.zip
-dist/srelm-leaf-simulator-v1.0-plugin.zip
+dist/srelm-monopoly-v1.0.1-plugin.zip
+dist/srelm-leaf-simulator-v1.0.1-plugin.zip
 dist/SrelmB站玩法连接器-Setup-v1.2.12.exe
 dist/SHA256SUMS.txt
 ```

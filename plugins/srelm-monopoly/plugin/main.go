@@ -19,7 +19,7 @@ import (
 
 const (
 	pluginName    = "srelm-monopoly"
-	pluginVersion = "1.0.0"
+	pluginVersion = "1.0.1"
 )
 
 type pluginConfig struct {

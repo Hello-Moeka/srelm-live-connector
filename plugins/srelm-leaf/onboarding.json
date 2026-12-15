@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "badge": "捡叶子引导",
+  "title": "捡叶子模拟器快速引导",
+  "steps": [
+    {
+      "id": "leaf-welcome",
+      "targetId": "plugin-detail-tabs",
+      "tab": "overview",
+      "preferredSide": "bottom",
+      "title": "欢迎使用捡叶子模拟器",
+      "content": "捡叶子模拟器会把直播间的弹幕、礼物、上舰、醒目留言和互动实时转化为游戏内的叶片掉落、特殊叶连锁与升级收益，并通过本机浏览器源页面呈现。\n\n你只需将浏览器源地址添加到 OBS 或在浏览器中打开，即可边直播边和观众一起收集叶子、点亮技能树。",
+      "tip": "游戏画面内自带交互式新手教程和 25 节点技能树，首次打开游戏页面时可跟随画面引导体验。"
+    },
+    {
+      "id": "leaf-actions",
+      "targetId": "plugin-actions-panel",
+      "tab": "overview",
+      "preferredSide": "top",
+      "title": "一键复制 OBS 地址或调试地址",
+      "content": "• 复制 OBS 地址：把当前游戏浏览器源地址复制到剪贴板，在 OBS 中添加「浏览器」来源粘贴即可使用。\n• 复制调试地址：复制带 ?debug=1 的调试页面地址，在浏览器打开后可直接通过调试面板模拟各类掉落与连锁效果。",
+      "tip": "如果不连接真实直播间，也可以结合底座左侧「模拟触发」发送弹幕或礼物事件来测试游戏联动效果。"
+    },
+    {
+      "id": "leaf-status",
+      "targetId": "plugin-status-panel",
+      "tab": "overview",
+      "preferredSide": "bottom",
+      "title": "查看游戏实例与事件同步状态",
+      "content": "这里实时展示累计接收事件数、当前页面连接数、「游戏实例」状态、最近事件类型以及实际监听端口。\n\n当你在 OBS 或浏览器中成功打开游戏页面后，「游戏实例」会从「等待页面」变为「已连接」。",
+      "tip": "如果游戏页面长期显示「等待页面」，请检查是否已将最新端口的浏览器源地址填入 OBS 或浏览器。"
+    },
+    {
+      "id": "leaf-config",
+      "targetId": "config-field-browserPort",
+      "tab": "config",
+      "preferredSide": "bottom",
+      "title": "修改浏览器源端口",
+      "content": "浏览器源服务随插件启动而运行，默认端口为 17882（支持 1024-65535 之间端口）。点击下方「复制链接」即可复制当前浏览器源地址。\n\n若 17882 与本机其他软件冲突，可在此修改端口并点击「保存配置」，随后重启插件即可生效。",
+      "tip": "以后随时可点击插件详情页右上角的「使用引导」重新查看本指引。"
+    }
+  ]
+}

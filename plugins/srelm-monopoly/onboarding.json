@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "badge": "大富翁引导",
+  "title": "直播间大富翁快速引导",
+  "steps": [
+    {
+      "id": "monopoly-welcome",
+      "targetId": "plugin-detail-tabs",
+      "tab": "overview",
+      "preferredSide": "bottom",
+      "title": "欢迎使用直播间大富翁",
+      "content": "底座详情页负责查看棋盘运行状态、快速打开浏览器控制台以及配置服务端口与自启动选项。\n\n具体的棋盘格子内容、送礼加次数规则、外观配色与摇骰子操作都在浏览器里的「主播控制台」中完成。",
+      "tip": "打开「主播控制台」后，页面内置了专门的棋盘操作引导，可带你快速熟悉双圈布局与礼物配置。"
+    },
+    {
+      "id": "monopoly-actions",
+      "targetId": "plugin-actions-panel",
+      "tab": "overview",
+      "preferredSide": "top",
+      "title": "快速打开控制台与重置进度",
+      "content": "• 打开主播控制台：在默认浏览器中打开大富翁主播操作台，编辑格子玩法、设置礼物规则并控制摇骰子。\n• 清空当前对局进度：清空所有参与玩家的位置与剩余摇骰次数，已配置好的棋盘格与礼物规则会完整保留。",
+      "tip": "默认会在启动插件时自动弹出主播控制台；如果不小心关掉了窗口，随时在这里重新打开即可。"
+    },
+    {
+      "id": "monopoly-status",
+      "targetId": "plugin-status-panel",
+      "tab": "overview",
+      "preferredSide": "bottom",
+      "title": "实时监控对局与连接状态",
+      "content": "这里会实时显示主播控制台地址、OBS 透明画面地址、当前棋盘格数、参与玩家数、待摇总次数、在线页面连接数以及最近收到的直播事件类型。",
+      "tip": "当「在线页面数」大于 0 时，表示主播控制台或 OBS 浏览器源已成功连接到插件实时通道。"
+    },
+    {
+      "id": "monopoly-config",
+      "targetId": "config-field-browserPort",
+      "tab": "config",
+      "preferredSide": "bottom",
+      "title": "配置浏览器源端口与 OBS 地址",
+      "content": "大富翁默认使用本机 17890 端口同时提供主播控制台与 OBS 透明直播画面（/?mode=overlay）。点击下方「复制链接」即可复制到 OBS「浏览器」来源。\n\n下方开关「启动插件时自动打开主播控制台」可按习惯自由开启或关闭；如修改了端口号，保存后需重启插件才会生效。",
+      "tip": "以后随时可点击插件详情页右上角的「使用引导」重新查看本指引。"
+    }
+  ]
+}

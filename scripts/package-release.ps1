@@ -361,11 +361,11 @@ try {
         -ForbiddenEntries @("${pluginRoot}session.dat", "${pluginRoot}rules.json")
     Assert-ReleaseZip `
         -Path $leafZipPath `
-        -RequiredEntries @("${leafRoot}plugin.json", "${leafRoot}$leafPluginName.exe") `
+        -RequiredEntries @("${leafRoot}plugin.json", "${leafRoot}onboarding.json", "${leafRoot}$leafPluginName.exe") `
         -ForbiddenEntries @("${leafRoot}session.dat", "${leafRoot}rules.json")
     Assert-ReleaseZip `
         -Path $monopolyZipPath `
-        -RequiredEntries @("${monopolyRoot}plugin.json", "${monopolyRoot}$monopolyPluginName.exe") `
+        -RequiredEntries @("${monopolyRoot}plugin.json", "${monopolyRoot}onboarding.json", "${monopolyRoot}$monopolyPluginName.exe") `
         -ForbiddenEntries @("${monopolyRoot}session.dat", "${monopolyRoot}rules.json")
     Assert-ReleaseZip `
         -Path $bundleZipPath `
@@ -377,8 +377,10 @@ try {
             "${bundledPluginRoot}onboarding.json",
             "${bundledPluginRoot}$pluginName.exe",
             "${bundledLeafRoot}plugin.json",
+            "${bundledLeafRoot}onboarding.json",
             "${bundledLeafRoot}$leafPluginName.exe",
             "${bundledMonopolyRoot}plugin.json",
+            "${bundledMonopolyRoot}onboarding.json",
             "${bundledMonopolyRoot}$monopolyPluginName.exe"
         ) `
         -ForbiddenEntries @("${appRoot}session.dat", "${appRoot}rules.json")

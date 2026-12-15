@@ -1,7 +1,7 @@
 {
   "name": "srelm-monopoly",
   "displayName": "直播间大富翁",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "pluginApiVersion": 1,
   "eventSchemaVersion": 1,
   "entry": {

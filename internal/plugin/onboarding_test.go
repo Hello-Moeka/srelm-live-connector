@@ -121,3 +121,29 @@ func TestLoadOnboardingValidationErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestOfficialPluginsOnboardingFilesAreValid(t *testing.T) {
+	cases := []struct {
+		dir       string
+		wantSteps int
+	}{
+		{dir: filepath.Join("..", "..", "plugins", "srelm-chain"), wantSteps: 9},
+		{dir: filepath.Join("..", "..", "plugins", "srelm-monopoly"), wantSteps: 4},
+		{dir: filepath.Join("..", "..", "plugins", "srelm-leaf"), wantSteps: 4},
+	}
+
+	for _, tc := range cases {
+		t.Run(filepath.Base(tc.dir), func(t *testing.T) {
+			guide, err := LoadOnboarding(tc.dir)
+			if err != nil {
+				t.Fatalf("LoadOnboarding(%s) failed: %v", tc.dir, err)
+			}
+			if guide == nil {
+				t.Fatalf("expected onboarding.json in %s", tc.dir)
+			}
+			if len(guide.Steps) != tc.wantSteps {
+				t.Fatalf("%s step count = %d, want %d", tc.dir, len(guide.Steps), tc.wantSteps)
+			}
+		})
+	}
+}

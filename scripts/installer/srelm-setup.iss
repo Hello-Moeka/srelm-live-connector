@@ -8,10 +8,10 @@
   #define ChainPluginVersion "1.1.7"
 #endif
 #ifndef LeafPluginVersion
-  #define LeafPluginVersion "1.0"
+  #define LeafPluginVersion "1.0.1"
 #endif
 #ifndef MonopolyPluginVersion
-  #define MonopolyPluginVersion "1.0.0"
+  #define MonopolyPluginVersion "1.0.1"
 #endif
 #ifndef StageDir
   #define StageDir "..\..\dist\.installer-staging"
