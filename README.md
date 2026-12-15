@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Hello-Moeka/srelm-live-connector/releases/latest"><img alt="Release v1.2.8" src="https://img.shields.io/badge/release-v1.2.8-2ec4b6?style=flat-square"></a>
+  <a href="https://github.com/Hello-Moeka/srelm-live-connector/releases/latest"><img alt="Release v1.2.9" src="https://img.shields.io/badge/release-v1.2.9-2ec4b6?style=flat-square"></a>
   <a href="LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-2ec4b6?style=flat-square"></a>
   <img alt="Go 1.26.5" src="https://img.shields.io/badge/Go-1.26.5-00ADD8?style=flat-square&logo=go&logoColor=white">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows11&logoColor=white">
@@ -41,15 +41,16 @@
 </p>
 </details>
 
-## 三种发布包
+## 发布包与安装程序
 
-首次使用推荐 `bundle`。已有底座、只升级插件时使用 `plugin`；只需要连接器核心、自行开发插件时使用 `base`。
+首次使用推荐 `Setup` 安装程序或 `bundle` 便携合集。已有底座、只需升级单个插件时使用对应 `plugin` 包；只需要连接器核心、自行开发插件时使用 `base`。
 
-| 发布包 | 适合场景 | 内容 |
+| 发布产物 | 适合场景 | 内容 |
 | --- | --- | --- |
-| `bundle` | 第一次安装，开箱即用 | 底座 `v1.2.8` + `Srelm锁链整蛊 v1.1.6` |
-| `base` | 只使用底座或自研插件 | 底座 `v1.2.8`，不含锁链插件 |
-| `plugin` | 已有底座，安装或更新插件 | `Srelm锁链整蛊 v1.1.6` 独立 ZIP |
+| `Setup` | 桌面一键安装与覆盖升级 | 安装向导，可选预装 `Srelm锁链整蛊 v1.1.6`、`直播间大富翁 v1.0.0`、`捡叶子模拟器 v1.0` |
+| `bundle` | 绿色便携、开箱即用 | 底座 `v1.2.9` + 上述三个官方插件全部预装启用 |
+| `base` | 只使用底座或自研插件 | 底座 `v1.2.9`，不含官方插件 |
+| `plugin` | 已有底座，单独安装或更新 | 分别对应三个官方插件的独立 ZIP 包 |
 
 压缩包解压后请保留完整目录。程序是便携模式，配置、登录会话和插件数据都会保存在主程序所在目录。运行日志当前只保存在本次进程内，退出程序后不会保留。
 
@@ -100,17 +101,23 @@
 
 > 没有连接真实直播间时，可以使用“模拟触发”发送模拟事件；模拟事件不会访问 B 站。
 
-## Srelm锁链整蛊
+## 官方插件
 
-官方插件把直播事件换算为剩余次数，并用锁链覆盖层呈现互动结果。
+本工作区统一维护三个基于 `Plugin API 1` / `Event Schema 1` 的官方插件：
+
+| 插件 | 版本 | 说明 | 文档 |
+| --- | --- | --- | --- |
+| `Srelm锁链整蛊` | `v1.1.6` | 直播事件换算为锁链计数，支持全屏覆盖、窗口跟随与 OBS 浏览器源 | [插件 README](./plugins/srelm-chain/README.md) · [使用说明](./docs/SRELM-CHAIN-PRANK.md) |
+| `直播间大富翁` (`srelm-monopoly`) | `v1.0.0` | 双窗口大富翁棋盘互动玩法，支持 5 套造型、自定义配色、头像代理与 OBS 透明源 | [插件 README](./plugins/srelm-monopoly/README.md) |
+| `捡叶子模拟器` (`srelm-leaf`) | `v1.0` | 直播事件驱动的捡叶子互动游戏，包含 25 节点技能树、特殊叶连锁与调试面板 | [插件 README](./plugins/srelm-leaf/README.md) |
+
+### Srelm锁链整蛊要点
 
 - 全屏覆盖：每台显示器独立显示，锁定期间接管键鼠。
 - 窗口跟随：目标窗口及其子窗口位于前台时启用，其他时间普通键鼠直通。
 - 仅浏览器源：供 OBS 采集，不全局占用键鼠。
 - 减数键和急停键通过实际按键录制，不要求手工输入键名。
 - 发布版默认不带触发规则；规则由主播或维护者显式创建、校验并应用。
-
-插件安装、配置和隐私说明见 [`docs/SRELM-CHAIN-PRANK.md`](./docs/SRELM-CHAIN-PRANK.md)。
 
 ## 插件开发
 
@@ -136,7 +143,19 @@
 - [插件验收清单](./docs/PLUGIN-ACCEPTANCE-CHECKLIST.md)
 - [最小可运行示例](./docs/examples/minimal-plugin/README.md)
 
-## 本地构建
+## 本地构建与测试
+
+工作区级一键测试与全量构建：
+
+```powershell
+# 运行底座与全部官方插件的 Go / 前端检查与测试
+powershell -ExecutionPolicy Bypass -File scripts/test-all.ps1
+
+# 一键构建底座、三个官方插件并打包全套发布包与安装程序
+powershell -ExecutionPolicy Bypass -File scripts/build-all.ps1 -Version 1.2.9 -Package
+```
+
+也可按组件分别执行：
 
 ```powershell
 go test -count=1 ./...
@@ -145,19 +164,24 @@ go vet ./...
 Set-Location cmd/gui-wails/frontend
 npm ci
 npm run build
-Set-Location ../..
+Set-Location ../../..
 
-powershell -ExecutionPolicy Bypass -File scripts/build-app.ps1 -Version 1.2.8
+powershell -ExecutionPolicy Bypass -File scripts/build-app.ps1 -Version 1.2.9
 powershell -ExecutionPolicy Bypass -File scripts/build-plugin.ps1
-powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1 -Version 1.2.8
+powershell -ExecutionPolicy Bypass -File plugins/srelm-monopoly/scripts/build-plugin.ps1
+powershell -ExecutionPolicy Bypass -File plugins/srelm-leaf/scripts/build.ps1
+powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1 -Version 1.2.9
 ```
 
-`package-release.ps1` 会生成以下三个发布包，并验证版本、ZIP 根目录、必要文件和敏感运行数据：
+`package-release.ps1` 会校验版本、ZIP 根目录、必要文件与敏感运行数据，并生成以下发布产物：
 
 ```text
-dist/srelm-live-connector-v1.2.8-base.zip
+dist/srelm-live-connector-v1.2.9-base.zip
+dist/srelm-live-connector-v1.2.9-bundle.zip
 dist/srelm-chain-prank-v1.1.6-plugin.zip
-dist/srelm-live-connector-v1.2.8-bundle.zip
+dist/srelm-monopoly-v1.0.0-plugin.zip
+dist/srelm-leaf-simulator-v1.0-plugin.zip
+dist/SrelmB站玩法连接器-Setup-v1.2.9.exe
 dist/SHA256SUMS.txt
 ```
 
@@ -180,15 +204,17 @@ dist/SHA256SUMS.txt
 ## 目录
 
 ```text
-cmd/base/              CLI 入口
-cmd/gui/               原生 GUI 实验入口
-cmd/gui-wails/         Wails 桌面应用与 React 前端
-internal/              配置、直播、插件宿主和事件规则
-plugins/srelm-chain/   官方锁链整蛊插件
-contracts/             插件协议、清单和事件 Schema
-docs/                  事件映射与规则文档
-assets/readme/         README 视觉与真实界面截图
-scripts/               构建与三版本发布脚本
+cmd/base/                 CLI 入口
+cmd/gui/                  原生 GUI 实验入口
+cmd/gui-wails/            Wails 桌面应用与 React 前端
+internal/                 配置、直播、插件宿主和事件规则
+plugins/srelm-chain/      官方插件：Srelm锁链整蛊
+plugins/srelm-monopoly/   官方插件：直播间大富翁
+plugins/srelm-leaf/       官方插件：捡叶子模拟器
+contracts/                插件协议、清单和事件 Schema
+docs/                     事件映射、规则与插件开发文档
+assets/readme/            README 视觉与真实界面截图
+scripts/                  测试、构建、打包与安装程序脚本（含 test-all / build-all）
 ```
 
 ## 许可证

@@ -17,8 +17,10 @@
 ## 目录结构
 
 - [docs/DESIGN.md](./docs/DESIGN.md)：完整架构、Srelm 底座头像能力核查与代理方案、玩法状态机、弹性布局算法及 OBS 透明叠加设计方案
-- [plugin.json](./plugin.json)：严格符合 Srelm v1.2.8 规范的插件清单草案
-- `web/`：使用 React + TypeScript + Vite 构建的双窗口 UI 示例项目
+- [plugin.json](./plugin.json)：符合 Srelm 规范（`pluginApiVersion: 1`、`eventSchemaVersion: 1`）的插件清单
+- `plugin/`：Go 插件主程序、stdio IPC 协议、状态持久化、内嵌静态资源服务与头像代理服务
+- `scripts/build-plugin.ps1`：一键构建前端、`go test`/`go vet`、编译 `srelm-monopoly.exe` 并输出发布 ZIP
+- `web/`：使用 React + TypeScript + Vite 构建的双窗口 UI 前端源码
 
 ## 快速运行双窗口示例
 
