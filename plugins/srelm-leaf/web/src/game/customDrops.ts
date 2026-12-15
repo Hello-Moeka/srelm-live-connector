@@ -1,3 +1,4 @@
+import { scheduleStateSync } from '../bridge/persistence';
 import {
   eventMatchTokens,
   IncomingEventKind,
@@ -108,26 +109,30 @@ function bumpCustomDropsVersion(): void {
   saveCustomDropsToStorage();
 }
 
+export function applyCustomDropsData(arr: unknown): void {
+  if (!Array.isArray(arr)) return;
+  dropsState.drops = arr
+    .filter(
+      (d): d is CustomDropItem =>
+        !!d &&
+        typeof d.id === 'string' &&
+        typeof d.label === 'string' &&
+        typeof d.triggersRaw === 'string'
+    )
+    .map((d) => ({
+      id: d.id,
+      label: d.label,
+      triggersRaw: d.triggersRaw,
+    }));
+  triggerCache.clear();
+  versionCounter++;
+}
+
 export function loadCustomDropsFromStorage(): void {
   try {
     const raw = localStorage.getItem(CUSTOM_DROPS_STORAGE_KEY);
     if (!raw) return;
-    const arr = JSON.parse(raw);
-    if (!Array.isArray(arr)) return;
-    dropsState.drops = arr
-      .filter(
-        (d): d is CustomDropItem =>
-          !!d &&
-          typeof d.id === 'string' &&
-          typeof d.label === 'string' &&
-          typeof d.triggersRaw === 'string'
-      )
-      .map((d) => ({
-        id: d.id,
-        label: d.label,
-        triggersRaw: d.triggersRaw,
-      }));
-    triggerCache.clear();
+    applyCustomDropsData(JSON.parse(raw));
   } catch {
     // ignore
   }
@@ -139,4 +144,5 @@ export function saveCustomDropsToStorage(): void {
   } catch {
     // ignore
   }
+  scheduleStateSync({ customDrops: dropsState.drops });
 }

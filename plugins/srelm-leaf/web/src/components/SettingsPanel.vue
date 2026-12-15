@@ -132,7 +132,7 @@
             点击选择图片，或将标本图标拖拽到此处
           </div>
           <div style="font-size: 12px; color: var(--hb-ink-dim); margin-top: 4px;">
-            {{ uploadStatus || '图片保存在本地 IndexedDB，刷新不丢失' }}
+            {{ uploadStatus || '图片保存在插件数据目录与本地缓存，换端口或切 OBS 不丢失' }}
           </div>
         </div>
 

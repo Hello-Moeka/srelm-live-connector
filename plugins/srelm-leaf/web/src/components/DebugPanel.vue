@@ -198,10 +198,10 @@ function replayTutorial() {
   getEngine()?.replayTutorial();
 }
 
-function clearSave() {
+async function clearSave() {
   if (window.confirm('确定清空存档并重新开始？当前进度将丢失。')) {
-    clearSaveStorage();
     resetProgressState();
+    await clearSaveStorage();
     window.location.reload();
   }
 }

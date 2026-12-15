@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"testing"
 
 	"lockchain-base/internal/eventrules"
@@ -85,5 +86,101 @@ func TestEvaluateTestInputNeverMutatesState(t *testing.T) {
 	}
 	if after, _, _ := s.Snapshot(); after != before {
 		t.Fatalf("test-rules mutated state: %d -> %d", before, after)
+	}
+}
+
+func TestIncomingEventToleratesFutureBaseFields(t *testing.T) {
+	doc := eventrules.Document{
+		SchemaVersion: eventrules.SchemaVersion,
+		Rules: []eventrules.Rule{
+			{
+				ID: "g1", Title: "gift", Enabled: true, Event: eventrules.EventGift,
+				Match:  eventrules.Match{GiftName: "人气票", MinQuantity: 1},
+				Action: eventrules.Action{Type: eventrules.ActionAdd, Value: 5},
+			},
+			{
+				ID: "d1", Title: "danmu", Enabled: true, Event: eventrules.EventDanmu,
+				Match:  eventrules.Match{Text: "锁", TextMode: eventrules.TextContains},
+				Action: eventrules.Action{Type: eventrules.ActionAdd, Value: 2},
+			},
+			{
+				ID: "sc1", Title: "sc", Enabled: true, Event: eventrules.EventSuperChat,
+				Match:  eventrules.Match{MinAmount: 30},
+				Action: eventrules.Action{Type: eventrules.ActionAdd, Value: 1},
+			},
+			{
+				ID: "gu1", Title: "guard", Enabled: true, Event: eventrules.EventGuard,
+				Match:  eventrules.Match{GuardLevel: 3, MinQuantity: 1},
+				Action: eventrules.Action{Type: eventrules.ActionAdd, Value: 20},
+			},
+			{
+				ID: "in1", Title: "interact", Enabled: true, Event: eventrules.EventInteract,
+				Match:  eventrules.Match{InteractType: 2},
+				Action: eventrules.Action{Type: eventrules.ActionAdd, Value: 3},
+			},
+		},
+	}
+
+	fixtures := []struct {
+		name     string
+		raw      string
+		wantNext int64
+	}{
+		{
+			name:     "gift with unknown fields",
+			raw:      `{"schemaVersion":1,"id":"f-gift","kind":"gift","source":"bilibili","ts":"2026-12-15T12:00:00Z","futureTop":"x","user":{"uid":1001,"uname":"观众A","face":"https://i0.hdslb.com/bfs/face/a.jpg","medal":{"level":12}},"data":{"giftName":"人气票","quantity":2,"unitPrice":0.1,"comboId":"c-1","extraMeta":{"k":"v"}}}`,
+			wantNext: 10,
+		},
+		{
+			name:     "danmu with unknown fields",
+			raw:      `{"schemaVersion":1,"id":"f-danmu","kind":"danmu","source":"bilibili","ts":"2026-12-15T12:00:01Z","futureTop":1,"user":{"uid":1002,"uname":"观众B","face":"https://i0.hdslb.com/bfs/face/b.jpg","vip":true},"data":{"text":"来把锁","color":"#FFFFFF"}}`,
+			wantNext: 2,
+		},
+		{
+			name:     "superchat with unknown fields",
+			raw:      `{"schemaVersion":1,"id":"f-sc","kind":"superchat","source":"bilibili","ts":"2026-12-15T12:00:02Z","user":{"uid":1003,"uname":"老板","face":"https://i0.hdslb.com/bfs/face/c.jpg"},"data":{"text":"加油","amount":30,"durationSec":60}}`,
+			wantNext: 30,
+		},
+		{
+			name:     "guard with unknown fields",
+			raw:      `{"schemaVersion":1,"id":"f-guard","kind":"guard","source":"bilibili","ts":"2026-12-15T12:00:03Z","user":{"uid":1004,"uname":"舰长","face":"https://i0.hdslb.com/bfs/face/d.jpg"},"data":{"guardLevel":3,"quantity":1,"toastMsg":"上舰"}}`,
+			wantNext: 20,
+		},
+		{
+			name:     "interact with unknown fields",
+			raw:      `{"schemaVersion":1,"id":"f-interact","kind":"interact","source":"bilibili","ts":"2026-12-15T12:00:04Z","user":{"uid":1005,"uname":"粉丝"},"data":{"msgType":2,"isFirst":true}}`,
+			wantNext: 3,
+		},
+	}
+
+	for _, tc := range fixtures {
+		t.Run(tc.name, func(t *testing.T) {
+			var ev events.Event
+			if err := json.Unmarshal([]byte(tc.raw), &ev); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if err := validateIncomingEvent(ev); err != nil {
+				t.Fatalf("validateIncomingEvent rejected future fields: %v", err)
+			}
+			got := eventrules.ApplyRules(doc, ev, 0)
+			if got != tc.wantNext {
+				t.Fatalf("ApplyRules = %d, want %d", got, tc.wantNext)
+			}
+		})
+	}
+
+	// Missing required field or invalid quantity still fails validation.
+	for _, badRaw := range []string{
+		`{"schemaVersion":1,"id":"bad-1","kind":"gift","source":"sim","ts":"2026-12-15T12:00:00Z","data":{"giftName":"辣条","num":1,"price":1}}`,
+		`{"schemaVersion":1,"id":"bad-2","kind":"gift","source":"sim","ts":"2026-12-15T12:00:00Z","data":{"giftName":"辣条","quantity":0,"unitPrice":1}}`,
+		`{"schemaVersion":2,"id":"bad-3","kind":"danmu","source":"sim","ts":"2026-12-15T12:00:00Z","data":{"text":"hi"}}`,
+	} {
+		var badEv events.Event
+		if err := json.Unmarshal([]byte(badRaw), &badEv); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateIncomingEvent(badEv); err == nil {
+			t.Fatalf("expected validateIncomingEvent error for %s", badRaw)
+		}
 	}
 }

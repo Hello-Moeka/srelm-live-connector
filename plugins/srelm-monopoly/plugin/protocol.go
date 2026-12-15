@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -42,6 +44,64 @@ type pluginUser struct {
 
 type pluginCommand struct {
 	Cmd string `json:"cmd"`
+}
+
+func validatePluginEvent(ev pluginEvent) error {
+	if ev.SchemaVersion != 1 {
+		return fmt.Errorf("unsupported schemaVersion: %d", ev.SchemaVersion)
+	}
+	if strings.TrimSpace(ev.ID) == "" {
+		return fmt.Errorf("missing id")
+	}
+	if strings.TrimSpace(ev.Kind) == "" {
+		return fmt.Errorf("missing kind")
+	}
+	if ev.Data == nil {
+		return fmt.Errorf("missing data")
+	}
+	if ev.Kind == "gift" {
+		giftName, ok := ev.Data["giftName"].(string)
+		if !ok || strings.TrimSpace(giftName) == "" {
+			return fmt.Errorf("missing data.giftName")
+		}
+		if _, err := parseGiftQuantity(ev.Data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func parseGiftQuantity(data map[string]any) (int64, error) {
+	raw, exists := data["quantity"]
+	if !exists {
+		return 0, fmt.Errorf("missing data.quantity")
+	}
+	var val float64
+	switch typed := raw.(type) {
+	case json.Number:
+		n, err := typed.Float64()
+		if err != nil {
+			return 0, fmt.Errorf("data.quantity must be a number")
+		}
+		val = n
+	case float64:
+		val = typed
+	case float32:
+		val = float64(typed)
+	case int:
+		val = float64(typed)
+	case int64:
+		val = float64(typed)
+	default:
+		return 0, fmt.Errorf("data.quantity must be a number")
+	}
+	if math.IsNaN(val) || math.IsInf(val, 0) || math.Trunc(val) != val {
+		return 0, fmt.Errorf("data.quantity must be an integer")
+	}
+	if val < 1 || val > float64(math.MaxInt32) {
+		return 0, fmt.Errorf("data.quantity out of range: %v", val)
+	}
+	return int64(val), nil
 }
 
 var stdoutMu sync.Mutex

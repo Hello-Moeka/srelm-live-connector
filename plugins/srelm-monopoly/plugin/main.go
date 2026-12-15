@@ -19,7 +19,7 @@ import (
 
 const (
 	pluginName    = "srelm-monopoly"
-	pluginVersion = "1.0.1"
+	pluginVersion = "1.0.2"
 )
 
 type pluginConfig struct {
@@ -192,6 +192,10 @@ func main() {
 				emitLog("warn", "收到无效事件包: "+err.Error())
 				return nil
 			}
+			if err := validatePluginEvent(ev); err != nil {
+				emitLog("warn", "收到不合法事件包: "+err.Error())
+				return nil
+			}
 			if !deduper.Accept(ev.ID) {
 				return nil
 			}
@@ -201,9 +205,10 @@ func main() {
 				if ev.User != nil {
 					giftName, _ := ev.Data["giftName"].(string)
 					blindGiftName, _ := ev.Data["blindGiftName"].(string)
-					var qty int64 = 1
-					if qf, ok := ev.Data["quantity"].(float64); ok && qf > 0 {
-						qty = int64(qf)
+					qty, qerr := parseGiftQuantity(ev.Data)
+					if qerr != nil {
+						emitLog("warn", "礼物数量无效: "+qerr.Error())
+						return nil
 					}
 					nextState, changed, _, err := store.ApplyGiftEvent(
 						ev.User.UID,

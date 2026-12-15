@@ -1,7 +1,15 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { processIncomingLeafEvent } from '../../bridge/srelmClient';
 import { formatDecimal, formatWholeDecimal } from '../decimal';
-import { applySavePayload, buildSavePayload, parseSavePayload, resetProgressState } from '../save';
+import {
+  applySavePayload,
+  buildSavePayload,
+  isTutorialDone,
+  markTutorialDone,
+  parseSavePayload,
+  resetProgressState,
+  resetTutorialDoneFlag,
+} from '../save';
 import {
   getMasterVolume,
   getShadersEnabled,
@@ -137,17 +145,38 @@ describe('Leaf game formulas and Srelm bridge', () => {
     ).toBe(false);
   });
 
-  it('serializes and restores save payload v3', () => {
+  it('serializes and restores save payload v3 including tutorialDone', () => {
+    resetTutorialDoneFlag();
+    markTutorialDone();
     addGold(12345);
     progressState.levels.agility = 3;
     progressState.unlockedMax.agility = 3;
     const raw = JSON.stringify(buildSavePayload());
     resetProgressState();
+    resetTutorialDoneFlag();
+    expect(isTutorialDone()).toBe(false);
     const parsed = parseSavePayload(raw);
     expect(parsed).not.toBeNull();
     applySavePayload(parsed!);
     expect(progressState.gold.toNumber()).toBe(12345);
     expect(progressState.levels.agility).toBe(3);
+    expect(isTutorialDone()).toBe(true);
+  });
+
+  it('ignores extra unknown fields on incoming SSE leaf events', () => {
+    const evWithExtra = {
+      id: 'ev-extra-1',
+      kind: 'gift',
+      price: 6,
+      giftName: '小花花',
+      userName: '桃桃摩卡',
+      uid: 10450385,
+      face: 'https://i0.hdslb.com/bfs/face/example.jpg',
+      extraNested: { ignored: true },
+    } as Parameters<typeof processIncomingLeafEvent>[0];
+    expect(processIncomingLeafEvent(evWithExtra)).toBe(true);
+    expect(leafQueue.state.pending).toBe(60);
+    expect(processIncomingLeafEvent(evWithExtra)).toBe(false);
   });
 
   it('persists masterVolume and shadersEnabled settings cleanly', () => {

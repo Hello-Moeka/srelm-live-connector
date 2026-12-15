@@ -1,13 +1,13 @@
 {
   "name": "捡叶子模拟器",
   "displayName": "捡叶子模拟器",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "pluginApiVersion": 1,
   "eventSchemaVersion": 1,
   "entry": {
     "command": ["捡叶子模拟器.exe"]
   },
-  "subscribe": ["danmu", "gift", "guard", "superchat", "interact"],
+  "subscribe": ["gift", "guard", "superchat"],
   "permissions": {
     "network": true
   },
@@ -64,7 +64,8 @@
         }
       },
       { "key": "discarded", "label": "丢弃数" },
-      { "key": "browserPort", "label": "本机端口" }
+      { "key": "browserPort", "label": "本机端口" },
+      { "key": "browserSourceUrl", "label": "浏览器源地址" }
     ]
   }
 }

@@ -1,3 +1,5 @@
+import { scheduleStateSync } from '../bridge/persistence';
+
 export type ProgressBarMode = 'none' | 'bar' | 'count' | 'both';
 export type IncomingEventKind = 'gift' | 'superchat' | 'guard' | string;
 
@@ -145,47 +147,70 @@ export function setShadersEnabled(enabled: boolean): void {
   }
 }
 
+export interface SettingsSnapshot {
+  giftFilterRaw: string;
+  progressBarMode: ProgressBarMode;
+  masterVolume: number;
+  shadersEnabled: boolean;
+}
+
+export function getSettingsSnapshot(): SettingsSnapshot {
+  return {
+    giftFilterRaw: settingsState.giftFilterRaw,
+    progressBarMode: settingsState.progressBarMode,
+    masterVolume: settingsState.masterVolume,
+    shadersEnabled: settingsState.shadersEnabled,
+  };
+}
+
+export function hasLocalSettings(): boolean {
+  try {
+    return Boolean(localStorage.getItem(SETTINGS_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+export function applySettingsData(rawData: unknown): void {
+  if (!rawData || typeof rawData !== 'object') return;
+  const data = rawData as {
+    giftFilterRaw?: unknown;
+    progressBarMode?: unknown;
+    masterVolume?: unknown;
+    shadersEnabled?: unknown;
+  };
+  if (typeof data.giftFilterRaw === 'string') {
+    settingsState.giftFilterRaw = data.giftFilterRaw;
+    cachedRaw = null;
+    cachedFilterSet = null;
+  }
+  if (data.progressBarMode !== undefined) {
+    settingsState.progressBarMode = normalizeProgressMode(data.progressBarMode);
+  }
+  if (data.masterVolume !== undefined) {
+    settingsState.masterVolume = normalizeMasterVolume(data.masterVolume);
+  }
+  if (typeof data.shadersEnabled === 'boolean') {
+    settingsState.shadersEnabled = data.shadersEnabled;
+  }
+}
+
 export function loadSettingsFromStorage(): void {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return;
-    const data = JSON.parse(raw) as {
-      giftFilterRaw?: unknown;
-      progressBarMode?: unknown;
-      masterVolume?: unknown;
-      shadersEnabled?: unknown;
-    };
-    if (typeof data.giftFilterRaw === 'string') {
-      settingsState.giftFilterRaw = data.giftFilterRaw;
-      cachedRaw = null;
-      cachedFilterSet = null;
-    }
-    if (data.progressBarMode !== undefined) {
-      settingsState.progressBarMode = normalizeProgressMode(data.progressBarMode);
-    }
-    if (data.masterVolume !== undefined) {
-      settingsState.masterVolume = normalizeMasterVolume(data.masterVolume);
-    }
-    if (typeof data.shadersEnabled === 'boolean') {
-      settingsState.shadersEnabled = data.shadersEnabled;
-    }
+    applySettingsData(JSON.parse(raw));
   } catch {
     // ignore
   }
 }
 
 export function saveSettingsToStorage(): void {
+  const snapshot = getSettingsSnapshot();
   try {
-    localStorage.setItem(
-      SETTINGS_STORAGE_KEY,
-      JSON.stringify({
-        giftFilterRaw: settingsState.giftFilterRaw,
-        progressBarMode: settingsState.progressBarMode,
-        masterVolume: settingsState.masterVolume,
-        shadersEnabled: settingsState.shadersEnabled,
-      })
-    );
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(snapshot));
   } catch {
     // ignore
   }
+  scheduleStateSync({ settings: snapshot });
 }

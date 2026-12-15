@@ -2,17 +2,37 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
+func reserveTestPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve port: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port
+}
+
 func TestPluginProcessContract(t *testing.T) {
-	cmd := exec.Command("go", "run", ".", "--port", "17982")
+	port := reserveTestPort(t)
+	dataDir := t.TempDir()
+
+	cmd := exec.Command("go", "run", ".", "--port", fmt.Sprintf("%d", port))
+	cmd.Env = append(os.Environ(), "SRELM_PLUGIN_DATA_DIR="+dataDir)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +77,24 @@ func TestPluginProcessContract(t *testing.T) {
 		}
 	}
 
-	// 1. Expect ready within 5s
+	readUntil := func(timeout time.Duration, match func(map[string]any) bool) (map[string]any, error) {
+		deadline := time.Now().Add(timeout)
+		for {
+			rem := time.Until(deadline)
+			if rem <= 0 {
+				return nil, io.ErrNoProgress
+			}
+			frame, err := readFrame(rem)
+			if err != nil {
+				return nil, err
+			}
+			if match(frame) {
+				return frame, nil
+			}
+		}
+	}
+
+	// 1. Expect ready within 10s (go run compile)
 	f1, err := readFrame(10 * time.Second)
 	if err != nil {
 		t.Fatalf("read ready: %v", err)
@@ -71,9 +108,14 @@ func TestPluginProcessContract(t *testing.T) {
 	if err != nil || f2["type"] != "action" {
 		t.Fatalf("expected initial status action, got %+v err=%v", f2, err)
 	}
+	initPayload, _ := f2["payload"].(map[string]any)
+	wantURL := fmt.Sprintf("http://127.0.0.1:%d/", port)
+	if initPayload["browserSourceUrl"] != wantURL {
+		t.Fatalf("expected browserSourceUrl=%q in status-init, got %+v", wantURL, initPayload)
+	}
 
-	// 2. Send hello + ping -> expect pong with matching id
-	_, _ = io.WriteString(stdin, `{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.2.8","protocol":1}}`+"\n")
+	// 2. Send hello (v1.2.12) + ping -> expect pong with matching id
+	_, _ = io.WriteString(stdin, `{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.2.12","protocol":1}}`+"\n")
 	_, _ = io.WriteString(stdin, `{"v":1,"type":"ping","id":"ping-42"}`+"\n")
 
 	f3, err := readFrame(3 * time.Second)
@@ -81,15 +123,120 @@ func TestPluginProcessContract(t *testing.T) {
 		t.Fatalf("expected pong ping-42, got %+v err=%v", f3, err)
 	}
 
-	// 3. Send gift event -> expect status action update
-	_, _ = io.WriteString(stdin, `{"v":1,"type":"event","id":"ev-frame-1","payload":{"schemaVersion":1,"id":"bili-100","kind":"gift","source":"bilibili","ts":"2026-12-14T00:00:00Z","user":{"uid":1,"uname":"观众甲"},"data":{"giftName":"警告","quantity":1,"unitPrice":10}}}`+"\n")
-	f4, err := readFrame(3 * time.Second)
-	if err != nil || f4["type"] != "action" {
-		t.Fatalf("expected status action after event, got %+v err=%v", f4, err)
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+
+	// 3. Connect SSE client before sending real live gift event
+	sseCtx, sseCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer sseCancel()
+	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, baseURL+"/api/events", nil)
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatalf("connect SSE: %v", err)
+	}
+	defer sseResp.Body.Close()
+
+	// Drain status-clients action frame emitted when SSE connected
+	_, err = readUntil(3*time.Second, func(m map[string]any) bool {
+		return m["type"] == "action" && m["id"] == "status-clients"
+	})
+	if err != nil {
+		t.Fatalf("expected status-clients frame: %v", err)
 	}
 
-	// Verify HTTP server is serving
-	resp, err := http.Get("http://127.0.0.1:17982/api/health")
+	// 4. Send gift event carrying user.face and future unknown fields -> must NOT be discarded
+	_, _ = io.WriteString(stdin, `{"v":1,"type":"event","id":"ev-frame-1","payload":{"schemaVersion":1,"id":"bili-100","kind":"gift","source":"bilibili","ts":"2026-12-15T00:00:00Z","futureTop":"x","user":{"uid":1,"uname":"观众甲","face":"https://i0.hdslb.com/bfs/face/test.jpg"},"data":{"giftName":"警告","quantity":1,"unitPrice":10,"futureData":true}}}`+"\n")
+
+	evStatus, err := readUntil(3*time.Second, func(m map[string]any) bool {
+		return m["type"] == "action" && m["id"] == "status-event"
+	})
+	if err != nil {
+		t.Fatalf("expected status-event action after gift: %v", err)
+	}
+	payload, _ := evStatus["payload"].(map[string]any)
+	if payload["events"] != float64(1) || payload["discarded"] != float64(0) || payload["lastEvent"] != "gift" || payload["browserSourceUrl"] != wantURL {
+		t.Fatalf("gift with user.face was not accepted cleanly: payload=%+v", payload)
+	}
+
+	// Verify SSE delivered the leaf_event
+	sseCh := make(chan string, 1)
+	go func() {
+		sc := bufio.NewScanner(sseResp.Body)
+		for sc.Scan() {
+			line := sc.Text()
+			if strings.HasPrefix(line, "data: ") && strings.Contains(line, "bili-100") {
+				sseCh <- line
+				return
+			}
+		}
+	}()
+	select {
+	case gotSSE := <-sseCh:
+		if !strings.Contains(gotSSE, `"giftName":"警告"`) {
+			t.Fatalf("unexpected SSE payload: %s", gotSSE)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("SSE client did not receive gift with user.face")
+	}
+	sseCancel()
+
+	// 4b. Send burst of future-base gift events rapidly; throttler coalesces and reports final count 4, discarded 0
+	for i := 2; i <= 4; i++ {
+		_, _ = io.WriteString(stdin, fmt.Sprintf(`{"v":1,"type":"event","id":"ev-burst-%d","payload":{"schemaVersion":1,"id":"bili-burst-%d","kind":"gift","source":"bilibili","ts":"2026-12-15T00:00:0%dZ","futureBurst":%d,"user":{"uid":2,"uname":"观众乙","face":"https://i0.hdslb.com/bfs/face/u2.jpg","badge":{"level":5}},"data":{"giftName":"小花花","quantity":1,"unitPrice":0.1,"extra":"ok"}}}`, i, i, i, i)+"\n")
+	}
+	burstStatus, err := readUntil(3*time.Second, func(m map[string]any) bool {
+		if m["type"] != "action" || m["id"] != "status-event" {
+			return false
+		}
+		p, _ := m["payload"].(map[string]any)
+		return p["events"] == float64(4)
+	})
+	if err != nil {
+		t.Fatalf("expected burst trailing status-event with events=4: %v", err)
+	}
+	burstPayload, _ := burstStatus["payload"].(map[string]any)
+	if burstPayload["discarded"] != float64(0) {
+		t.Fatalf("expected discarded=0 after burst, got %+v", burstPayload)
+	}
+
+	// 5. Plugin mode must disable POST /api/debug/event (404)
+	dbgResp, err := http.Post(baseURL+"/api/debug/event", "application/json", strings.NewReader(`{"price":10}`))
+	if err != nil {
+		t.Fatalf("debug post failed: %v", err)
+	}
+	_ = dbgResp.Body.Close()
+	if dbgResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 on /api/debug/event in plugin mode, got %d", dbgResp.StatusCode)
+	}
+
+	// 6. Verify /api/state persists to SRELM_PLUGIN_DATA_DIR
+	putReq, _ := http.NewRequest(http.MethodPut, baseURL+"/api/state", strings.NewReader(`{"save":{"version":3,"gold":"256","pp":2}}`))
+	putResp, err := http.DefaultClient.Do(putReq)
+	if err != nil {
+		t.Fatalf("PUT /api/state failed: %v", err)
+	}
+	_ = putResp.Body.Close()
+	if putResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /api/state expected 200, got %d", putResp.StatusCode)
+	}
+
+	getResp, err := http.Get(baseURL + "/api/state")
+	if err != nil {
+		t.Fatalf("GET /api/state failed: %v", err)
+	}
+	var stateDoc map[string]any
+	if err := json.NewDecoder(getResp.Body).Decode(&stateDoc); err != nil {
+		t.Fatal(err)
+	}
+	_ = getResp.Body.Close()
+	if stateDoc["enabled"] != true || stateDoc["hasState"] != true {
+		t.Fatalf("expected persisted state enabled=true hasState=true, got %+v", stateDoc)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "game-state.json")); err != nil {
+		t.Fatalf("expected game-state.json in SRELM_PLUGIN_DATA_DIR: %v", err)
+	}
+
+	// 7. Verify HTTP health endpoint
+	resp, err := http.Get(baseURL + "/api/health")
 	if err != nil {
 		t.Fatalf("HTTP health check failed: %v", err)
 	}
@@ -98,14 +245,17 @@ func TestPluginProcessContract(t *testing.T) {
 		t.Fatalf("expected 200 on health, got %d", resp.StatusCode)
 	}
 
-	// 4. Send reload-config command -> expect action with matching id
+	// 8. Send reload-config command -> expect action with matching id
 	_, _ = io.WriteString(stdin, `{"v":1,"type":"command","id":"reload-config","payload":{"cmd":"reload-config"}}`+"\n")
-	f5, err := readFrame(3 * time.Second)
-	if err != nil || f5["type"] != "action" || f5["id"] != "reload-config" {
-		t.Fatalf("expected reload-config action, got %+v err=%v", f5, err)
+	f5, err := readUntil(3*time.Second, func(m map[string]any) bool {
+		return m["type"] == "action" && m["id"] == "reload-config"
+	})
+	if err != nil {
+		t.Fatalf("expected reload-config action: %v", err)
 	}
+	_ = f5
 
-	// 5. Send shutdown -> expect clean exit within 2s
+	// 9. Send shutdown -> expect clean exit within 3s
 	_, _ = io.WriteString(stdin, `{"v":1,"type":"shutdown","id":"bye"}`+"\n")
 	waitCh := make(chan error, 1)
 	go func() { waitCh <- cmd.Wait() }()

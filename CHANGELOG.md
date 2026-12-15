@@ -1,5 +1,22 @@
 # Changelog
 
+## 连接协议单向兼容规范修订 & 官方插件兼容性升级 - 2026-12-15
+
+> 底座版本保持 `v1.2.12` 不变，仅修订连接规范与迭代三个官方插件版本。
+
+- **连接协议与验收规范修订（单向向后兼容 + Tolerant Reader）**：更新 `contracts/protocol.md`、`docs/PLUGIN-DEVELOPMENT-SPEC.md` 与 `docs/PLUGIN-ACCEPTANCE-CHECKLIST.md`，确立底座/插件独立演进与单向向后兼容原则（新版底座 100% 兼容旧版插件；`plugin.json` / `onboarding.json` 保持 `DisallowUnknownFields()` 严校验；`event.schema.json` 的 `additionalProperties: false` 仅约束底座出站；插件入站禁止开启拒绝未知字段或直接复用 `events.Validate`），并补齐 6.1 节 `user.face` 文档与“未来底座夹具”验收要求。
+- **捡叶子模拟器 `v1.0.2`**：
+  - 修复真实直播间礼物/SC/上舰不触发问题：`internal/bridge/mapper.go` 补充 `user.face` 并移除入站 `DisallowUnknownFields()`，新增未来底座未知字段回归测试；
+  - 收敛 `plugin.json` 的 `subscribe` 为 `["gift", "guard", "superchat"]`，同步更新 `onboarding.json`；
+  - 新增端口冲突自动顺延、`browserSourceUrl` 状态字段上报与 200ms Leading+Trailing 状态回包节流；
+  - 为 `/api/events` 增加 `id: <seq>`、5 分钟/256 条环形缓冲与 `Last-Event-ID`/未送达补发；
+  - 新增 `internal/storage` 持久化进度、设置与自定义掉落图片到 `SRELM_PLUGIN_DATA_DIR`，启动自动合并迁移旧浏览器 `localStorage` / `IndexedDB` 数据；`plugin` 模式下关闭未使用的 `POST /api/debug/event`。
+- **Srelm锁链整蛊 `v1.1.8`**：
+  - 使用插件侧宽容校验 `validateIncomingEvent` 替代底座出站的 `events.Validate`，避免未来底座新增 `data` 扩展字段时拒收事件；
+  - 调整 `shutdown` 流程，优先执行 `flushRuntimeState()` 落盘并收紧 HTTP/覆盖层关停超时至 800ms，确保在底座 2s 宽限内完成保存退出；补充未来底座未知字段夹具测试。
+- **直播间大富翁 `v1.0.2`**：
+  - 补齐入站事件 `schemaVersion == 1`、`id` 非空及礼物 `giftName` / `quantity`（`1..MaxInt32` 整数）基础校验，保持未知字段宽容忽略，补充未来底座未知字段夹具测试。
+
 ## 官方插件更新（直播间大富翁 v1.0.1 / 捡叶子模拟器 v1.0.1）- 2026-12-15
 
 - **直播间大富翁 `v1.0.1`**：新增 `onboarding.json` 底座详情页 4 步快速引导（控制台打开与重置、运行状态监控、OBS 浏览器源端口配置），首次进入详情页自动展示并支持右上角「使用引导」随时重温。

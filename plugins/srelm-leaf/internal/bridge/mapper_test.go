@@ -80,3 +80,58 @@ func TestParseAndMapEvents(t *testing.T) {
 		t.Fatalf("unexpected danmu mapping: err=%v kind=%s leaf=%+v", err, kind, leaf)
 	}
 }
+
+func TestParseAndMapAcceptsUserFaceAndFutureFields(t *testing.T) {
+	// Gift with user.face and extra future fields across envelope, user, and data
+	rawGift := json.RawMessage(`{
+		"schemaVersion":1,
+		"id":"ev-face-gift-1",
+		"kind":"gift",
+		"source":"bilibili",
+		"ts":"2026-12-15T12:00:00Z",
+		"room":"23617630",
+		"futureEnvelopeField":"ignored",
+		"user":{"uid":10450385,"uname":"桃桃摩卡","face":"https://i0.hdslb.com/bfs/face/test.jpg","medal":{"level":10}},
+		"data":{"giftName":"小花花","quantity":3,"unitPrice":0.1,"comboId":"c-1"}
+	}`)
+	kind, leaf, err := ParseAndMap(rawGift)
+	if err != nil {
+		t.Fatalf("expected gift with user.face and extra fields to succeed, got err=%v", err)
+	}
+	if kind != "gift" || leaf == nil || leaf.GiftName != "小花花" || leaf.UserName != "桃桃摩卡" || leaf.UID != 10450385 {
+		t.Fatalf("unexpected mapped gift: kind=%s leaf=%+v", kind, leaf)
+	}
+	if leaf.Price < 0.299 || leaf.Price > 0.301 {
+		t.Fatalf("expected total price ~0.3, got %v", leaf.Price)
+	}
+
+	// Superchat with user.face and extra field
+	rawSC := json.RawMessage(`{
+		"schemaVersion":1,
+		"id":"ev-face-sc-1",
+		"kind":"superchat",
+		"source":"bilibili",
+		"ts":"2026-12-15T12:00:01Z",
+		"user":{"uid":2001,"uname":"老板","face":"https://i0.hdslb.com/bfs/face/sc.jpg"},
+		"data":{"text":"加油","amount":50,"color":"#FF0000"}
+	}`)
+	kind, leaf, err = ParseAndMap(rawSC)
+	if err != nil || kind != "superchat" || leaf == nil || leaf.Price != 50 {
+		t.Fatalf("expected superchat with user.face to succeed, err=%v kind=%s leaf=%+v", err, kind, leaf)
+	}
+
+	// Guard with user.face and extra field
+	rawGuard := json.RawMessage(`{
+		"schemaVersion":1,
+		"id":"ev-face-guard-1",
+		"kind":"guard",
+		"source":"bilibili",
+		"ts":"2026-12-15T12:00:02Z",
+		"user":{"uid":2002,"uname":"舰长大人","face":"https://i0.hdslb.com/bfs/face/guard.jpg"},
+		"data":{"guardLevel":3,"quantity":1,"toastMsg":"上舰"}
+	}`)
+	kind, leaf, err = ParseAndMap(rawGuard)
+	if err != nil || kind != "guard" || leaf == nil || leaf.Price != 198 {
+		t.Fatalf("expected guard with user.face to succeed, err=%v kind=%s leaf=%+v", err, kind, leaf)
+	}
+}

@@ -1,3 +1,4 @@
+import { clearSaveOnBackend, scheduleStateSync } from '../bridge/persistence';
 import { Decimal } from './decimal';
 import { progressState } from './skills';
 import { leafQueue } from './state';
@@ -106,6 +107,16 @@ export function applySavePayload(data: SaveDataV3): void {
       };
     }
   }
+
+  tutorialDoneFlag = data.tutorialDone === true;
+}
+
+export function hasLocalSave(): boolean {
+  try {
+    return parseSavePayload(localStorage.getItem(SAVE_STORAGE_KEY)) !== null;
+  } catch {
+    return false;
+  }
 }
 
 export function loadSaveFromStorage(): boolean {
@@ -120,19 +131,22 @@ export function loadSaveFromStorage(): boolean {
 }
 
 export function saveToStorage(): void {
+  const payload = buildSavePayload();
   try {
-    localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(buildSavePayload()));
+    localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // ignore storage quota errors
   }
+  scheduleStateSync({ save: payload });
 }
 
-export function clearSaveStorage(): void {
+export async function clearSaveStorage(): Promise<void> {
   try {
     localStorage.removeItem(SAVE_STORAGE_KEY);
   } catch {
     // ignore
   }
+  await clearSaveOnBackend();
 }
 
 export function isTutorialDone(): boolean {

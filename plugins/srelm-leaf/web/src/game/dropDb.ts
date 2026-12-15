@@ -1,4 +1,11 @@
 import { ImageSource, Texture } from 'pixi.js';
+import {
+  deleteDropImageFromBackend,
+  fetchBackendDropBlob,
+  isBackendPersistenceEnabled,
+  listBackendDrops,
+  uploadDropImageToBackend,
+} from '../bridge/persistence';
 
 const DB_NAME = 'srelm-leaf2-drops';
 const DB_VERSION = 1;
@@ -40,6 +47,7 @@ function runTx<T>(mode: IDBTransactionMode, op: (store: IDBObjectStore) => IDBRe
 
 export async function putDropImage(id: string, blob: Blob): Promise<void> {
   await runTx('readwrite', (store) => store.put(blob, id));
+  await uploadDropImageToBackend(id, blob);
 }
 
 export async function deleteDropImage(id: string): Promise<void> {
@@ -48,9 +56,10 @@ export async function deleteDropImage(id: string): Promise<void> {
   } catch {
     // ignore
   }
+  await deleteDropImageFromBackend(id);
 }
 
-export async function loadAllDropImages(): Promise<Map<string, Blob>> {
+export async function loadLocalDropImages(): Promise<Map<string, Blob>> {
   const out = new Map<string, Blob>();
   try {
     const db = await openDropDb();
@@ -72,6 +81,29 @@ export async function loadAllDropImages(): Promise<Map<string, Blob>> {
     });
   } catch {
     // ignore
+  }
+  return out;
+}
+
+export async function loadAllDropImages(): Promise<Map<string, Blob>> {
+  const out = await loadLocalDropImages();
+  if (isBackendPersistenceEnabled()) {
+    const remote = await listBackendDrops();
+    if (remote && remote.enabled) {
+      for (const meta of remote.drops) {
+        if (!out.has(meta.id)) {
+          const blob = await fetchBackendDropBlob(meta.id);
+          if (blob) {
+            out.set(meta.id, blob);
+            try {
+              await runTx('readwrite', (store) => store.put(blob, meta.id));
+            } catch {
+              // ignore local cache write failure
+            }
+          }
+        }
+      }
+    }
   }
   return out;
 }

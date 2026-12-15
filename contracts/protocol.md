@@ -35,6 +35,14 @@ UTF-8，一行一条 JSON，单行上限 1 MiB，必须刷新输出。所有请�
 
 批量礼物只用一条事件表示，`data.quantity` 是该批数量。`SEND_GIFT_V2` 的盲盒结果按每个 `gift_items` 项分别分发，`data.giftName` 是爆出礼物名，`data.blindGiftName` 是盲盒名。`COMBO_SEND`、`COMBO_END`、`GIFT_STAR_PROCESS` 和点赞汇总包属于重复展示或派生状态，由底座丢弃，不再次发给插件。带冒号参数的 `cmd` 先按基础命令归类。
 
+### 前向兼容与字段解析原则（生产端 vs 消费端）
+
+- **单向向后兼容原则**：底座与插件独立演进。**新版底座必须 100% 兼容旧版插件**（底座升级不得破坏既有插件功能或逼迫旧插件同步发版）；**新插件不要求兼容旧版底座**（新插件可直接使用新底座能力，旧底座用户升级底座即可）。
+- **清单严格校验不变**：底座对插件交付的 `plugin.json` 与 `onboarding.json` 保持 `DisallowUnknownFields()` 严格校验不变。
+- **底座出站校验与 Additive-Only 演进（Producer）**：在 `protocol=1` / `eventSchemaVersion=1` 生命周期内，底座只做 Additive-Only 演进（只增可选字段与可选能力，不删改既有字段）；`contracts/event.schema.json` 中声明的 `"additionalProperties": false` 仅用于约束**底座自身出站事件**，确保不向插件输出未定义字段或泄露敏感信息。
+- **插件宽容读取铁律（Consumer / Tolerant Reader）**：插件解析来自底座的 `ipc` 消息、`event` 信封、`user`、`data`、`command` 时，**禁止启用拒绝未知字段的严格反序列化模式**（例如 Go `json.Decoder.DisallowUnknownFields()`、Python Pydantic `extra="forbid"` 等），也**不得直接复用底座出站的严格 `events.Validate`**；只需校验必需字段与数值范围，遇到已知事件携带额外可选字段（如 v1.2.9 新增的 `user.face` 或未来扩展字段）时，**必须忽略多余字段并继续正常处理当前事件**，不得把整条事件判为无效并丢弃。
+- **按需订阅与状态节流**：`plugin.json` 的 `subscribe` 应只声明插件实际消费的事件类型，避免空转接收高频 `danmu` / `interact` 事件并挤占写入队列与 stdout；高频事件下状态回包应做适当节流/合批。
+
 操作命令：
 
 ```json

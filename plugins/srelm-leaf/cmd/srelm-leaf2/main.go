@@ -18,11 +18,12 @@ import (
 	"srelm-leaf-v2/internal/ipc"
 	"srelm-leaf-v2/internal/pluginconfig"
 	"srelm-leaf-v2/internal/server"
+	"srelm-leaf-v2/internal/storage"
 )
 
 const (
 	pluginName    = "捡叶子模拟器"
-	pluginVersion = "1.0.1"
+	pluginVersion = "1.0.2"
 )
 
 type pluginStatus struct {
@@ -39,13 +40,86 @@ func (ps *pluginStatus) snapshot() map[string]any {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	return map[string]any{
-		"events":        ps.events,
-		"clients":       ps.clients,
-		"pageConnected": fmt.Sprintf("%t", ps.pageConnected),
-		"lastEvent":     ps.lastEvent,
-		"discarded":     ps.discarded,
-		"browserPort":   ps.browserPort,
+		"events":           ps.events,
+		"clients":          ps.clients,
+		"pageConnected":    fmt.Sprintf("%t", ps.pageConnected),
+		"lastEvent":        ps.lastEvent,
+		"discarded":        ps.discarded,
+		"browserPort":      ps.browserPort,
+		"browserSourceUrl": fmt.Sprintf("http://127.0.0.1:%d/", ps.browserPort),
 	}
+}
+
+func (ps *pluginStatus) setBrowserPort(port int) {
+	ps.mu.Lock()
+	ps.browserPort = port
+	ps.mu.Unlock()
+}
+
+type statusThrottler struct {
+	mu       sync.Mutex
+	interval time.Duration
+	lastSent time.Time
+	pending  bool
+	stopped  bool
+	timer    *time.Timer
+	publish  func()
+}
+
+func newStatusThrottler(interval time.Duration, publish func()) *statusThrottler {
+	return &statusThrottler{
+		interval: interval,
+		publish:  publish,
+	}
+}
+
+func (t *statusThrottler) Trigger() {
+	t.mu.Lock()
+	if t.stopped {
+		t.mu.Unlock()
+		return
+	}
+	now := time.Now()
+	elapsed := now.Sub(t.lastSent)
+	if t.lastSent.IsZero() || elapsed >= t.interval {
+		t.lastSent = now
+		t.pending = false
+		if t.timer != nil {
+			t.timer.Stop()
+			t.timer = nil
+		}
+		t.mu.Unlock()
+		t.publish()
+		return
+	}
+	t.pending = true
+	if t.timer == nil {
+		wait := t.interval - elapsed
+		t.timer = time.AfterFunc(wait, func() {
+			t.mu.Lock()
+			t.timer = nil
+			if t.stopped || !t.pending {
+				t.mu.Unlock()
+				return
+			}
+			t.pending = false
+			t.lastSent = time.Now()
+			t.mu.Unlock()
+			t.publish()
+		})
+	}
+	t.mu.Unlock()
+}
+
+func (t *statusThrottler) Stop() {
+	t.mu.Lock()
+	t.stopped = true
+	t.pending = false
+	if t.timer != nil {
+		t.timer.Stop()
+		t.timer = nil
+	}
+	t.mu.Unlock()
 }
 
 func (ps *pluginStatus) setClients(n int) {
@@ -77,6 +151,7 @@ func main() {
 	standalone := flag.Bool("standalone", false, "run standalone local browser server without Srelm stdio IPC")
 	portFlag := flag.Int("port", 0, "override HTTP browser source port (1024-65535)")
 	webDirFlag := flag.String("web-dir", "", "optional directory to serve static web files instead of embedded assets")
+	dataDirFlag := flag.String("data-dir", "", "optional directory for persistent game state and custom drops in standalone mode")
 	flag.Parse()
 
 	if *standalone {
@@ -89,7 +164,7 @@ func main() {
 			}
 			port = valid
 		}
-		if err := runStandalone(port, *webDirFlag); err != nil {
+		if err := runStandalone(port, *webDirFlag, *dataDirFlag); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -102,12 +177,17 @@ func main() {
 	}
 }
 
-func runStandalone(port int, webDir string) error {
+func runStandalone(port int, webDir, dataDir string) error {
+	store, err := storage.New(dataDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: persistent storage disabled (%v)\n", err)
+	}
 	srv, err := server.New(server.Options{
 		Port:    port,
 		Version: pluginVersion,
 		Mode:    "standalone",
 		WebDir:  webDir,
+		Store:   store,
 	})
 	if err != nil {
 		return err
@@ -144,6 +224,10 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 	writer := ipc.NewWriter(stdout)
 	status := &pluginStatus{browserPort: cfg.BrowserPort}
 	dedupWin := dedup.NewEventWindow(dedup.DefaultWindowTTL, dedup.DefaultMaxItems)
+	store, storeErr := storage.New(dataDir)
+	if storeErr != nil {
+		_ = writer.Log("log-storage", "warn", storeErr.Error())
+	}
 
 	var srv *server.Server
 	publishStatus := func(id string) {
@@ -155,6 +239,7 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 		Version: pluginVersion,
 		Mode:    "plugin",
 		WebDir:  webDir,
+		Store:   store,
 		OnClientsChange: func(clients int) {
 			status.setClients(clients)
 			publishStatus("status-clients")
@@ -168,11 +253,21 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 		_ = writer.Log("log-listen", "error", err.Error())
 		return err
 	}
+	activePort := srv.ActualPort()
+	if activePort != cfg.BrowserPort {
+		status.setBrowserPort(activePort)
+		_ = writer.Log("log-port-fallback", "warn", fmt.Sprintf("浏览器源端口 %d 已占用，自动顺延至 %d", cfg.BrowserPort, activePort))
+	}
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		defer cancel()
 		_ = srv.Close(ctx)
 	}()
+
+	eventStatusThrottler := newStatusThrottler(200*time.Millisecond, func() {
+		publishStatus("status-event")
+	})
+	defer eventStatusThrottler.Stop()
 
 	if err := writer.Ready("r1", pluginName, pluginVersion); err != nil {
 		return err
@@ -185,15 +280,16 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 		case "ping":
 			return writer.Pong(msg.ID)
 		case "shutdown":
+			eventStatusThrottler.Stop()
 			return errStop
 		case "hello":
 			return nil
 		case "event":
 			handlePluginEvent(msg.Payload, dedupWin, srv, status, writer)
-			publishStatus("status-event")
+			eventStatusThrottler.Trigger()
 			return nil
 		case "command":
-			handlePluginCommand(msg.ID, msg.Payload, cfg.BrowserPort, dataDir, status, writer)
+			handlePluginCommand(msg.ID, msg.Payload, activePort, dataDir, status, writer)
 			return nil
 		default:
 			return nil

@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -1002,7 +1004,7 @@ func main() {
 	_ = emit(ipc.Message{
 		Type:    "ready",
 		ID:      "r1",
-		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.7"}),
+		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.8"}),
 	})
 	go emitStateChanges()
 
@@ -1014,7 +1016,7 @@ func main() {
 				protocolLog("warn", "收到无法解析的事件已忽略："+err.Error())
 				return nil
 			}
-			if err := events.Validate(e); err != nil {
+			if err := validateIncomingEvent(e); err != nil {
 				protocolLog("warn", "收到不合法事件已忽略："+err.Error())
 				return emitState(m.ID)
 			}
@@ -1140,20 +1142,135 @@ func main() {
 			return emitState(m.ID)
 		case "shutdown":
 			cancelResumeCountdown()
+			flushRuntimeState()
 			liveStateEvents.close()
-			shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), 3*time.Second)
+			shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), 800*time.Millisecond)
 			if err := srv.Shutdown(shutdownContext); err != nil {
 				protocolLog("warn", "浏览器源 HTTP 服务停止超时："+err.Error())
 			}
 			cancelShutdown()
-			if os.Getenv("CHAIN_NATIVE") != "0" && !requestOverlayShutdown(5*time.Second) {
+			if os.Getenv("CHAIN_NATIVE") != "0" && !requestOverlayShutdown(800*time.Millisecond) {
 				protocolLog("warn", "覆盖层线程未在超时内退出")
 			}
-			flushRuntimeState()
 			os.Exit(0)
 		}
 		return nil
 	}, func(line []byte, err error) {
 		protocolLog("warn", "收到异常 IPC 行已跳过："+err.Error())
 	})
+}
+
+func validateIncomingEvent(e events.Event) error {
+	if e.SchemaVersion != events.SchemaVersion {
+		return fmt.Errorf("unsupported schemaVersion: %d", e.SchemaVersion)
+	}
+	if strings.TrimSpace(e.ID) == "" {
+		return fmt.Errorf("missing id")
+	}
+	if !events.ValidKind(e.Kind) {
+		return fmt.Errorf("bad kind: %s", e.Kind)
+	}
+	if e.Source != "sim" && e.Source != "bilibili" {
+		return fmt.Errorf("bad source: %s", e.Source)
+	}
+	if _, err := time.Parse(time.RFC3339, e.TS); err != nil {
+		return fmt.Errorf("bad ts: %w", err)
+	}
+	if e.User != nil {
+		if e.User.UID <= 0 {
+			return fmt.Errorf("user.uid must be positive")
+		}
+		if strings.TrimSpace(e.User.Uname) == "" {
+			return fmt.Errorf("user.uname must not be empty")
+		}
+	}
+	if e.Data == nil {
+		return fmt.Errorf("missing data")
+	}
+	switch e.Kind {
+	case "danmu":
+		return requireEventText(e.Data, "text")
+	case "gift":
+		if err := requireEventText(e.Data, "giftName"); err != nil {
+			return err
+		}
+		if _, exists := e.Data["blindGiftName"]; exists {
+			if err := requireEventText(e.Data, "blindGiftName"); err != nil {
+				return err
+			}
+		}
+		if err := requireEventIntRange(e.Data, "quantity", 1, math.MaxInt32); err != nil {
+			return err
+		}
+		return requireEventNonNegativeNumber(e.Data, "unitPrice")
+	case "guard":
+		if err := requireEventIntRange(e.Data, "guardLevel", 0, 3); err != nil {
+			return err
+		}
+		return requireEventIntRange(e.Data, "quantity", 1, math.MaxInt32)
+	case "superchat":
+		if err := requireEventText(e.Data, "text"); err != nil {
+			return err
+		}
+		return requireEventNonNegativeNumber(e.Data, "amount")
+	case "interact":
+		return requireEventIntRange(e.Data, "msgType", 1, 6)
+	case "system":
+		if err := requireEventText(e.Data, "command"); err != nil {
+			return err
+		}
+		if _, ok := e.Data["unknown"].(bool); !ok {
+			return fmt.Errorf("data.unknown must be a boolean")
+		}
+	}
+	return nil
+}
+
+func requireEventText(data map[string]any, key string) error {
+	val, ok := data[key]
+	if !ok {
+		return fmt.Errorf("missing data.%s", key)
+	}
+	text, ok := val.(string)
+	if !ok || strings.TrimSpace(text) == "" {
+		return fmt.Errorf("data.%s must be a non-empty string", key)
+	}
+	return nil
+}
+
+func requireEventIntRange(data map[string]any, key string, minVal, maxVal int64) error {
+	num, ok := eventNumber(data[key])
+	if !ok || math.IsNaN(num) || math.IsInf(num, 0) || math.Trunc(num) != num {
+		return fmt.Errorf("data.%s must be an integer", key)
+	}
+	if num < float64(minVal) || num > float64(maxVal) {
+		return fmt.Errorf("data.%s is out of range", key)
+	}
+	return nil
+}
+
+func requireEventNonNegativeNumber(data map[string]any, key string) error {
+	num, ok := eventNumber(data[key])
+	if !ok || math.IsNaN(num) || math.IsInf(num, 0) || num < 0 {
+		return fmt.Errorf("data.%s must be a non-negative number", key)
+	}
+	return nil
+}
+
+func eventNumber(value any) (float64, bool) {
+	switch typed := value.(type) {
+	case json.Number:
+		n, err := typed.Float64()
+		return n, err == nil
+	case float64:
+		return typed, true
+	case float32:
+		return float64(typed), true
+	case int:
+		return float64(typed), true
+	case int64:
+		return float64(typed), true
+	default:
+		return 0, false
+	}
 }

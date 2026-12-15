@@ -91,3 +91,76 @@ func TestDeduperRejectsDuplicateWithinWindow(t *testing.T) {
 		t.Fatal("distinct event id failed")
 	}
 }
+
+func TestValidatePluginEventToleratesFutureFieldsAndRejectsInvalid(t *testing.T) {
+	dir := t.TempDir()
+	store := newStateStore(dir)
+	initPayload, _ := json.Marshal(map[string]any{
+		"tiles": []map[string]any{
+			{"id": "t1", "title": "起点", "actionType": "none", "isStart": true},
+		},
+		"players":    []any{},
+		"giftRules":  []map[string]any{{"id": "r1", "matchType": "giftName", "giftName": "小花花", "rollsPerUnit": 1, "enabled": true}},
+		"appearance": defaultAppearance(),
+	})
+	if _, err := store.SetStateRaw(initPayload); err != nil {
+		t.Fatalf("SetStateRaw() error = %v", err)
+	}
+
+	futureGiftJSON := `{
+		"schemaVersion": 1,
+		"id": "bili-future-1",
+		"kind": "gift",
+		"source": "bilibili",
+		"ts": "2026-12-15T12:00:00Z",
+		"futureEnvelopeField": {"nested": true},
+		"user": {
+			"uid": 10450385,
+			"uname": "桃桃摩卡",
+			"face": "https://i0.hdslb.com/bfs/face/mocha.jpg",
+			"medal": {"level": 18}
+		},
+		"data": {
+			"giftName": "小花花",
+			"quantity": 3,
+			"unitPrice": 0.1,
+			"comboId": "c-99",
+			"extraData": [1, 2, 3]
+		}
+	}`
+	var ev pluginEvent
+	if err := json.Unmarshal([]byte(futureGiftJSON), &ev); err != nil {
+		t.Fatalf("unmarshal future gift: %v", err)
+	}
+	if err := validatePluginEvent(ev); err != nil {
+		t.Fatalf("validatePluginEvent rejected future fields: %v", err)
+	}
+	qty, err := parseGiftQuantity(ev.Data)
+	if err != nil || qty != 3 {
+		t.Fatalf("parseGiftQuantity = %d, err=%v", qty, err)
+	}
+	next, changed, added, err := store.ApplyGiftEvent(ev.User.UID, ev.User.Uname, ev.User.Face, "小花花", "", qty)
+	if err != nil || !changed || added != 3 || len(next.Players) != 1 || next.Players[0].RollsLeft != 3 {
+		t.Fatalf("ApplyGiftEvent failed: changed=%v added=%d err=%v state=%+v", changed, added, err, next)
+	}
+
+	// Reject bad schemaVersion, empty id, missing/non-integer/out-of-range quantity
+	badPayloads := []string{
+		`{"schemaVersion":2,"id":"b-1","kind":"gift","source":"sim","ts":"2026-12-15T12:00:00Z","data":{"giftName":"小花花","quantity":1}}`,
+		`{"schemaVersion":1,"id":"   ","kind":"gift","source":"sim","ts":"2026-12-15T12:00:00Z","data":{"giftName":"小花花","quantity":1}}`,
+		`{"schemaVersion":1,"id":"b-2","kind":"gift","source":"sim","ts":"2026-12-15T12:00:00Z","data":{"giftName":"小花花","quantity":0}}`,
+		`{"schemaVersion":1,"id":"b-3","kind":"gift","source":"sim","ts":"2026-12-15T12:00:00Z","data":{"giftName":"小花花","quantity":-2}}`,
+		`{"schemaVersion":1,"id":"b-4","kind":"gift","source":"sim","ts":"2026-12-15T12:00:00Z","data":{"giftName":"小花花","quantity":1.5}}`,
+		`{"schemaVersion":1,"id":"b-5","kind":"gift","source":"sim","ts":"2026-12-15T12:00:00Z","data":{"giftName":"小花花","quantity":2147483648}}`,
+		`{"schemaVersion":1,"id":"b-6","kind":"gift","source":"sim","ts":"2026-12-15T12:00:00Z","data":{"giftName":"小花花"}}`,
+	}
+	for _, raw := range badPayloads {
+		var bad pluginEvent
+		if err := json.Unmarshal([]byte(raw), &bad); err != nil {
+			t.Fatalf("unmarshal bad payload: %v", err)
+		}
+		if err := validatePluginEvent(bad); err == nil {
+			t.Fatalf("expected validatePluginEvent error for %s", raw)
+		}
+	}
+}

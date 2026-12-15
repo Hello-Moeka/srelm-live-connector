@@ -16,6 +16,7 @@ const SupportedSchemaVersion = 1
 type User struct {
 	UID   int64  `json:"uid"`
 	UName string `json:"uname"`
+	Face  string `json:"face,omitempty"`
 }
 
 type Envelope struct {
@@ -75,13 +76,11 @@ type systemData struct {
 	Unknown *bool  `json:"unknown"`
 }
 
-func decodeStrict(raw json.RawMessage, dst any) error {
+func decodeJSON(raw json.RawMessage, dst any) error {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return ErrInvalidEnvelope
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
+	if err := json.Unmarshal(raw, dst); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidEnvelope, err)
 	}
 	return nil
@@ -92,7 +91,7 @@ func decodeStrict(raw json.RawMessage, dst any) error {
 // Non-billable valid events (danmu, interact, system) return (kind, nil, nil).
 func ParseAndMap(raw json.RawMessage) (kind string, leaf *LeafEvent, err error) {
 	var env Envelope
-	if err := decodeStrict(raw, &env); err != nil {
+	if err := decodeJSON(raw, &env); err != nil {
 		return "", nil, err
 	}
 	if env.SchemaVersion != SupportedSchemaVersion || strings.TrimSpace(env.ID) == "" || strings.TrimSpace(env.TS) == "" {
@@ -115,7 +114,7 @@ func ParseAndMap(raw json.RawMessage) (kind string, leaf *LeafEvent, err error) 
 	switch env.Kind {
 	case "gift":
 		var d giftData
-		if err := decodeStrict(env.Data, &d); err != nil {
+		if err := decodeJSON(env.Data, &d); err != nil {
 			return "", nil, err
 		}
 		if strings.TrimSpace(d.GiftName) == "" || d.Quantity == nil || *d.Quantity < 1 || *d.Quantity > math.MaxInt32 {
@@ -140,7 +139,7 @@ func ParseAndMap(raw json.RawMessage) (kind string, leaf *LeafEvent, err error) 
 
 	case "superchat":
 		var d superchatData
-		if err := decodeStrict(env.Data, &d); err != nil {
+		if err := decodeJSON(env.Data, &d); err != nil {
 			return "", nil, err
 		}
 		if strings.TrimSpace(d.Text) == "" || d.Amount == nil || math.IsNaN(*d.Amount) || math.IsInf(*d.Amount, 0) || *d.Amount < 0 {
@@ -159,7 +158,7 @@ func ParseAndMap(raw json.RawMessage) (kind string, leaf *LeafEvent, err error) 
 
 	case "guard":
 		var d guardData
-		if err := decodeStrict(env.Data, &d); err != nil {
+		if err := decodeJSON(env.Data, &d); err != nil {
 			return "", nil, err
 		}
 		if d.GuardLevel == nil || *d.GuardLevel < 0 || *d.GuardLevel > 3 || d.Quantity == nil || *d.Quantity < 1 || *d.Quantity > math.MaxInt32 {
@@ -180,7 +179,7 @@ func ParseAndMap(raw json.RawMessage) (kind string, leaf *LeafEvent, err error) 
 
 	case "danmu":
 		var d danmuData
-		if err := decodeStrict(env.Data, &d); err != nil {
+		if err := decodeJSON(env.Data, &d); err != nil {
 			return "", nil, err
 		}
 		if strings.TrimSpace(d.Text) == "" {
@@ -190,7 +189,7 @@ func ParseAndMap(raw json.RawMessage) (kind string, leaf *LeafEvent, err error) 
 
 	case "interact":
 		var d interactData
-		if err := decodeStrict(env.Data, &d); err != nil {
+		if err := decodeJSON(env.Data, &d); err != nil {
 			return "", nil, err
 		}
 		if d.MsgType == nil || *d.MsgType < 1 || *d.MsgType > 6 {
@@ -200,7 +199,7 @@ func ParseAndMap(raw json.RawMessage) (kind string, leaf *LeafEvent, err error) 
 
 	case "system":
 		var d systemData
-		if err := decodeStrict(env.Data, &d); err != nil {
+		if err := decodeJSON(env.Data, &d); err != nil {
 			return "", nil, err
 		}
 		if strings.TrimSpace(d.Command) == "" || d.Unknown == nil {
