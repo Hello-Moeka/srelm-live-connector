@@ -1,0 +1,389 @@
+<template>
+  <div class="hb-scroll-pane">
+    <div class="hb-settings-grid">
+      <!-- 1. Gift Trigger Whitelist (Native Chinese IME + Tag Chips) -->
+      <section class="hb-card hb-tape hb-section-card">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+          <h3 class="hb-section-title">礼物触发白名单</h3>
+          <span class="hb-stamp">{{ filterPreview }}</span>
+        </div>
+        <p class="hb-section-desc">
+          设置哪些礼物可以掉落内置树叶。支持输入礼物体名、<code>SC</code>、<code>大航海</code> 或
+          <code>舰长/提督/总督</code>；空列表或 <code>*</code> 表示允许所有礼物。
+        </p>
+
+        <div class="hb-tag-list">
+          <span v-if="tags.length === 0" class="hb-tag-chip" style="border-style: dashed; color: var(--hb-gold-bright);">
+            *（所有礼物与大航海）
+          </span>
+          <span v-for="(tag, idx) in tags" :key="`${tag}-${idx}`" class="hb-tag-chip">
+            <span>{{ tag }}</span>
+            <button
+              class="hb-tag-remove"
+              type="button"
+              :aria-label="`移除 ${tag}`"
+              @click="removeTag(idx)"
+            >×</button>
+          </span>
+        </div>
+
+        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+          <input
+            v-model="newTagInput"
+            class="hb-input"
+            style="flex: 1; min-width: 200px;"
+            type="text"
+            placeholder="输入礼物名称（如：小花花, SC, 舰长），按回车添加…"
+            data-testid="whitelist-input"
+            @keydown.enter="onEnterAddTag"
+          />
+          <button class="hb-btn hb-btn-brass" type="button" @click="addTagsFromInput">添加</button>
+          <button class="hb-btn" type="button" @click="resetWhitelist">恢复全部 (*)</button>
+        </div>
+      </section>
+
+      <!-- 2. Progress Bar Display Mode -->
+      <section class="hb-card hb-section-card">
+        <h3 class="hb-section-title">采录进度栏显示</h3>
+        <p class="hb-section-desc">控制左侧游标尺进度栏显示进度条与剩余叶片数量的方式。</p>
+        <div class="hb-segmented">
+          <button
+            v-for="item in PROGRESS_MODE_ITEMS"
+            :key="item.mode"
+            type="button"
+            :class="['hb-seg-btn', { active: uiState.progressBarMode === item.mode }]"
+            @click="selectProgressMode(item.mode)"
+          >
+            {{ item.label }}
+          </button>
+        </div>
+      </section>
+
+      <!-- 3. Audio & WebGL Shader Preferences -->
+      <section class="hb-card hb-section-card">
+        <h3 class="hb-section-title">音频与渲染偏好</h3>
+        <p class="hb-section-desc">实时调节主音量与特殊叶种的 WebGL2 着色器特效。</p>
+        <div style="display: flex; flex-direction: column; gap: 14px;">
+          <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+            <span style="font-size: 13px; color: var(--hb-ink-soft); min-width: 72px;">主音量</span>
+            <input
+              v-model.number="volumePercent"
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              style="flex: 1; min-width: 160px; accent-color: var(--hb-gold);"
+              data-testid="volume-slider"
+              @input="onVolumeInput"
+            />
+            <span style="font-family: var(--hb-font-mono); font-size: 14px; color: var(--hb-gold-bright); min-width: 44px; text-align: right;">
+              {{ volumePercent }}%
+            </span>
+            <button class="hb-btn" type="button" @click="toggleMute">
+              {{ volumePercent === 0 ? '恢复音量' : '静音' }}
+            </button>
+          </div>
+
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+            <div>
+              <div style="font-size: 14px; color: var(--hb-ink);">WebGL2 特殊叶着色器（金叶/带电/爆炸）</div>
+              <div style="font-size: 12px; color: var(--hb-ink-dim);">低配直播推流机可关闭以降低 GPU 占用。</div>
+            </div>
+            <button
+              type="button"
+              :class="['hb-btn', uiState.shadersEnabled ? 'hb-btn-brass' : '']"
+              data-testid="shader-toggle-btn"
+              @click="toggleShaders"
+            >
+              {{ uiState.shadersEnabled ? '已开启' : '已关闭' }}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Custom Gift Drop Plates (IndexedDB) -->
+      <section class="hb-card hb-section-card">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+          <h3 class="hb-section-title">自定义礼物掉落图鉴</h3>
+          <span style="font-family: var(--hb-font-mono); font-size: 12px; color: var(--hb-ink-dim);">
+            共 {{ drops.length }} 张标本图
+          </span>
+        </div>
+        <p class="hb-section-desc">
+          上传自定义 PNG/GIF/WebP 图标作为礼物触发掉落叶。支持多张图片拖拽上传，并可按礼物名单独指定触发条件（<code>*</code> 代表全部礼物）。
+        </p>
+
+        <div
+          :class="['hb-dropzone', { over: dragOver }]"
+          @click="triggerFilePicker"
+          @dragover.prevent="dragOver = true"
+          @dragleave.prevent="dragOver = false"
+          @drop.prevent="onFileDrop"
+        >
+          <input
+            ref="fileInputRef"
+            type="file"
+            accept="image/*"
+            multiple
+            style="display: none;"
+            @change="onFilePicked"
+          />
+          <div style="font-size: 14px; color: var(--hb-gold-bright); font-weight: 500;">
+            点击选择图片，或将标本图标拖拽到此处
+          </div>
+          <div style="font-size: 12px; color: var(--hb-ink-dim); margin-top: 4px;">
+            {{ uploadStatus || '图片保存在本地 IndexedDB，刷新不丢失' }}
+          </div>
+        </div>
+
+        <div v-if="drops.length > 0" style="display: flex; flex-direction: column; gap: 8px; margin-top: 12px;">
+          <div v-for="drop in drops" :key="drop.id" class="hb-drop-row">
+            <div class="hb-drop-thumb">
+              <img v-if="thumbUrls[drop.id]" :src="thumbUrls[drop.id]" :alt="drop.label" />
+              <span v-else style="font-size: 11px; color: var(--hb-ink-dim);">图</span>
+            </div>
+            <div style="min-width: 110px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px;">
+              {{ drop.label }}
+            </div>
+            <input
+              :value="drop.triggersRaw"
+              class="hb-input"
+              style="flex: 1; min-width: 140px;"
+              type="text"
+              placeholder="触发礼物名（逗号分隔，* 全部）"
+              @input="onDropTriggersInput(drop.id, ($event.target as HTMLInputElement).value)"
+            />
+            <button class="hb-btn hb-btn-seal" type="button" @click="deleteDrop(drop.id)">移除</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. Replay Tutorial -->
+      <section class="hb-card hb-section-card" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+        <div>
+          <h3 class="hb-section-title" style="margin-bottom: 2px;">采录手册导览</h3>
+          <div style="font-size: 12px; color: var(--hb-ink-dim);">重新演示 9 步拾叶与抛袋基础教程。</div>
+        </div>
+        <button class="hb-btn" type="button" @click="replayTutorial">重看新手教程</button>
+      </section>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue';
+import {
+  addCustomDrop,
+  CustomDropItem,
+  generateDropId,
+  getCustomDrops,
+  removeCustomDrop,
+  updateCustomDropTriggers,
+} from '../game/customDrops';
+import {
+  deleteDropImage,
+  loadAllDropImages,
+  putDropImage,
+  syncDropTextures,
+} from '../game/dropDb';
+import type { LeafEngine } from '../game/engine';
+import {
+  getGiftFilterPreview,
+  getGiftFilterRaw,
+  ProgressBarMode,
+  setGiftFilterRaw,
+  setProgressBarMode,
+  WILDCARD_TOKEN,
+} from '../game/settings';
+import { uiState } from '../game/uiBridge';
+
+const props = defineProps<{
+  engine: LeafEngine;
+}>();
+
+const PROGRESS_MODE_ITEMS: Array<{ mode: ProgressBarMode; label: string }> = [
+  { mode: 'none', label: '不显示' },
+  { mode: 'bar', label: '仅进度' },
+  { mode: 'count', label: '仅数量' },
+  { mode: 'both', label: '进度与数量' },
+];
+
+const tags = ref<string[]>([]);
+const newTagInput = ref('');
+const filterPreview = ref(getGiftFilterPreview());
+
+function syncTagsFromStorage() {
+  const raw = getGiftFilterRaw()
+    .split(/[,，]/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && s !== WILDCARD_TOKEN);
+  tags.value = raw;
+  filterPreview.value = getGiftFilterPreview();
+}
+
+function commitTags(next: string[]) {
+  tags.value = next;
+  setGiftFilterRaw(next.length === 0 ? WILDCARD_TOKEN : next.join(', '));
+  filterPreview.value = getGiftFilterPreview();
+}
+
+function addTagsFromInput() {
+  const parts = newTagInput.value
+    .split(/[,，]/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && s !== WILDCARD_TOKEN);
+  if (parts.length === 0) return;
+  const merged = [...tags.value];
+  for (const part of parts) {
+    if (!merged.some((t) => t.toLowerCase() === part.toLowerCase())) {
+      merged.push(part);
+    }
+  }
+  newTagInput.value = '';
+  commitTags(merged);
+  props.engine.playUiSfx('highlight');
+}
+
+function onEnterAddTag(e: KeyboardEvent) {
+  if (e.isComposing) return;
+  addTagsFromInput();
+}
+
+function removeTag(index: number) {
+  const next = tags.value.filter((_, idx) => idx !== index);
+  commitTags(next);
+  props.engine.playUiSfx('dialogue_blip');
+}
+
+function resetWhitelist() {
+  newTagInput.value = '';
+  commitTags([]);
+  props.engine.playUiSfx('dialogue_blip');
+}
+
+function selectProgressMode(mode: ProgressBarMode) {
+  setProgressBarMode(mode);
+  uiState.progressBarMode = mode;
+  props.engine.playUiSfx('highlight');
+}
+
+const volumePercent = computed({
+  get: () => uiState.masterVolume,
+  set: (v: number) => props.engine.setMasterVolume(v),
+});
+let lastNonZeroVolume = 60;
+
+function onVolumeInput() {
+  if (volumePercent.value > 0) lastNonZeroVolume = volumePercent.value;
+}
+
+function toggleMute() {
+  if (uiState.masterVolume > 0) {
+    lastNonZeroVolume = uiState.masterVolume;
+    props.engine.setMasterVolume(0);
+  } else {
+    props.engine.setMasterVolume(lastNonZeroVolume || 60);
+  }
+}
+
+function toggleShaders() {
+  props.engine.setShadersEnabled(!uiState.shadersEnabled);
+  props.engine.playUiSfx('highlight');
+}
+
+// Custom Drops
+const fileInputRef = ref<HTMLInputElement | null>(null);
+const dragOver = ref(false);
+const uploadStatus = ref('');
+const drops = ref<CustomDropItem[]>([]);
+const thumbUrls = ref<Record<string, string>>({});
+
+function revokeAllThumbs() {
+  for (const url of Object.values(thumbUrls.value)) {
+    URL.revokeObjectURL(url);
+  }
+  thumbUrls.value = {};
+}
+
+async function refreshDropsAndThumbs() {
+  drops.value = [...getCustomDrops()];
+  const blobs = await loadAllDropImages();
+  revokeAllThumbs();
+  const next: Record<string, string> = {};
+  for (const d of drops.value) {
+    const blob = blobs.get(d.id);
+    if (blob) next[d.id] = URL.createObjectURL(blob);
+  }
+  thumbUrls.value = next;
+}
+
+function triggerFilePicker() {
+  fileInputRef.value?.click();
+  props.engine.playUiSfx('highlight');
+}
+
+async function handleFiles(files: FileList | null) {
+  if (!files || files.length === 0) return;
+  let added = 0;
+  for (const file of Array.from(files)) {
+    if (!file.type.startsWith('image/')) continue;
+    const id = generateDropId();
+    try {
+      await putDropImage(id, file);
+      addCustomDrop({
+        id,
+        label: file.name.replace(/\.[^.]+$/, '') || '未命名',
+        triggersRaw: '*',
+      });
+      added++;
+    } catch {
+      // ignore failed image
+    }
+  }
+  if (added > 0) {
+    await syncDropTextures();
+    await refreshDropsAndThumbs();
+    uploadStatus.value = `成功导入 ${added} 张掉落图标`;
+    props.engine.playUiSfx('unlock');
+  }
+}
+
+function onFilePicked(e: Event) {
+  const input = e.target as HTMLInputElement;
+  void handleFiles(input.files).finally(() => {
+    input.value = '';
+  });
+}
+
+function onFileDrop(e: DragEvent) {
+  dragOver.value = false;
+  void handleFiles(e.dataTransfer?.files ?? null);
+}
+
+function onDropTriggersInput(id: string, value: string) {
+  updateCustomDropTriggers(id, value);
+  drops.value = [...getCustomDrops()];
+}
+
+async function deleteDrop(id: string) {
+  removeCustomDrop(id);
+  await deleteDropImage(id);
+  await syncDropTextures();
+  await refreshDropsAndThumbs();
+  props.engine.playUiSfx('sell');
+}
+
+function replayTutorial() {
+  props.engine.replayTutorial();
+}
+
+onMounted(() => {
+  syncTagsFromStorage();
+  if (uiState.masterVolume > 0) lastNonZeroVolume = uiState.masterVolume;
+  void refreshDropsAndThumbs();
+});
+
+onUnmounted(() => {
+  revokeAllThumbs();
+});
+</script>

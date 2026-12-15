@@ -1,0 +1,1541 @@
+import { Application, Assets, FederatedPointerEvent, Texture } from 'pixi.js';
+import { LeafSoundPool, UiSoundBank } from './audio';
+import { LeafBag } from './bag';
+import { clearAllDropTextures, getDropDisplayWidth, getDropTexture, syncDropTextures } from './dropDb';
+import { getCustomDropsVersion } from './customDrops';
+import { Decimal } from './decimal';
+import { CursorFX, FXLayer, GoldParticles, resetEffectsTextures } from './effects';
+import {
+  BREATH_PERIOD_MS,
+  LeafLayerManager,
+  LeafSprite,
+  LeafTextureSpec,
+  resetGlowTexture,
+} from './leaf';
+import { SpatialLeafGrid } from './spatialGrid';
+import { resetProgressState, resetTutorialDoneFlag, saveToStorage } from './save';
+import {
+  getMasterVolume,
+  getShadersEnabled,
+  setMasterVolume as saveMasterVolume,
+  setShadersEnabled as saveShadersEnabled,
+} from './settings';
+import {
+  calcAutoBagReward,
+  calcCollectLeafReward,
+  calcManualBagReward,
+  calcThrowBagReward,
+  getBagCapacity,
+  getBombRadius,
+  getBombTriggerChance,
+  getChainTargets,
+  getDegradeConcurrency,
+  getDegradeSeconds,
+  getHazardGoldChance,
+  getPickupSpeed,
+  getPickupStrength,
+  getSeqLength,
+  getTouch1Chance,
+  getTouch2Radius,
+  getTntCount,
+  getVoltHits,
+  hasAutoPack,
+  hasContinuousPickup,
+  hasHazardSkill,
+  hasLinkSkill,
+  hasTouch1,
+  LeafKind,
+  maxChainDepth,
+  progressState,
+  rollInteger,
+  rollLeafKind,
+  addGold,
+  addPpProgress,
+} from './skills';
+import { DropPoolSpec, leafQueue, MAX_ON_SCREEN } from './state';
+import { computeSeqBoxGeometry, DirectionIcons, DirectionKey, ThrownBag } from './thrownBag';
+import { syncTutorialOverlay, TutorialController, TutorialHost, TutorialSpot } from './tutorial';
+import {
+  getGoldSpot,
+  getGoldTarget,
+  getSkillNodeSpot,
+  IntakeTracker,
+  uiState,
+  UpgradeTabKey,
+} from './uiBridge';
+
+const LEAF_BASE_SCALE = 0.25;
+const SPAWN_INTERVAL_MS = 60;
+const MAX_BATCH = 40;
+const CELL_SIZE = 24;
+const MARGIN = 24;
+const THROWN_Z = 90;
+const GOLD_PARTICLE_Z = 105;
+const FX_Z = 80;
+const GOLD_PARTICLE_MANUAL = 24;
+const GOLD_PARTICLE_AUTO = 12;
+const CELL_JITTER = 0.28;
+const FALL_SPEED = 500;
+const RELOCATE_WINDOW_MS = 300;
+const BREATH_FULL_LIMIT = 350;
+const BREATH_STRIDE_CAP = 6;
+const TWO_PI = Math.PI * 2;
+
+function packGridCell(col: number, row: number): number {
+  return ((col & 0xffff) << 16) | (row & 0xffff);
+}
+
+function unpackGridCol(key: number): number {
+  return key >> 16;
+}
+
+function unpackGridRow(key: number): number {
+  return key & 0xffff;
+}
+
+function swapPopRemove<T>(arr: T[], indexMap: Map<T, number>, item: T): boolean {
+  const idx = indexMap.get(item);
+  if (idx === undefined) return false;
+  indexMap.delete(item);
+  const lastIdx = arr.length - 1;
+  if (idx !== lastIdx) {
+    const moved = arr[lastIdx];
+    arr[idx] = moved;
+    indexMap.set(moved, idx);
+  }
+  arr.pop();
+  return true;
+}
+
+function swapPopInsert<T>(arr: T[], indexMap: Map<T, number>, item: T): void {
+  if (indexMap.has(item)) return;
+  indexMap.set(item, arr.length);
+  arr.push(item);
+}
+
+export interface DirectionIconUrls {
+  up: { filled: string; outline: string };
+  down: { filled: string; outline: string };
+  left: { filled: string; outline: string };
+  right: { filled: string; outline: string };
+}
+
+export class LeafEngine implements TutorialHost {
+  private app: Application | null = null;
+  private sound: LeafSoundPool | null = null;
+  private presetTextures: Texture[] = [];
+  private dropTexVersion = -1;
+  private dropSyncBusy = false;
+
+  private leafBag: LeafBag | null = null;
+  private cursorFX: CursorFX | null = null;
+  private goldParticles: GoldParticles | null = null;
+  private intakeTracker = new IntakeTracker();
+  private lastGold = new Decimal(-1);
+  private uiSfx: UiSoundBank | null = null;
+  private fxForcedOff = false;
+  private dirIcons: DirectionIcons | null = null;
+
+  private tutorial: TutorialController | null = null;
+  private tutorialSpawned = new Set<LeafSprite>();
+  private tutorialStats = { picks: 0, thrown: 0, solved: 0 };
+  private pendingTutorialReplay = false;
+
+  private layers: LeafLayerManager | null = null;
+  private fx: FXLayer | null = null;
+  private lastScreenW = 0;
+  private lastScreenH = 0;
+  private lastBagCapacityLv = -1;
+  private lastPackLv = -1;
+
+  private leaves: LeafSprite[] = [];
+  private leafIndex = new Map<LeafSprite, number>();
+  private enteringLeaves: LeafSprite[] = [];
+  private enteringIndex = new Map<LeafSprite, number>();
+  private collectingLeaves: LeafSprite[] = [];
+  private collectingIndex = new Map<LeafSprite, number>();
+  private landedLeaves: LeafSprite[] = [];
+  private landedIndex = new Map<LeafSprite, number>();
+  private specialLanded: LeafSprite[] = [];
+  private specialIndex = new Map<LeafSprite, number>();
+  private landedGrid = new SpatialLeafGrid<LeafSprite>(64);
+  private queryScratch: LeafSprite[] = [];
+  private breathSlice = 0;
+
+  private thrownBags: ThrownBag[] = [];
+  private draggedBag: ThrownBag | null = null;
+  private activeBag: ThrownBag | null = null;
+
+  private occupiedCells = new Set<number>();
+  private cellByLeaf = new Map<LeafSprite, number>();
+  private columnTop: number[] = [];
+  private columnRows = new Map<number, Set<number>>();
+
+  private spawnAccum = 0;
+  private pointerDown = false;
+  private lastPickupTime = 0;
+  private pickupAccum = 0;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+
+  async mount(
+    container: HTMLElement,
+    leafUrls: string[],
+    leafSoundUrls: string[],
+    bagSheetUrl: string,
+    rightClickUrl: string,
+    dirIconUrls: DirectionIconUrls,
+    uiSoundMap: Record<string, string>
+  ): Promise<void> {
+    const app = new Application();
+    await app.init({
+      resizeTo: container,
+      backgroundAlpha: 0,
+      antialias: true,
+      autoDensity: true,
+      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      powerPreference: 'high-performance',
+      preference: 'webgl',
+    });
+    this.app = app;
+
+    const canvas = app.canvas;
+    canvas.style.position = 'absolute';
+    canvas.style.top = '0';
+    canvas.style.left = '0';
+    canvas.style.zIndex = '0';
+    container.appendChild(canvas);
+
+    const masterVol = getMasterVolume();
+    this.presetTextures = await Promise.all(leafUrls.map((u) => Assets.load<Texture>(u)));
+    this.sound = new LeafSoundPool(leafSoundUrls, 4, masterVol);
+    await syncDropTextures();
+    this.dropTexVersion = getCustomDropsVersion();
+    this.dirIcons = await this.loadDirectionIcons(dirIconUrls);
+
+    const bagSheet = await Assets.load<Texture>(bagSheetUrl);
+    const rightClickTex = await Assets.load<Texture>(rightClickUrl);
+    await this.preloadFonts();
+
+    this.leafBag = new LeafBag(bagSheet, rightClickTex, getBagCapacity());
+    this.leafBag.relayout(app.screen.height);
+    this.lastBagCapacityLv = -1;
+    this.lastPackLv = -1;
+    this.syncBagSkills(true);
+
+    this.lastScreenW = app.screen.width;
+    this.lastScreenH = app.screen.height;
+    app.stage.sortableChildren = true;
+    this.leafBag.zIndex = 100;
+    app.stage.addChild(this.leafBag);
+
+    this.layers = new LeafLayerManager(app.stage, app.screen.width, app.screen.height);
+    this.fxForcedOff = new URLSearchParams(window.location.search).get('fx') === 'off';
+    const shadersOn = !this.fxForcedOff && getShadersEnabled();
+    this.layers.setShadersEnabled(shadersOn);
+    uiState.shadersEnabled = getShadersEnabled();
+    uiState.masterVolume = masterVol;
+
+    this.fx = new FXLayer();
+    this.fx.zIndex = FX_Z;
+    app.stage.addChild(this.fx);
+
+    this.leafBag.on('consumed', this.spawnThrownBag);
+    this.leafBag.on('intake', this.onBagIntake);
+    this.refreshFontsWhenReady();
+
+    app.canvas.addEventListener('contextmenu', this.onContextMenu);
+    app.canvas.addEventListener('mousedown', this.onMouseDown);
+    app.stage.eventMode = 'static';
+    app.stage.hitArea = app.screen;
+    app.stage.on('pointerdown', this.onPointerDown);
+    app.stage.on('globalpointermove', this.onPointerMove);
+    app.stage.on('pointerup', this.onPointerUp);
+    app.stage.on('pointerupoutside', this.onPointerUp);
+
+    this.cursorFX = new CursorFX(app.stage);
+    this.cursorFX.moveTo(app.screen.width / 2, app.screen.height / 2);
+    app.canvas.style.cursor = 'none';
+
+    this.goldParticles = new GoldParticles();
+    this.goldParticles.zIndex = GOLD_PARTICLE_Z;
+    app.stage.addChild(this.goldParticles);
+
+    this.uiSfx = new UiSoundBank(uiSoundMap, {
+      masterVolumePercent: masterVol,
+      gains: { explosion: 0.1 / 0.6, electric: 0.1 / 0.6 },
+    });
+
+    this.lastGold = progressState.gold;
+    uiState.panelOpen = false;
+    uiState.endShiftModalOpen = false;
+
+    window.addEventListener('keydown', this.onKeyDown);
+    app.ticker.add(this.onTick);
+  }
+
+  private async loadDirectionIcons(urls: DirectionIconUrls): Promise<DirectionIcons> {
+    const [uf, uo, df, do_, lf, lo, rf, ro] = await Promise.all([
+      Assets.load<Texture>(urls.up.filled),
+      Assets.load<Texture>(urls.up.outline),
+      Assets.load<Texture>(urls.down.filled),
+      Assets.load<Texture>(urls.down.outline),
+      Assets.load<Texture>(urls.left.filled),
+      Assets.load<Texture>(urls.left.outline),
+      Assets.load<Texture>(urls.right.filled),
+      Assets.load<Texture>(urls.right.outline),
+    ]);
+    return {
+      up: { filled: uf, outline: uo },
+      down: { filled: df, outline: do_ },
+      left: { filled: lf, outline: lo },
+      right: { filled: rf, outline: ro },
+    };
+  }
+
+  private async preloadFonts(): Promise<void> {
+    if (typeof document === 'undefined' || !document.fonts) return;
+    await Promise.all(
+      [
+        { spec: '400 36px "Special Elite"', sample: '0123456789' },
+        { spec: '400 36px "Noto Sans SC"', sample: '容量数量' },
+      ].map(async ({ spec, sample }) => {
+        const deadline = performance.now() + 3000;
+        while (performance.now() < deadline) {
+          if (document.fonts.check(spec, sample)) return;
+          try {
+            await document.fonts.load(spec, sample);
+          } catch {
+            // ignore font load timeout
+          }
+          if (document.fonts.check(spec, sample)) return;
+          await new Promise((r) => setTimeout(r, 120));
+        }
+      })
+    );
+  }
+
+  private refreshFontsWhenReady(): void {
+    if (typeof document === 'undefined' || !document.fonts) return;
+    const spec = '400 36px "Special Elite"';
+    const sample = '0123456789';
+    const deadline = performance.now() + 15000;
+    const refresh = () => {
+      this.leafBag?.refreshFonts();
+    };
+    void (async () => {
+      while (performance.now() < deadline) {
+        if (document.fonts.check(spec, sample)) {
+          refresh();
+          return;
+        }
+        try {
+          await document.fonts.load(spec, sample);
+        } catch {
+          // ignore
+        }
+        if (document.fonts.check(spec, sample)) {
+          refresh();
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    })();
+  }
+
+  dispose(): void {
+    this.tutorial = null;
+    this.pendingTutorialReplay = false;
+    this.tutorialSpawned.clear();
+    syncTutorialOverlay(null);
+
+    this.cursorFX?.destroy();
+    this.cursorFX = null;
+    this.fx?.clearEffects();
+    this.fx?.destroy({ children: true });
+    this.fx = null;
+    this.layers?.destroy();
+    this.layers = null;
+    this.goldParticles?.clear();
+    this.goldParticles?.destroy({ children: true });
+    this.goldParticles = null;
+    this.intakeTracker.reset();
+    uiState.panelOpen = false;
+    uiState.endShiftModalOpen = false;
+
+    window.removeEventListener('keydown', this.onKeyDown);
+    if (this.app) {
+      this.app.ticker.remove(this.onTick);
+      this.app.stage.off('pointerdown', this.onPointerDown);
+      this.app.stage.off('globalpointermove', this.onPointerMove);
+      this.app.stage.off('pointerup', this.onPointerUp);
+      this.app.stage.off('pointerupoutside', this.onPointerUp);
+      this.app.canvas.removeEventListener('contextmenu', this.onContextMenu);
+      this.app.canvas.removeEventListener('mousedown', this.onMouseDown);
+      this.app.destroy({ removeView: true }, { children: true, texture: true });
+      this.app = null;
+      resetGlowTexture();
+      resetEffectsTextures();
+    }
+
+    this.sound?.dispose();
+    this.sound = null;
+    this.uiSfx?.dispose();
+    this.uiSfx = null;
+    this.leafBag?.destroy({ children: true });
+    this.leafBag = null;
+    this.thrownBags = [];
+    this.draggedBag = null;
+    this.activeBag = null;
+    this.clearLeafIndexes();
+    this.columnTop = [];
+    this.columnRows.clear();
+    this.presetTextures = [];
+    clearAllDropTextures();
+    this.dropTexVersion = -1;
+  }
+
+  private onBagIntake = (count: number) => {
+    this.intakeTracker.noteIntake(count);
+  };
+
+  private onTick = () => {
+    const app = this.app;
+    if (!app) return;
+    const dtMs = app.ticker.deltaMS;
+
+    if (this.pendingTutorialReplay && !uiState.panelOpen) {
+      this.pendingTutorialReplay = false;
+      const tut = new TutorialController(this);
+      this.tutorial = tut;
+      tut.start();
+      syncTutorialOverlay(tut);
+    }
+
+    this.tutorial?.tick(dtMs);
+    syncTutorialOverlay(this.tutorial);
+    this.pollDropTextures();
+    this.dispatchSpawns(dtMs);
+
+    if (app.screen.width !== this.lastScreenW || app.screen.height !== this.lastScreenH) {
+      this.lastScreenW = app.screen.width;
+      this.lastScreenH = app.screen.height;
+      this.leafBag?.relayout(app.screen.height);
+    }
+
+    this.layers?.update(dtMs);
+
+    for (let i = this.enteringLeaves.length - 1; i >= 0; i--) {
+      const leaf = this.enteringLeaves[i];
+      if (leaf.enterRemainMs <= RELOCATE_WINDOW_MS) {
+        this.maybeRelocate(leaf);
+      }
+      leaf.updateEnter(dtMs);
+      if (leaf.stateNow === 'landed') {
+        swapPopRemove(this.enteringLeaves, this.enteringIndex, leaf);
+        this.registerLanded(leaf);
+      }
+    }
+
+    for (let i = this.collectingLeaves.length - 1; i >= 0; i--) {
+      const leaf = this.collectingLeaves[i];
+      if (leaf.updateCollect(dtMs)) {
+        this.removeLeaf(leaf);
+      }
+    }
+
+    const timeAngle = (app.ticker.lastTime / BREATH_PERIOD_MS) * TWO_PI;
+    for (let i = this.specialLanded.length - 1; i >= 0; i--) {
+      this.specialLanded[i].updateIdle(timeAngle, dtMs);
+    }
+
+    if (!uiState.panelOpen) {
+      const landedCount = this.landedLeaves.length;
+      if (landedCount <= BREATH_FULL_LIMIT) {
+        for (let i = 0; i < landedCount; i++) {
+          const leaf = this.landedLeaves[i];
+          if (leaf.kind === 'normal') {
+            leaf.updateIdle(timeAngle, dtMs);
+          }
+        }
+      } else {
+        const stride = Math.min(BREATH_STRIDE_CAP, Math.ceil(landedCount / 300));
+        this.breathSlice = (this.breathSlice + 1) % stride;
+        for (let i = this.breathSlice; i < landedCount; i += stride) {
+          const leaf = this.landedLeaves[i];
+          if (leaf.kind === 'normal') {
+            leaf.updateIdle(timeAngle, dtMs);
+          }
+        }
+      }
+    }
+
+    this.leafBag?.update();
+    this.intakeTracker.update();
+    this.tickAutoPack();
+
+    const screen = { width: app.screen.width, height: app.screen.height };
+    this.tickThrownBags(dtMs, screen);
+    if (!this.activeBag || !this.thrownBags.includes(this.activeBag) || this.activeBag.isSolved()) {
+      this.refreshActiveBag();
+    }
+
+    if (this.pointerDown && hasContinuousPickup()) {
+      this.tickContinuousPickup(dtMs);
+    }
+
+    if (!progressState.gold.eq(this.lastGold)) {
+      this.lastGold = progressState.gold;
+      uiState.goldPulseSeq += 1;
+    }
+
+    this.syncBagSkills();
+    this.fx?.update(dtMs);
+    this.goldParticles?.update(dtMs);
+    this.cursorFX?.update(dtMs);
+  };
+
+  private tickContinuousPickup(dtMs: number): void {
+    if (uiState.panelOpen) return;
+    const cd = this.pickupCooldownMs();
+    if (!Number.isFinite(cd) || cd <= 0) return;
+    this.pickupAccum += dtMs;
+    let guard = 0;
+    while (this.pickupAccum >= cd && guard++ < 10) {
+      this.pickupAccum -= cd;
+      this.tryPickupAt(this.lastPointerX, this.lastPointerY);
+    }
+  }
+
+  private pollDropTextures(): void {
+    const ver = getCustomDropsVersion();
+    if (ver === this.dropTexVersion) return;
+    this.dropTexVersion = ver;
+    if (!this.dropSyncBusy) {
+      this.dropSyncBusy = true;
+      void syncDropTextures().finally(() => {
+        this.dropSyncBusy = false;
+      });
+    }
+  }
+
+  private dispatchSpawns(dtMs: number): void {
+    if (this.tutorial?.running) return;
+    this.spawnAccum += dtMs;
+    while (this.spawnAccum >= SPAWN_INTERVAL_MS) {
+      this.spawnAccum -= SPAWN_INTERVAL_MS;
+      if (!this.canSpawnMore()) return;
+      const batch = leafQueue.reserveBatch(this.batchSize());
+      if (batch.length === 0) return;
+      let spawnedTotal = 0;
+      for (let i = 0; i < batch.length; i++) {
+        const seg = batch[i];
+        const count = this.spawnLeaves(seg.count, seg.pool);
+        spawnedTotal += count;
+        if (count < seg.count) {
+          leafQueue.refundBatch([{ count: seg.count - count, pool: seg.pool }, ...batch.slice(i + 1)]);
+          break;
+        }
+      }
+      leafQueue.confirmOnScreen(spawnedTotal);
+    }
+  }
+
+  private canSpawnMore(): boolean {
+    return !(this.leaves.length >= MAX_ON_SCREEN || leafQueue.state.pending <= 0 || this.isGridFull());
+  }
+
+  private batchSize(): number {
+    const est = (leafQueue.state.pending * SPAWN_INTERVAL_MS) / 2000;
+    return Math.max(1, Math.min(MAX_BATCH, Math.round(est)));
+  }
+
+  private totalRows(): number {
+    const h = this.app ? this.app.screen.height : 0;
+    return Math.max(1, Math.floor((h - MARGIN * 2) / CELL_SIZE));
+  }
+
+  private openColumns(): number[] {
+    if (this.columnTop.length === 0) return [];
+    const rows = this.totalRows();
+    const out: number[] = [];
+    for (let c = 0; c < this.columnTop.length; c++) {
+      if (this.columnTop[c] < rows) out.push(c);
+    }
+    return out;
+  }
+
+  private isGridFull(): boolean {
+    return this.columnTop.length === 0 ? false : this.openColumns().length === 0;
+  }
+
+  private spawnLeaves(count: number, pool: DropPoolSpec): number {
+    const app = this.app;
+    if (!app) return 0;
+    const { width, height } = app.screen;
+    const specs = this.resolvePoolTextures(pool);
+    if (specs.length === 0) return 0;
+
+    let spawned = 0;
+    for (let i = 0; i < count && !(this.leaves.length >= MAX_ON_SCREEN || this.isGridFull()); i++) {
+      const spec = specs[Math.floor(Math.random() * specs.length)];
+      const leaf = new LeafSprite(spec, rollLeafKind());
+      const target = this.pickScatterTarget(width, height);
+      const startX = target.x + (Math.random() * 2 - 1) * 30;
+      const startY = -spec.displaySize - 20 - Math.random() * 80;
+      const dur = ((target.y - startY) / FALL_SPEED) * 1000;
+      leaf.startEnter(startX, startY, target.x, target.y, dur);
+      this.addActiveLeaf(leaf, app);
+      this.cellByLeaf.set(leaf, target.cell);
+      spawned++;
+    }
+    return spawned;
+  }
+
+  private resolvePoolTextures(pool: DropPoolSpec): LeafTextureSpec[] {
+    const specs: LeafTextureSpec[] = [];
+    if (pool.usePresets) {
+      for (const tex of this.presetTextures) {
+        specs.push({ texture: tex, displaySize: Math.round(tex.width * LEAF_BASE_SCALE) });
+      }
+    }
+    for (const id of pool.customIds) {
+      const tex = getDropTexture(id);
+      if (tex) {
+        specs.push({ texture: tex, displaySize: getDropDisplayWidth(tex), dropId: id });
+      }
+    }
+    if (specs.length === 0) {
+      for (const tex of this.presetTextures) {
+        specs.push({ texture: tex, displaySize: Math.round(tex.width * LEAF_BASE_SCALE) });
+      }
+    }
+    return specs;
+  }
+
+  private pickScatterTarget(screenW: number, screenH: number): { x: number; y: number; cell: number } {
+    if (this.columnTop.length === 0) {
+      const cols = Math.max(1, Math.floor((screenW - MARGIN * 2) / CELL_SIZE));
+      this.columnTop = Array(cols).fill(0);
+    }
+    const cols = this.columnTop.length;
+    const open = this.openColumns();
+    const jitter = CELL_SIZE * CELL_JITTER;
+
+    if (open.length === 0) {
+      const rows = this.totalRows();
+      const col = Math.floor(Math.random() * cols);
+      const row = Math.min(this.columnTop[col], rows - 1);
+      const x = MARGIN + col * CELL_SIZE + CELL_SIZE / 2 + (Math.random() * 2 - 1) * jitter;
+      const y = screenH - MARGIN - row * CELL_SIZE - CELL_SIZE / 2 + (Math.random() * 2 - 1) * jitter;
+      const cell = packGridCell(col, row);
+      this.rowsFor(col).add(row);
+      this.occupiedCells.add(cell);
+      return { x, y, cell };
+    }
+
+    const chosenCol = open[Math.floor(Math.random() * open.length)];
+    const settled = this.settleColumn(chosenCol);
+    const x = MARGIN + settled.col * CELL_SIZE + CELL_SIZE / 2 + (Math.random() * 2 - 1) * jitter;
+    const y = screenH - MARGIN - settled.row * CELL_SIZE - CELL_SIZE / 2 + (Math.random() * 2 - 1) * jitter;
+    const cell = packGridCell(settled.col, settled.row);
+    this.columnTop[settled.col] = Math.max(this.columnTop[settled.col], settled.row + 1);
+    this.rowsFor(settled.col).add(settled.row);
+    this.occupiedCells.add(cell);
+    return { x, y, cell };
+  }
+
+  private settleColumn(col: number): { col: number; row: number } {
+    const totalCols = this.columnTop.length;
+    let c = col;
+    let r = this.columnTop[c];
+    while (r > 0) {
+      if (!this.isOccupied(c, r - 1)) {
+        r--;
+        continue;
+      }
+      const leftOpen = c - 1 >= 0 && !this.isOccupied(c - 1, r - 1);
+      const rightOpen = c + 1 < totalCols && !this.isOccupied(c + 1, r - 1);
+      if (leftOpen && rightOpen) {
+        c += Math.random() < 0.5 ? -1 : 1;
+        r--;
+      } else if (leftOpen) {
+        c--;
+        r--;
+      } else if (rightOpen) {
+        c++;
+        r--;
+      } else {
+        break;
+      }
+    }
+    return { col: c, row: r };
+  }
+
+  private isOccupied(col: number, row: number): boolean {
+    return this.occupiedCells.has(packGridCell(col, row));
+  }
+
+  private maybeRelocate(leaf: LeafSprite): void {
+    const app = this.app;
+    if (!app || !leaf.canRelocate) return;
+    const cell = this.cellByLeaf.get(leaf);
+    if (cell === undefined) return;
+    const col = unpackGridCol(cell);
+    const row = unpackGridRow(cell);
+    if (row === 0 || this.rowsFor(col).has(row - 1)) {
+      return;
+    }
+
+    this.freeCell(leaf);
+    const next = this.settleColumn(col);
+    if (next.row >= row) {
+      this.rowsFor(col).add(row);
+      let top = 0;
+      this.rowsFor(col).forEach((r) => {
+        if (r + 1 > top) top = r + 1;
+      });
+      this.columnTop[col] = top;
+      this.occupiedCells.add(cell);
+      this.cellByLeaf.set(leaf, cell);
+      return;
+    }
+
+    const jitter = CELL_SIZE * CELL_JITTER;
+    const tx = MARGIN + next.col * CELL_SIZE + CELL_SIZE / 2 + (Math.random() * 2 - 1) * jitter;
+    const ty = app.screen.height - MARGIN - next.row * CELL_SIZE - CELL_SIZE / 2 + (Math.random() * 2 - 1) * jitter;
+    const nextCell = packGridCell(next.col, next.row);
+    this.columnTop[next.col] = Math.max(this.columnTop[next.col], next.row + 1);
+    this.rowsFor(next.col).add(next.row);
+    this.occupiedCells.add(nextCell);
+    this.cellByLeaf.set(leaf, nextCell);
+    const dist = Math.hypot(tx - leaf.x, ty - leaf.y);
+    leaf.retarget(tx, ty, (dist / FALL_SPEED) * 1000);
+  }
+
+  private freeCell(leaf: LeafSprite): void {
+    const cell = this.cellByLeaf.get(leaf);
+    if (cell === undefined) return;
+    const col = unpackGridCol(cell);
+    const row = unpackGridRow(cell);
+    this.occupiedCells.delete(cell);
+    const set = this.rowsFor(col);
+    set.delete(row);
+    let top = 0;
+    set.forEach((r) => {
+      if (r + 1 > top) top = r + 1;
+    });
+    this.columnTop[col] = top;
+    this.cellByLeaf.delete(leaf);
+  }
+
+  private rowsFor(col: number): Set<number> {
+    let set = this.columnRows.get(col);
+    if (!set) {
+      set = new Set<number>();
+      this.columnRows.set(col, set);
+    }
+    return set;
+  }
+
+  private onPointerDown = (e: FederatedPointerEvent) => {
+    if (e.button === 1) {
+      if (!this.tutorialAllows('panelToggle')) return;
+      this.togglePanelInternal();
+      return;
+    }
+    if (uiState.panelOpen) return;
+    if (e.button === 2) {
+      if (!this.tutorialAllows('rightClick')) return;
+      const bag = this.leafBag;
+      if (bag?.isFull() && bag.containsPoint(e.global.x, e.global.y)) {
+        this.uiSfx?.play('currency');
+        bag.consume();
+      }
+      return;
+    }
+    if (e.button !== 0 || this.draggedBag) return;
+    const thrown = this.pickThrownBag(e.global.x, e.global.y);
+    if (thrown) {
+      if (!this.tutorialAllows('drag')) return;
+      this.startDrag(thrown, e.global.x, e.global.y);
+      return;
+    }
+    if (this.tutorialAllows('pick')) {
+      this.pointerDown = true;
+      this.pickupAccum = 0;
+      this.lastPointerX = e.global.x;
+      this.lastPointerY = e.global.y;
+      this.cursorFX?.moveTo(e.global.x, e.global.y);
+      this.tryPickupAt(e.global.x, e.global.y);
+    }
+  };
+
+  private onPointerMove = (e: FederatedPointerEvent) => {
+    if (uiState.panelOpen) return;
+    this.lastPointerX = e.global.x;
+    this.lastPointerY = e.global.y;
+    this.cursorFX?.moveTo(e.global.x, e.global.y);
+    if (this.draggedBag && this.app) {
+      this.draggedBag.moveTo(e.global.x, e.global.y, {
+        width: this.app.screen.width,
+        height: this.app.screen.height,
+      });
+    }
+  };
+
+  private onPointerUp = () => {
+    this.pointerDown = false;
+    this.pickupAccum = 0;
+    if (this.draggedBag) {
+      this.draggedBag.endDrag();
+      this.draggedBag = null;
+    }
+  };
+
+  private pickThrownBag(gx: number, gy: number): ThrownBag | null {
+    for (let i = this.thrownBags.length - 1; i >= 0; i--) {
+      const b = this.thrownBags[i];
+      if (b.containsPoint(gx, gy)) return b;
+    }
+    return null;
+  }
+
+  private addActiveLeaf(leaf: LeafSprite, app: Application): void {
+    if (this.layers) {
+      this.layers.add(leaf);
+    } else {
+      app.stage.addChild(leaf);
+    }
+    swapPopInsert(this.leaves, this.leafIndex, leaf);
+    swapPopInsert(this.enteringLeaves, this.enteringIndex, leaf);
+  }
+
+  private registerLanded(leaf: LeafSprite): void {
+    swapPopInsert(this.landedLeaves, this.landedIndex, leaf);
+    if (leaf.kind !== 'normal') {
+      swapPopInsert(this.specialLanded, this.specialIndex, leaf);
+    }
+    this.landedGrid.insert(leaf);
+  }
+
+  private unregisterLanded(leaf: LeafSprite): void {
+    swapPopRemove(this.landedLeaves, this.landedIndex, leaf);
+    swapPopRemove(this.specialLanded, this.specialIndex, leaf);
+    this.landedGrid.remove(leaf);
+  }
+
+  private beginCollectingLeaf(leaf: LeafSprite, target: { x: number; y: number }): void {
+    this.freeCell(leaf);
+    swapPopRemove(this.enteringLeaves, this.enteringIndex, leaf);
+    this.unregisterLanded(leaf);
+    swapPopInsert(this.collectingLeaves, this.collectingIndex, leaf);
+    this.layers?.moveToCollecting(leaf);
+    leaf.startCollect(target);
+  }
+
+  private clearLeafIndexes(): void {
+    this.leaves = [];
+    this.leafIndex.clear();
+    this.enteringLeaves = [];
+    this.enteringIndex.clear();
+    this.collectingLeaves = [];
+    this.collectingIndex.clear();
+    this.landedLeaves = [];
+    this.landedIndex.clear();
+    this.specialLanded = [];
+    this.specialIndex.clear();
+    this.landedGrid.clear();
+    this.queryScratch.length = 0;
+    this.cellByLeaf.clear();
+    this.occupiedCells.clear();
+  }
+
+  private hitTestArea(gx: number, gy: number): LeafSprite[] {
+    const candidates = this.landedGrid.queryRadius(gx, gy, 40, this.queryScratch);
+    if (candidates.length === 0) return [];
+    const hits: Array<{ leaf: LeafSprite; d2: number }> = [];
+    for (let i = 0; i < candidates.length; i++) {
+      const leaf = candidates[i];
+      if (!leaf.isPickable()) continue;
+      const dx = leaf.x - gx;
+      const dy = leaf.y - gy;
+      hits.push({ leaf, d2: dx * dx + dy * dy });
+    }
+    hits.sort((a, b) => a.d2 - b.d2);
+    return hits.map((h) => h.leaf);
+  }
+
+  private tryPickupAt(gx: number, gy: number): void {
+    this.cursorFX?.trigger(gx, gy);
+    const now = performance.now();
+    if (now - this.lastPickupTime < this.pickupCooldownMs()) return;
+    const strength = getPickupStrength();
+    const candidates = this.hitTestArea(gx, gy);
+    if (candidates.length === 0) return;
+
+    const bag = this.leafBag;
+    let remStrength = strength;
+    let bagRoom = bag ? bag.getCapacity() - bag.getCount() : 0;
+    const picked: LeafSprite[] = [];
+    for (const leaf of candidates) {
+      if (remStrength <= 0) break;
+      if (leaf.kind === 'gold') {
+        picked.push(leaf);
+        remStrength--;
+        continue;
+      }
+      if (bagRoom > 0) {
+        picked.push(leaf);
+        remStrength--;
+        bagRoom--;
+      }
+    }
+    if (picked.length === 0) {
+      if (bag?.isFull() && !bag.isPulseActive()) bag.shake();
+      return;
+    }
+    this.lastPickupTime = now;
+    for (const leaf of picked) {
+      this.collectLeaf(leaf);
+    }
+  }
+
+  private pickupCooldownMs(): number {
+    const spd = getPickupSpeed();
+    return !Number.isFinite(spd) || spd <= 0 ? Infinity : 1000 / spd;
+  }
+
+  private collectLeaf(leaf: LeafSprite): void {
+    leafQueue.collectOne();
+    if (this.tutorial?.running) {
+      this.tutorialStats.picks += 1;
+    }
+    if (leaf.kind === 'gold') {
+      this.collectGoldLeaf(leaf);
+      return;
+    }
+    const kind = leaf.kind;
+    const lx = leaf.x;
+    const ly = leaf.y;
+    const reward = calcCollectLeafReward(kind);
+    if (reward.extraLeaves > 0 && this.leafBag && !this.leafBag.isFull()) {
+      const full = this.leafBag.collect();
+      this.leafBag.pulseCollect(full);
+    }
+    if (reward.gold.gt(0)) addGold(reward.gold);
+    if (reward.pp.gt(0)) addPpProgress(reward.pp);
+    this.sound?.playRandom();
+    this.beginCollectingLeaf(leaf, this.leafBag?.getCollectTarget() ?? { x: 0, y: 0 });
+    if (this.leafBag) {
+      const full = this.leafBag.collect();
+      this.leafBag.pulseCollect(full);
+    }
+    if (kind === 'charged') {
+      this.collectPerformance('charged', lx, ly);
+    } else if (kind === 'bomb') {
+      this.collectPerformance('bomb', lx, ly);
+    }
+  }
+
+  private collectGoldLeaf(leaf: LeafSprite): void {
+    const reward = calcCollectLeafReward('gold');
+    if (reward.gold.gt(0)) addGold(reward.gold);
+    if (reward.pp.gt(0)) addPpProgress(reward.pp);
+    this.sound?.playRandom();
+    this.intakeTracker.noteIntake(1);
+    leaf.goldify();
+
+    const fallbackTarget = {
+      x: (this.app?.screen.width ?? 1280) - 80,
+      y: 42,
+    };
+    const target = getGoldTarget() ?? fallbackTarget;
+    const lx = leaf.x;
+    const ly = leaf.y;
+    this.beginCollectingLeaf(leaf, target);
+    this.fx?.goldRing(lx, ly, 64);
+
+    if (hasTouch1() && rollInteger(getTouch1Chance()) > 0) {
+      this.aoeGoldify(lx, ly);
+    }
+    if (this.app) {
+      uiState.goldPulseSeq += 1;
+      this.goldParticles?.burst(lx, ly, target.x, target.y, 8);
+    }
+  }
+
+  private aoeGoldify(cx: number, cy: number): void {
+    const r = getTouch2Radius();
+    const hits = this.landedGrid.queryRadius(cx, cy, r, this.queryScratch);
+    if (hits.length === 0) return;
+    const snapshot = hits.slice();
+    const target = getGoldTarget() ?? { x: cx, y: cy };
+    for (let i = snapshot.length - 1; i >= 0; i--) {
+      const leaf = snapshot[i];
+      if (!leaf.isPickable()) continue;
+      const reward = calcCollectLeafReward('gold');
+      if (reward.gold.gt(0)) addGold(reward.gold);
+      this.intakeTracker.noteIntake(1);
+      const lx = leaf.x;
+      const ly = leaf.y;
+      leaf.goldify();
+      this.beginCollectingLeaf(leaf, target);
+      this.fx?.goldRing(lx, ly, 52);
+    }
+  }
+
+  private collectPerformance(kind: 'charged' | 'bomb', cx: number, cy: number, depth = 0): void {
+    const bag = this.leafBag;
+    if (!bag || bag.isFull() || (kind === 'bomb' && Math.random() >= getBombTriggerChance())) {
+      return;
+    }
+    if (kind === 'bomb') {
+      this.fx?.shockwave(cx, cy, getBombRadius());
+      this.uiSfx?.play('explosion');
+    } else {
+      this.uiSfx?.play('electric');
+    }
+
+    const targets: LeafSprite[] = [];
+    if (kind === 'bomb') {
+      const nearby = this.landedGrid.queryRadius(cx, cy, getBombRadius(), this.queryScratch);
+      for (let i = 0; i < nearby.length; i++) {
+        if (nearby[i].isPickable()) targets.push(nearby[i]);
+      }
+      const limit = Math.min(getTntCount(), targets.length);
+      for (let i = 0; i < limit; i++) {
+        const j = i + Math.floor(Math.random() * (targets.length - i));
+        const tmp = targets[i];
+        targets[i] = targets[j];
+        targets[j] = tmp;
+      }
+      targets.length = limit;
+    } else {
+      const total = this.landedLeaves.length;
+      const limit = Math.min(getChainTargets() * getVoltHits(), total);
+      if (limit > 0) {
+        if (limit >= total * 0.5) {
+          for (let i = 0; i < total; i++) {
+            const leaf = this.landedLeaves[i];
+            if (leaf.isPickable()) targets.push(leaf);
+          }
+          const capped = Math.min(limit, targets.length);
+          for (let i = 0; i < capped; i++) {
+            const j = i + Math.floor(Math.random() * (targets.length - i));
+            const tmp = targets[i];
+            targets[i] = targets[j];
+            targets[j] = tmp;
+          }
+          targets.length = capped;
+        } else {
+          const pickedIdx = new Set<number>();
+          let attempts = 0;
+          const maxAttempts = limit * 4;
+          while (pickedIdx.size < limit && attempts < maxAttempts) {
+            attempts++;
+            const idx = Math.floor(Math.random() * total);
+            if (pickedIdx.has(idx)) continue;
+            const leaf = this.landedLeaves[idx];
+            if (leaf && leaf.isPickable()) {
+              pickedIdx.add(idx);
+              targets.push(leaf);
+            }
+          }
+        }
+      }
+    }
+
+    const bagTarget = bag.getCollectTarget();
+    const collectedMeta: Array<{ x: number; y: number; kind: LeafKind }> = [];
+    for (let i = 0; i < targets.length; i++) {
+      const leaf = targets[i];
+      if (bag.isFull()) break;
+      collectedMeta.push({ x: leaf.x, y: leaf.y, kind: leaf.kind });
+      this.beginCollectingLeaf(leaf, bagTarget);
+      const full = bag.collect();
+      bag.pulseCollect(full);
+    }
+
+    if (collectedMeta.length > 0) {
+      leafQueue.collectMany(collectedMeta.length);
+    }
+
+    if (kind === 'charged') {
+      const boltLimit = Math.min(collectedMeta.length, getChainTargets());
+      for (let i = 0; i < boltLimit; i++) {
+        const hit = collectedMeta[i];
+        this.fx?.lightning(cx, cy, hit.x, hit.y);
+      }
+    }
+
+    if (depth === 0 && hasHazardSkill() && rollInteger(getHazardGoldChance()) > 0) {
+      this.aoeGoldify(cx, cy);
+    }
+
+    if (hasLinkSkill() && depth < maxChainDepth()) {
+      for (const hit of collectedMeta) {
+        if (kind === 'charged' && hit.kind === 'bomb') {
+          this.collectPerformance('bomb', hit.x, hit.y, depth + 1);
+        } else if (kind === 'bomb' && hit.kind === 'charged') {
+          this.collectPerformance('charged', hit.x, hit.y, depth + 1);
+        }
+      }
+    }
+  }
+
+  private removeLeaf(leaf: LeafSprite): void {
+    this.freeCell(leaf);
+    swapPopRemove(this.enteringLeaves, this.enteringIndex, leaf);
+    swapPopRemove(this.collectingLeaves, this.collectingIndex, leaf);
+    this.unregisterLanded(leaf);
+    swapPopRemove(this.leaves, this.leafIndex, leaf);
+    leaf.destroy({ children: true });
+  }
+
+  private onContextMenu = (e: Event) => {
+    e.preventDefault();
+  };
+
+  private onMouseDown = (e: MouseEvent) => {
+    if (e.button === 1) e.preventDefault();
+  };
+
+  private spawnThrownBag = (leafCount: number) => {
+    const app = this.app;
+    const bag = this.leafBag;
+    if (!app || !bag || !this.dirIcons) return;
+    if (this.tutorial?.running) {
+      this.tutorialStats.thrown += 1;
+    }
+    const thrown = new ThrownBag(bag.getTiedTexture(), this.dirIcons, leafCount, getSeqLength());
+    const start = bag.getCollectTarget();
+    const vel = ThrownBag.randomLaunchVelocity();
+    thrown.launch(start.x, start.y - 48, vel.vx, vel.vy);
+    thrown.zIndex = THROWN_Z;
+    app.stage.addChild(thrown);
+    this.thrownBags.push(thrown);
+
+    const reward = calcThrowBagReward();
+    if (reward.gold.gt(0)) addGold(reward.gold);
+    if (reward.pp.gt(0)) addPpProgress(reward.pp);
+    this.refreshActiveBag();
+  };
+
+  private mapDirection(key: string): DirectionKey | null {
+    switch (key) {
+      case 'ArrowUp':
+        return 'up';
+      case 'ArrowDown':
+        return 'down';
+      case 'ArrowLeft':
+        return 'left';
+      case 'ArrowRight':
+        return 'right';
+      default:
+        return null;
+    }
+  }
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    if (e.isComposing) return;
+    const target = e.target as HTMLElement | null;
+    const isInputTarget =
+      !!target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable);
+
+    if (e.key === 'Escape') {
+      if (uiState.endShiftModalOpen) {
+        e.preventDefault();
+        uiState.endShiftModalOpen = false;
+        this.uiSfx?.play('menu_close');
+        return;
+      }
+      if (uiState.panelOpen) {
+        e.preventDefault();
+        this.closePanel();
+        return;
+      }
+    }
+
+    if (isInputTarget) return;
+
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      if (!this.tutorialAllows('panelToggle')) return;
+      this.togglePanelInternal();
+      return;
+    }
+
+    if (uiState.panelOpen) {
+      return;
+    }
+
+    const dir = this.mapDirection(e.key);
+    if (!dir) return;
+    e.preventDefault();
+    if (!this.tutorialAllows('qte')) return;
+    const bag = this.activeBag;
+    if (!bag) return;
+    const res = bag.press(dir);
+    if (res === 'advance' || res === 'complete') {
+      this.uiSfx?.play('dialogue_blip');
+    } else if (res === 'reset') {
+      this.uiSfx?.play('dialogue_expression');
+    }
+    if (res === 'complete') {
+      this.solveBag(bag, 'manual');
+    }
+  };
+
+  playUiSfx(name: string): void {
+    this.uiSfx?.play(name);
+  }
+
+  setMasterVolume(percent: number): void {
+    saveMasterVolume(percent);
+    const v = getMasterVolume();
+    uiState.masterVolume = v;
+    this.sound?.setMasterVolume(v);
+    this.uiSfx?.setMasterVolume(v);
+  }
+
+  setShadersEnabled(enabled: boolean): void {
+    saveShadersEnabled(enabled);
+    const v = getShadersEnabled();
+    uiState.shadersEnabled = v;
+    this.layers?.setShadersEnabled(!this.fxForcedOff && v);
+  }
+
+  openPanel(tab?: UpgradeTabKey): void {
+    if (tab) uiState.activeTab = tab;
+    if (uiState.panelOpen) return;
+    if (this.draggedBag) {
+      this.draggedBag.endDrag();
+      this.draggedBag = null;
+    }
+    this.pointerDown = false;
+    this.pickupAccum = 0;
+    uiState.panelOpen = true;
+    this.uiSfx?.play('menu_open');
+    this.setPanelCursor();
+  }
+
+  closePanel(): void {
+    if (!uiState.panelOpen) return;
+    uiState.endShiftModalOpen = false;
+    uiState.panelOpen = false;
+    this.uiSfx?.play('menu_close');
+    this.setGameCursor();
+  }
+
+  togglePanel(): void {
+    this.togglePanelInternal();
+  }
+
+  private togglePanelInternal(): void {
+    if (uiState.panelOpen) {
+      this.closePanel();
+    } else {
+      this.openPanel();
+    }
+  }
+
+  private setGameCursor(): void {
+    this.app?.canvas.style.setProperty('cursor', 'none');
+    this.cursorFX?.setVisible(true);
+  }
+
+  private setPanelCursor(): void {
+    this.app?.canvas.style.setProperty('cursor', 'default');
+    this.cursorFX?.setVisible(false);
+  }
+
+  private syncBagSkills(force = false): void {
+    if (force || progressState.levels.bag !== this.lastBagCapacityLv) {
+      this.lastBagCapacityLv = progressState.levels.bag;
+      this.leafBag?.setCapacity(getBagCapacity());
+    }
+    if (force || progressState.levels.pack !== this.lastPackLv) {
+      this.lastPackLv = progressState.levels.pack;
+      this.leafBag?.setAutoPack(hasAutoPack());
+    }
+  }
+
+  private tickAutoPack(): void {
+    const bag = this.leafBag;
+    if (!bag || !hasAutoPack() || this.tutorial?.running || !bag.isFull() || bag.isConsuming()) {
+      return;
+    }
+    this.uiSfx?.play('currency');
+    bag.autoPackNow();
+  }
+
+  private tickThrownBags(dtMs: number, screen: { width: number; height: number }): void {
+    const degradeSec = this.tutorial?.running ? 0 : getDegradeSeconds();
+    const maxConcurrent = degradeSec > 0 ? getDegradeConcurrency() : 0;
+    let activeDegrading = 0;
+    const expired: ThrownBag[] = [];
+    for (const bag of this.thrownBags) {
+      const shouldDegrade = !bag.isSolved() && activeDegrading < maxConcurrent;
+      bag.setDegrading(shouldDegrade, degradeSec);
+      if (shouldDegrade) activeDegrading++;
+      if (bag.update(dtMs, screen) === 'expired') {
+        expired.push(bag);
+      }
+    }
+    for (const bag of expired) {
+      this.solveBag(bag, 'auto');
+    }
+  }
+
+  private refreshActiveBag(): void {
+    const next = this.thrownBags.find((b) => !b.isSolved()) ?? null;
+    this.activeBag = next;
+    for (const b of this.thrownBags) {
+      b.setActive(b === next);
+    }
+  }
+
+  private solveBag(bag: ThrownBag, mode: 'manual' | 'auto' = 'manual'): void {
+    const app = this.app;
+    if (!app) return;
+    if (this.tutorial?.running) {
+      this.tutorialStats.solved += 1;
+    }
+    const reward =
+      mode === 'auto' ? calcAutoBagReward(bag.leafCount) : calcManualBagReward(bag.leafCount);
+    addGold(reward.gold);
+    addPpProgress(reward.pp);
+    uiState.goldPulseSeq += 1;
+    this.uiSfx?.play('sell');
+
+    const target = getGoldTarget() ?? {
+      x: app.screen.width - 80,
+      y: 42,
+    };
+    this.goldParticles?.burst(
+      bag.x,
+      bag.y,
+      target.x,
+      target.y,
+      mode === 'auto' ? GOLD_PARTICLE_AUTO : GOLD_PARTICLE_MANUAL
+    );
+    if (this.draggedBag === bag) this.draggedBag = null;
+    const idx = this.thrownBags.indexOf(bag);
+    if (idx >= 0) this.thrownBags.splice(idx, 1);
+    app.stage.removeChild(bag);
+    bag.destroy({ children: true });
+    this.refreshActiveBag();
+  }
+
+  private startDrag(bag: ThrownBag, gx: number, gy: number): void {
+    this.draggedBag = bag;
+    bag.startDrag(gx, gy);
+  }
+
+  attachTutorial(tut: TutorialController): void {
+    this.tutorial = tut;
+    syncTutorialOverlay(tut);
+  }
+
+  get tutorialRunning(): boolean {
+    return this.tutorial?.running === true;
+  }
+
+  replayTutorial(): void {
+    resetTutorialDoneFlag();
+    this.pendingTutorialReplay = true;
+    this.closePanel();
+  }
+
+  private tutorialAllows(action: string): boolean {
+    return !this.tutorial || !this.tutorial.running ? true : this.tutorial.allows(action);
+  }
+
+  tutorialSpawnLeaves(count: number): void {
+    const app = this.app;
+    if (!app || this.presetTextures.length === 0 || count <= 0) return;
+    const { width, height } = app.screen;
+    const cx = width / 2;
+    const cy = height / 2;
+    let spawned = 0;
+
+    for (let i = 0; i < count; i++) {
+      const tex = this.presetTextures[i % this.presetTextures.length];
+      if (!tex) continue;
+      const displaySize = Math.round(tex.width * LEAF_BASE_SCALE);
+      const leaf = new LeafSprite({ texture: tex, displaySize }, 'normal');
+      const ang = (Math.PI * 2 * i) / Math.max(1, count) + Math.random() * 0.35;
+      const dist = i === 0 ? 0 : 78 + Math.random() * 34;
+      const tx = cx + Math.cos(ang) * dist;
+      const ty = cy + Math.sin(ang) * dist * 0.55;
+      const sx = tx + (Math.random() * 2 - 1) * 30;
+      const sy = -displaySize - 20 - Math.random() * 80;
+      const dur = ((ty - sy) / FALL_SPEED) * 1000;
+      leaf.startEnter(sx, sy, tx, ty, dur);
+      this.addActiveLeaf(leaf, app);
+      this.tutorialSpawned.add(leaf);
+      spawned++;
+    }
+    if (spawned > 0) leafQueue.confirmOnScreen(spawned);
+  }
+
+  tutorialClearLeaves(): void {
+    let removed = 0;
+    for (const leaf of this.tutorialSpawned) {
+      if (!this.leafIndex.has(leaf)) continue;
+      this.removeLeaf(leaf);
+      removed++;
+    }
+    this.tutorialSpawned.clear();
+    leafQueue.releaseOnScreen(removed);
+  }
+
+  tutorialFillBag(): void {
+    this.leafBag?.fillToFull();
+  }
+
+  tutorialPickedCount(): number {
+    return this.tutorialStats.picks;
+  }
+
+  tutorialThrownCount(): number {
+    return this.tutorialStats.thrown;
+  }
+
+  tutorialSolvedCount(): number {
+    return this.tutorialStats.solved;
+  }
+
+  tutorialResetStats(): void {
+    this.tutorialStats = { picks: 0, thrown: 0, solved: 0 };
+  }
+
+  tutorialPanelOpen(): boolean {
+    return uiState.panelOpen;
+  }
+
+  tutorialAgilityLevel(): number {
+    return progressState.levels.agility ?? 0;
+  }
+
+  tutorialClosePanel(): void {
+    this.closePanel();
+  }
+
+  tutorialSpot(key: string): TutorialSpot | null {
+    switch (key) {
+      case 'leaf': {
+        const leaf = this.firstTutorialLeaf();
+        if (!leaf) return null;
+        const p = leaf.getGlobalPosition();
+        return { x: p.x, y: p.y, r: 58 };
+      }
+      case 'bag': {
+        const bag = this.leafBag;
+        if (!bag) return null;
+        const p = bag.getGlobalPosition();
+        return { x: p.x, y: p.y, r: 132 };
+      }
+      case 'thrown': {
+        const bag = this.activeBag ?? this.thrownBags[0];
+        if (!bag) return null;
+        const p = bag.getGlobalPosition();
+        const box = computeSeqBoxGeometry(getSeqLength());
+        const hw = Math.max(64, box.halfW);
+        const top = box.offsetY - box.halfH;
+        return { x: p.x, y: p.y + (top + 64) / 2, r: 0, w: hw * 2 + 72, h: 64 - top + 72 };
+      }
+      case 'gold': {
+        const spot = getGoldSpot();
+        if (spot) return spot;
+        const w = this.app?.screen.width ?? 1280;
+        return { x: w - 120, y: 64, r: 140 };
+      }
+      case 'panel:agility': {
+        return getSkillNodeSpot('agility');
+      }
+      default:
+        return null;
+    }
+  }
+
+  private firstTutorialLeaf(): LeafSprite | null {
+    let fallback: LeafSprite | null = null;
+    for (const leaf of this.tutorialSpawned) {
+      if (this.leaves.includes(leaf)) {
+        if (leaf.isPickable()) return leaf;
+        fallback ||= leaf;
+      }
+    }
+    return fallback;
+  }
+
+  fillBagForDebug(): void {
+    const bag = this.leafBag;
+    if (!bag) return;
+    while (!bag.isFull()) bag.collect();
+  }
+
+  clearAllLeaves(): void {
+    const app = this.app;
+    for (const leaf of this.leaves) {
+      leaf.destroy({ children: true });
+    }
+    this.leaves = [];
+    for (const bag of this.thrownBags) {
+      if (app) app.stage.removeChild(bag);
+      bag.destroy({ children: true });
+    }
+    this.thrownBags = [];
+    this.draggedBag = null;
+    this.activeBag = null;
+    this.fx?.clearEffects();
+    this.goldParticles?.clear();
+    this.clearLeafIndexes();
+    this.columnTop = [];
+    this.columnRows.clear();
+    this.leafBag?.resetCount();
+    this.intakeTracker.reset();
+    leafQueue.resetAll();
+    this.pointerDown = false;
+    this.pickupAccum = 0;
+    this.spawnAccum = 0;
+  }
+
+  doEndShift(): void {
+    if (this.tutorial?.running) this.tutorial.finish();
+    resetProgressState();
+    this.clearAllLeaves();
+    uiState.endShiftModalOpen = false;
+    this.closePanel();
+    saveToStorage();
+    this.syncBagSkills(true);
+    this.lastGold = progressState.gold;
+    uiState.goldPulseSeq += 1;
+  }
+
+  spawnKindForDebug(kind: LeafKind, count = 20): void {
+    if (!this.app || !this.layers || this.presetTextures.length === 0) {
+      console.warn('[LeafEngine] spawnKindForDebug 等待挂载完成…');
+      return;
+    }
+    const { width, height } = this.app.screen;
+    for (let i = 0; i < count; i++) {
+      const tex = this.presetTextures[i % this.presetTextures.length];
+      if (!tex) continue;
+      const displaySize = Math.round(tex.width * LEAF_BASE_SCALE);
+      const leaf = new LeafSprite({ texture: tex, displaySize }, kind);
+      const target = this.pickScatterTarget(width, height);
+      const sx = target.x + (Math.random() * 2 - 1) * 30;
+      const sy = -displaySize - 20 - Math.random() * 80;
+      leaf.startEnter(sx, sy, target.x, target.y, 700);
+      this.addActiveLeaf(leaf, this.app);
+      this.cellByLeaf.set(leaf, target.cell);
+    }
+  }
+}

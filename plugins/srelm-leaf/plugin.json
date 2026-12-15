@@ -1,0 +1,70 @@
+{
+  "name": "捡叶子模拟器",
+  "displayName": "捡叶子模拟器",
+  "version": "1.0",
+  "pluginApiVersion": 1,
+  "eventSchemaVersion": 1,
+  "entry": {
+    "command": ["捡叶子模拟器.exe"]
+  },
+  "subscribe": ["danmu", "gift", "guard", "superchat", "interact"],
+  "permissions": {
+    "network": true
+  },
+  "configSchema": {
+    "type": "object",
+    "required": ["browserPort"],
+    "properties": {
+      "browserPort": {
+        "type": "string",
+        "title": "浏览器源端口",
+        "x-order": 10,
+        "x-copyTitle": "浏览器源",
+        "x-copyUrlTemplate": "http://127.0.0.1:{browserPort}/",
+        "default": "17882",
+        "description": "浏览器源随插件启动；本机 1024-65535 端口，修改后需重启插件",
+        "pattern": "^[0-9]{1,5}$"
+      }
+    }
+  },
+  "configReloadCommand": "reload-config",
+  "actions": [
+    {
+      "id": "copy-obs-url",
+      "label": "复制 OBS 地址",
+      "description": "把当前浏览器源地址复制到 Windows 剪贴板，随后在 OBS Browser Source 中粘贴。"
+    },
+    {
+      "id": "copy-debug-url",
+      "label": "复制调试地址",
+      "description": "把带 ?debug=1 调试面板的地址复制到 Windows 剪贴板。"
+    }
+  ],
+  "status": {
+    "fields": [
+      { "key": "events", "label": "事件数" },
+      { "key": "clients", "label": "页面连接" },
+      {
+        "key": "pageConnected",
+        "label": "游戏实例",
+        "values": { "true": "已连接", "false": "等待页面" }
+      },
+      {
+        "key": "lastEvent",
+        "label": "最近事件",
+        "values": {
+          "danmu": "弹幕",
+          "gift": "礼物",
+          "guard": "上舰",
+          "superchat": "醒目留言",
+          "interact": "互动",
+          "system": "系统事件",
+          "duplicate": "重复丢弃",
+          "invalid": "无效丢弃"
+        }
+      },
+      { "key": "discarded", "label": "丢弃数" },
+      { "key": "browserPort", "label": "本机端口" }
+    ]
+  }
+}

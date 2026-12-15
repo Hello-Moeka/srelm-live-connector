@@ -1,0 +1,47 @@
+﻿$ErrorActionPreference = "Stop"
+
+$Root = Split-Path -Parent $PSScriptRoot
+$WebDir = Join-Path $Root "web"
+$DistDir = Join-Path $Root "dist"
+$PluginName = "捡叶子模拟器"
+$Version = "1.0"
+$StageDir = Join-Path $DistDir $PluginName
+$ZipPath = Join-Path $DistDir "${PluginName}_v${Version}.zip"
+
+Write-Host "==> 1. Building frontend..."
+Push-Location $WebDir
+try {
+    npm run build
+    if ($LASTEXITCODE -ne 0) { throw "Frontend build failed" }
+}
+finally {
+    Pop-Location
+}
+
+Write-Host "==> 2. Building Go binary..."
+if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
+New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
+
+$ExePath = Join-Path $StageDir "${PluginName}.exe"
+Push-Location $Root
+try {
+    $env:GOOS = "windows"
+    $env:GOARCH = "amd64"
+    go build -trimpath -ldflags "-s -w" -o $ExePath ./cmd/srelm-leaf2
+    if ($LASTEXITCODE -ne 0) { throw "Go build failed" }
+}
+finally {
+    Pop-Location
+}
+
+Copy-Item -Path (Join-Path $Root "plugin.json") -Destination (Join-Path $StageDir "plugin.json") -Force
+
+Write-Host "==> 3. Creating release zip: $ZipPath"
+if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory($StageDir, $ZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+
+Write-Host "==> Build complete:"
+Write-Host "    Stage: $StageDir"
+Write-Host "    Zip:   $ZipPath"
