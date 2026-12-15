@@ -2,17 +2,17 @@
 
 UTF-8，一行一条 JSON，单行上限 1 MiB，必须刷新输出。所有请求和响应都携带 `id`，用于关联操作及其结果。
 
-当前底座版本：`1.2.12`。传输协议版本仍为 `protocol=1`，归一化事件 `schemaVersion=1`，插件 API 版本为 `1`。
+当前底座版本：`1.2.13`。传输协议版本仍为 `protocol=1`，归一化事件 `schemaVersion=1`，插件 API 版本为 `1`。
 
 ## 底座 -> 插件
 
 握手：
 
 ```json
-{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.2.12","protocol":1}}
+{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.2.13","protocol":1}}
 ```
 
-`hello` 只声明底座版本与传输协议版本。插件是否可以运行，由 `plugin.json` 中的 `pluginApiVersion`、`eventSchemaVersion` 是否与当前契约完全一致决定，详见 `contracts/plugin.schema.json`。这两个字段必须显式声明；缺失、其他值或已移除字段都会被拒绝。
+`hello` 只声明底座版本与传输协议版本。插件是否可以运行，由 `plugin.json` 中的 `pluginApiVersion`、`eventSchemaVersion` 与可选的 `minBaseVersion`（SemVer `x.y.z`）共同决定，详见 `contracts/plugin.schema.json`。`pluginApiVersion` 与 `eventSchemaVersion` 必须显式声明；缺失、其他值或未声明字段都会被拒绝；若声明 `minBaseVersion`，底座低于该版本时会在在线更新、离线导入/更新与启动扫描阶段拦截并引导升级底座。插件目录内可附带可选的 `onboarding.json` 新手引导侧车文件（契约见 `contracts/onboarding.schema.json`）。
 
 事件：
 
@@ -103,7 +103,7 @@ SRELM_PLUGIN_DATA_DIR=<程序目录>/plugin-data/<插件名>
 就绪：
 
 ```json
-{"v":1,"type":"ready","id":"r1","payload":{"plugin":"Srelm锁链整蛊","version":"1.1.7"}}
+{"v":1,"type":"ready","id":"r1","payload":{"plugin":"Srelm锁链整蛊","version":"1.1.9"}}
 ```
 
 状态和普通动作：

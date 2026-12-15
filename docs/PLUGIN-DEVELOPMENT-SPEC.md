@@ -14,13 +14,13 @@
 
 当前规范对应：
 
-- 底座版本：`1.2.12`
+- 底座版本：`1.2.13`
 - 插件 API：`1`
 - 事件 schema：`1`
 - 传输协议：`1`
 - 运行平台：Windows 10/11 x64
 
-发生冲突时，以当前 `contracts/protocol.md`、`contracts/plugin.schema.json`、`contracts/event.schema.json`、宿主实现和可执行测试为准。
+发生冲突时，以当前 `contracts/protocol.md`、`contracts/plugin.schema.json`、`contracts/event.schema.json`、`contracts/onboarding.schema.json`、宿主实现和可执行测试为准。
 
 ## 2. 插件目录与交付物
 
@@ -127,6 +127,7 @@ ZIP 必须只包含一个 `plugin.json`。所有文件必须位于同一个插�
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `displayName` | string | 界面显示名；`name` 仍是稳定 ID |
+| `minBaseVersion` | string | 可选最低底座 SemVer 版本（`x.y.z`）；省略时兼容同契约版本的所有底座 |
 | `entry.workdir` | string | 插件目录内的相对工作目录 |
 | `permissions` | object | 只允许 `keyboardMouse`、`overlay`、`network` |
 | `configSchema` | object | 配置表单和配置校验用的受限 schema |
@@ -143,7 +144,6 @@ ZIP 必须只包含一个 `plugin.json`。所有文件必须位于同一个插�
 以下历史字段不得使用：
 
 - `sourceDir`
-- `minBaseVersion`
 - 任何未在当前 Schema 或宿主清单结构声明的字段
 
 ### 3.4 订阅
@@ -234,6 +234,14 @@ ZIP 必须只包含一个 `plugin.json`。所有文件必须位于同一个插�
 | `defaultRules` | 否 | 首次使用的规则数组，加载清单时必须通过规则校验 |
 
 字段名必须精确为 `reloadCommand`；拼写错误会因未知字段被拒绝。
+
+### 3.10 新手引导侧车（`onboarding.json`）
+
+插件可以在目录根位置附带可选的 `onboarding.json`（完整约束见 `contracts/onboarding.schema.json`），文件大小上限 `256 KiB`，顶层与步骤对象均不允许未知字段：
+
+- `version`（必填）：固定为 `1`。
+- `badge` / `title`（可选）：引导卡片徽标与标题。
+- `steps`（必填非空数组）：每项包含必填 `id`（文件内唯一）、`targetId`（详情页 DOM `data-tour-id`）、`title`、`content`，以及可选 `tab`（`""` / `overview` / `config` / `rules` / `files`）、`tip`、`preferredSide`（`top` / `bottom` / `left` / `right`，默认 `bottom`）。
 
 ## 4. 进程协议
 
@@ -619,7 +627,7 @@ SRELM_PLUGIN_DATA_DIR
 
 ## 10. 兼容性与版本策略
 
-- **单向向后兼容原则**：底座与插件独立演进。**新版底座必须 100% 兼容旧版插件**（底座升级不得破坏既有插件功能或逼迫旧插件同步发版）；**新插件不要求兼容旧版底座**（新插件可直接使用新底座能力，旧底座用户升级底座即可）。
+- **单向向后兼容原则**：底座与插件独立演进。**新版底座必须 100% 兼容旧版插件**（底座升级不得破坏既有插件功能或逼迫旧插件同步发版）；**新插件不要求兼容旧版底座**（新插件可直接在 `plugin.json` 中通过可选字段 `minBaseVersion` 声明所需的最低底座版本；旧底座用户在在线更新、离线导入/覆盖更新与启动扫描阶段都会被明确拦截并引导先升级底座）。不依赖新底座能力的插件应省略 `minBaseVersion`。
 - `pluginApiVersion` 或 `eventSchemaVersion` 不匹配时，宿主拒绝加载。
 - 不得通过静默兼容旧字段绕过版本检查。
 - 区分清单严格校验与运行期宽容解析：`plugin.json` 与 `onboarding.json` 保持宿主 `DisallowUnknownFields()` 严格校验（第三方插件不得使用自定义顶层字段）；而运行期 `ipc` / 事件 / 命令流在 `protocol=1` / `eventSchemaVersion=1` 内只做 Additive-Only 演进（只增可选字段与可选能力，不删改既有字段），插件消费端必须遵循 Tolerant Reader，忽略未知字段并正常工作。

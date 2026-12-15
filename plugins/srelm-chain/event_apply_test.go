@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"lockchain-base/internal/eventrules"
-	"lockchain-base/internal/events"
+	"srelm-chain/internal/eventrules"
+	"srelm-chain/internal/events"
 )
 
 func TestEventFromTestInputGift(t *testing.T) {

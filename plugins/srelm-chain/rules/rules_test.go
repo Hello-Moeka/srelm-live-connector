@@ -7,8 +7,8 @@ import (
 	"reflect"
 	"testing"
 
-	"lockchain-base/internal/eventrules"
-	"lockchain-base/internal/events"
+	"srelm-chain/internal/eventrules"
+	"srelm-chain/internal/events"
 )
 
 func mustPluginDefaults(t *testing.T) eventrules.Document {

@@ -1,7 +1,8 @@
 ﻿param(
-    [string]$Version = "1.2.12",
+    [string]$Version = "1.2.13",
     [switch]$OnlyBase,
     [string]$OnlyPlugin = "",
+    [string]$MinBaseVersion = "",
     [string]$BaseChangelog = "常规功能优化与稳定性修复",
     [string]$PluginChangelog = "插件功能优化与修复",
     [string]$FallbackBase = "",
@@ -78,6 +79,9 @@ $pubArgs = @(
 if ($Force) {
     $pubArgs += "--force"
 }
+if (-not [string]::IsNullOrWhiteSpace($MinBaseVersion)) {
+    $pubArgs += @("--min-base-version", $MinBaseVersion.Trim())
+}
 
 $includeBase = [string]::IsNullOrWhiteSpace($OnlyPlugin)
 $includePlugins = -not $OnlyBase
@@ -98,7 +102,10 @@ if ($includeBase) {
 if ($includePlugins) {
     $pluginZips = Get-ChildItem -LiteralPath $DistDir -Filter "*-plugin.zip" -File | Sort-Object Name
     if (-not [string]::IsNullOrWhiteSpace($OnlyPlugin)) {
-        $pluginZips = $pluginZips | Where-Object { $_.Name -like "*$OnlyPlugin*" }
+        $pluginZips = @($pluginZips | Where-Object { $_.Name -like "*$OnlyPlugin*" })
+        if ($pluginZips.Count -gt 1) {
+            throw "匹配到多个插件包，请先清理 dist/ 中的旧版本包：$($pluginZips.Name -join ', ')"
+        }
     }
     if (-not $pluginZips -or $pluginZips.Count -eq 0) {
         throw "未在 '$DistDir' 找到匹配的插件 ZIP 包"

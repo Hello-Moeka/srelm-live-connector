@@ -1,18 +1,31 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
 	"testing"
-
-	"lockchain-base/internal/plugin"
 )
 
 func TestChainOnboardingFileIsValid(t *testing.T) {
-	guide, err := plugin.LoadOnboarding(".")
+	raw, err := os.ReadFile("onboarding.json")
 	if err != nil {
-		t.Fatalf("LoadOnboarding failed: %v", err)
+		t.Fatalf("read onboarding.json failed: %v", err)
 	}
-	if guide == nil {
-		t.Fatal("expected plugins/srelm-chain/onboarding.json to exist")
+	var guide struct {
+		Version int `json:"version"`
+		Steps   []struct {
+			ID       string `json:"id"`
+			TargetID string `json:"targetId"`
+			Tab      string `json:"tab"`
+			Title    string `json:"title"`
+			Content  string `json:"content"`
+		} `json:"steps"`
+	}
+	if err := json.Unmarshal(raw, &guide); err != nil {
+		t.Fatalf("parse onboarding.json failed: %v", err)
+	}
+	if guide.Version != 1 {
+		t.Fatalf("onboarding version = %d, want 1", guide.Version)
 	}
 	wantIDs := []string{
 		"chain-welcome",
@@ -29,11 +42,12 @@ func TestChainOnboardingFileIsValid(t *testing.T) {
 		t.Fatalf("expected %d steps, got %d", len(wantIDs), len(guide.Steps))
 	}
 	for index, wantID := range wantIDs {
-		if guide.Steps[index].ID != wantID {
-			t.Fatalf("step %d ID = %q, want %q", index, guide.Steps[index].ID, wantID)
+		step := guide.Steps[index]
+		if step.ID != wantID {
+			t.Fatalf("step %d ID = %q, want %q", index, step.ID, wantID)
 		}
-		if guide.Steps[index].TargetID == "" || guide.Steps[index].Tab == "" {
-			t.Fatalf("step %q missing targetId or tab", wantID)
+		if step.TargetID == "" || step.Tab == "" || step.Title == "" || step.Content == "" {
+			t.Fatalf("step %q missing required fields", wantID)
 		}
 	}
 }

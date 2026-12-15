@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"lockchain-base/internal/fsutil"
+	"srelm-chain/internal/fsutil"
 )
 
 const (

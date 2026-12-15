@@ -21,7 +21,7 @@ import (
 
 const (
 	appName          = "SrelmB站玩法连接器"
-	appVersion       = "1.2.12"
+	appVersion       = "1.2.13"
 	pluginAPIVersion = plugin.CurrentPluginAPIVersion
 	maxLogRows       = 500
 )
@@ -111,21 +111,23 @@ type LiveView struct {
 }
 
 type PluginView struct {
-	Name          string                `json:"name"`
-	DisplayName   string                `json:"displayName"`
-	Version       string                `json:"version"`
-	Enabled       bool                  `json:"enabled"`
-	Running       bool                  `json:"running"`
-	Crashed       bool                  `json:"crashed"`
-	Status        string                `json:"status"`
-	LastError     string                `json:"lastError"`
-	Subscribe     []string              `json:"subscribe"`
-	ConfigSchema  map[string]any        `json:"configSchema"`
-	Actions       []plugin.Action       `json:"actions"`
-	StatusFields  []plugin.StatusField  `json:"statusFields"`
-	EditableFiles []plugin.EditableFile `json:"editableFiles"`
-	State         map[string]any        `json:"state"`
-	Stats         PluginRuntimeStats    `json:"stats"`
+	Name           string                `json:"name"`
+	DisplayName    string                `json:"displayName"`
+	Version        string                `json:"version"`
+	Enabled        bool                  `json:"enabled"`
+	Running        bool                  `json:"running"`
+	Crashed        bool                  `json:"crashed"`
+	Status         string                `json:"status"`
+	LastError      string                `json:"lastError"`
+	Subscribe      []string              `json:"subscribe"`
+	Permissions    map[string]bool       `json:"permissions,omitempty"`
+	MinBaseVersion string                `json:"minBaseVersion,omitempty"`
+	ConfigSchema   map[string]any        `json:"configSchema"`
+	Actions        []plugin.Action       `json:"actions"`
+	StatusFields   []plugin.StatusField  `json:"statusFields"`
+	EditableFiles  []plugin.EditableFile `json:"editableFiles"`
+	State          map[string]any        `json:"state"`
+	Stats          PluginRuntimeStats    `json:"stats"`
 }
 
 type PluginRuntimeStats struct {
@@ -524,22 +526,31 @@ func (a *App) snapshot() Snapshot {
 			stats.HeartbeatsSent = runtimeStats.HeartbeatsSent
 			stats.HeartbeatsAcked = runtimeStats.HeartbeatsAcked
 		}
+		var perms map[string]bool
+		if len(manifest.Permissions) > 0 {
+			perms = make(map[string]bool, len(manifest.Permissions))
+			for k, v := range manifest.Permissions {
+				perms[k] = v
+			}
+		}
 		plugins = append(plugins, PluginView{
-			Name:          manifest.Name,
-			DisplayName:   manifest.Label(),
-			Version:       manifest.Version,
-			Enabled:       enabled,
-			Running:       isRunning,
-			Crashed:       crashed,
-			Status:        status,
-			LastError:     lastErrors[name],
-			Subscribe:     append([]string(nil), manifest.Subscribe...),
-			ConfigSchema:  manifest.ConfigSchema,
-			Actions:       append([]plugin.Action(nil), manifest.Actions...),
-			StatusFields:  append([]plugin.StatusField(nil), manifest.Status.Fields...),
-			EditableFiles: append([]plugin.EditableFile(nil), manifest.EditableFiles...),
-			State:         cloneMap(states[name]),
-			Stats:         stats,
+			Name:           manifest.Name,
+			DisplayName:    manifest.Label(),
+			Version:        manifest.Version,
+			Enabled:        enabled,
+			Running:        isRunning,
+			Crashed:        crashed,
+			Status:         status,
+			LastError:      lastErrors[name],
+			Subscribe:      append([]string(nil), manifest.Subscribe...),
+			Permissions:    perms,
+			MinBaseVersion: manifest.MinBaseVersion,
+			ConfigSchema:   manifest.ConfigSchema,
+			Actions:        append([]plugin.Action(nil), manifest.Actions...),
+			StatusFields:   append([]plugin.StatusField(nil), manifest.Status.Fields...),
+			EditableFiles:  append([]plugin.EditableFile(nil), manifest.EditableFiles...),
+			State:          cloneMap(states[name]),
+			Stats:          stats,
 		})
 	}
 
@@ -612,16 +623,28 @@ func liveViewStatus(view LiveView) string {
 	}
 }
 
+func (a *App) effectiveBaseVersion() string {
+	if a.updateMgr != nil {
+		if v := strings.TrimSpace(a.updateMgr.effectiveBaseVersion()); v != "" {
+			return v
+		}
+	}
+	return appVersion
+}
+
+func (a *App) validatePluginCompatibilityForBase(manifest plugin.Manifest) error {
+	if err := plugin.ValidateContract(manifest, pluginAPIVersion, events.SchemaVersion); err != nil {
+		return err
+	}
+	return plugin.ValidateMinBaseVersion(manifest, a.effectiveBaseVersion())
+}
+
 func (a *App) refreshPluginManifests() error {
 	manifests, errs := plugin.DiscoverAll(a.pluginsDir())
 	sort.Slice(manifests, func(i, j int) bool { return manifests[i].Name < manifests[j].Name })
 	next := make(map[string]plugin.Manifest, len(manifests))
 	for _, manifest := range manifests {
-		if err := plugin.ValidateContract(
-			manifest,
-			pluginAPIVersion,
-			events.SchemaVersion,
-		); err != nil {
+		if err := a.validatePluginCompatibilityForBase(manifest); err != nil {
 			errs = append(errs, err)
 			continue
 		}

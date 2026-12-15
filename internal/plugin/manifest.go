@@ -11,6 +11,7 @@ import (
 
 	"lockchain-base/internal/eventrules"
 	"lockchain-base/internal/events"
+	"lockchain-base/internal/updater"
 )
 
 const CurrentPluginAPIVersion = 1
@@ -80,6 +81,7 @@ type Manifest struct {
 	Enabled             *bool           `json:"enabled,omitempty"`
 	PluginApiVersion    int             `json:"pluginApiVersion"`
 	EventSchemaVersion  int             `json:"eventSchemaVersion"`
+	MinBaseVersion      string          `json:"minBaseVersion,omitempty"`
 	EventRules          *EventRules     `json:"eventRules,omitempty"`
 	Dir                 string          `json:"-"`
 }
@@ -161,6 +163,14 @@ func parseManifest(b []byte, dir string) (Manifest, error) {
 	}
 	if m.EventSchemaVersion != events.SchemaVersion {
 		return m, fmt.Errorf("eventSchemaVersion 必须为 %d", events.SchemaVersion)
+	}
+	m.MinBaseVersion = strings.TrimSpace(m.MinBaseVersion)
+	if m.MinBaseVersion != "" {
+		sv, err := updater.ParseSemVer(m.MinBaseVersion, true)
+		if err != nil {
+			return m, fmt.Errorf("minBaseVersion 格式无效（%q）：%w", m.MinBaseVersion, err)
+		}
+		m.MinBaseVersion = sv.String()
 	}
 	if m.EventRules != nil {
 		if m.EventRules.SchemaVersion != eventrules.SchemaVersion {
@@ -311,6 +321,23 @@ func ValidateContract(m Manifest, apiVersion, eventSchemaVersion int) error {
 	}
 	if m.EventSchemaVersion != eventSchemaVersion {
 		return fmt.Errorf("插件 %s 需要 eventSchema %d，当前为 %d", m.Name, m.EventSchemaVersion, eventSchemaVersion)
+	}
+	return nil
+}
+
+// ValidateMinBaseVersion 校验当前底座版本是否满足插件声明的最低底座要求。
+// 若插件未声明 minBaseVersion，则兼容同一契约版本下的任意底座版本。
+func ValidateMinBaseVersion(m Manifest, baseVersion string) error {
+	req := strings.TrimSpace(m.MinBaseVersion)
+	if req == "" {
+		return nil
+	}
+	cmp, err := updater.CompareVersionStrings(baseVersion, req, true)
+	if err != nil {
+		return fmt.Errorf("插件 %s 最低底座版本 %q 校验失败：%w", m.Name, req, err)
+	}
+	if cmp < 0 {
+		return fmt.Errorf("插件 %s 需要底座 v%s 及以上（当前为 v%s），请先升级底座", m.Name, req, strings.TrimSpace(baseVersion))
 	}
 	return nil
 }

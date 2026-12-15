@@ -1,6 +1,14 @@
 package main
 
-import "testing"
+import (
+	"archive/zip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"lockchain-base/internal/plugin"
+)
 
 func TestValidatePluginUpdateVersion(t *testing.T) {
 	tests := []struct {
@@ -54,5 +62,55 @@ func TestParseLaunchFlags(t *testing.T) {
 	pid, after = parseLaunchFlags([]string{"--unknown", "--wait-pid", "invalid"})
 	if pid != 0 || after {
 		t.Fatalf("expected zero/false, got pid=%d after=%v", pid, after)
+	}
+}
+
+func TestValidatePluginCompatibilityForBaseEnforcesMinBaseVersion(t *testing.T) {
+	app := NewApp()
+	okManifest := plugin.Manifest{
+		Name:               "demo",
+		Version:            "1.0.0",
+		PluginApiVersion:   1,
+		EventSchemaVersion: 1,
+		MinBaseVersion:     appVersion,
+	}
+	if err := app.validatePluginCompatibilityForBase(okManifest); err != nil {
+		t.Fatalf("expected matching minBaseVersion to pass, got %v", err)
+	}
+
+	noMinManifest := okManifest
+	noMinManifest.MinBaseVersion = ""
+	if err := app.validatePluginCompatibilityForBase(noMinManifest); err != nil {
+		t.Fatalf("expected empty minBaseVersion to pass, got %v", err)
+	}
+
+	futureManifest := okManifest
+	futureManifest.MinBaseVersion = "99.0.0"
+	err := app.validatePluginCompatibilityForBase(futureManifest)
+	if err == nil || !strings.Contains(err.Error(), "请先升级底座") {
+		t.Fatalf("expected minBaseVersion rejection, got %v", err)
+	}
+
+	// Verify InspectZipManifest + validatePluginCompatibilityForBase blocks incompatible zip before import
+	zipPath := filepath.Join(t.TempDir(), "future-plugin.zip")
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("demo/plugin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write([]byte(`{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"minBaseVersion":"99.0.0","entry":{"command":["demo.exe"]},"subscribe":[]}`))
+	_ = zw.Close()
+	_ = f.Close()
+
+	inspected, err := plugin.InspectZipManifest(zipPath)
+	if err != nil {
+		t.Fatalf("InspectZipManifest failed: %v", err)
+	}
+	if err := app.validatePluginCompatibilityForBase(inspected); err == nil {
+		t.Fatal("expected future minBaseVersion zip to be blocked")
 	}
 }

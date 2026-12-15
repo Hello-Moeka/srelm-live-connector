@@ -357,7 +357,7 @@ func (a *App) UpdatePluginOnline(name string) (Snapshot, error) {
 	if staged.Manifest.Version != release.Version {
 		return a.snapshot(), fmt.Errorf("压缩包内版本 (%s) 与签名清单 (%s) 不一致", staged.Manifest.Version, release.Version)
 	}
-	if err := plugin.ValidateContract(staged.Manifest, pluginAPIVersion, events.SchemaVersion); err != nil {
+	if err := a.validatePluginCompatibilityForBase(staged.Manifest); err != nil {
 		return a.snapshot(), fmt.Errorf("插件更新包契约校验失败：%w", err)
 	}
 
@@ -477,6 +477,11 @@ func (a *App) InstallPluginOnline(name string) (Snapshot, error) {
 		Percent: 100,
 	})
 
+	if target, inspectErr := plugin.InspectZipManifest(zipPath); inspectErr == nil {
+		if compatErr := a.validatePluginCompatibilityForBase(target); compatErr != nil {
+			return a.snapshot(), fmt.Errorf("插件安装包校验失败：%w", compatErr)
+		}
+	}
 	manifest, err := plugin.ImportZip(zipPath, a.pluginsDir())
 	if err != nil {
 		return a.snapshot(), fmt.Errorf("导入插件 %s 失败：%w", name, err)

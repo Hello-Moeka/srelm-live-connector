@@ -1,34 +1,47 @@
-# 直播间大富翁（Srelm 插件设计 & 高质感双窗口 UI 示例项目）
+# 直播间大富翁 (`srelm-monopoly`)
 
-基于 **Srelm 直播底座（Plugin API v1 / Event Schema v1）** 设计的直播大富翁互动玩法插件方案及可运行双窗口 UI 示例项目。
+`直播间大富翁` 是基于 Srelm 直播底座设计的双窗口棋盘互动插件，支持观众送礼自动投骰步进、5 套造型风格与 6 套配色预设、自由自定义棋盘格、观众头像本地代理缓存与 OBS 透明浏览器源同步。
 
-## 界面与排版特点
+当前版本：`v1.0.2`
 
-- **5 套正交 UI 造型风格 + 6 套配色预设 + 全自由自定义配色**：
-  - 造型风格：**糖果波点 / 波普漫画 / 电玩霓虹 / 手账贴纸 / 柔雾轻享** 5 套框架风格随心切换；
-  - 配色预设：**草莓奶昔 / 电玩幻紫 / 海盐西柚 / 抹茶布丁 / 黑金殿堂 / 香芋梦境** 6 套色盘；
-  - 自由自定义配色：支持通过取色器或 HEX 实时定制主强调色、渐变尾色、卡片底色、棋盘底盘、文字颜色与走向箭头色，控制端一切调整均毫秒级同步至 **OBS 透明浏览器源**。
-- **半透明强可读性设计**：背景透明度滑块（`12%–100%`）与文字清晰度完全分离，文字与头像棋子始终 100% 不透明，并默认开启 **4 向抗干扰文字强描边**。
-- **上限 60 格单/双圈螺旋排版 + 零出框大字 + 正序走向箭头**：
-  - `6–24` 格自动采用四边均衡单圈布局；`25–60` 格自动展开为 **「外圈顺时针 → 内圈顺时针」双圈回字布局**；
-  - 格子间隙自动标注 **正序走向小箭头**（外圈拐入内圈处带高亮脉冲大箭头），并在棋子走步时同步点亮；
-  - 算法求解 + `FittedTileText` DOM 实测双重保护，保证文字尽量撑满格子且 100% 不出框。
+## 运行与兼容要求
 
-## 目录结构
+- 运行平台：Windows 10/11 x64
+- 契约基线：`pluginApiVersion: 1`、`eventSchemaVersion: 1`（未额外声明 `minBaseVersion`，兼容同契约版本的所有底座；推荐配合底座 `v1.2.9+` 获取完整 `user.face` 头像透传、`v1.2.10+` 展示详情页新手引导）
+- 权限声明：`network`
 
-- [docs/DESIGN.md](./docs/DESIGN.md)：完整架构、Srelm 底座头像能力核查与代理方案、玩法状态机、弹性布局算法及 OBS 透明叠加设计方案
-- [plugin.json](./plugin.json)：符合 Srelm 规范（`pluginApiVersion: 1`、`eventSchemaVersion: 1`）的插件清单
-- `plugin/`：Go 插件主程序、stdio IPC 协议、状态持久化、内嵌静态资源服务与头像代理服务
-- `scripts/build-plugin.ps1`：一键构建前端、`go test`/`go vet`、编译 `srelm-monopoly.exe` 并输出发布 ZIP
-- `web/`：使用 React + TypeScript + Vite 构建的双窗口 UI 前端源码
+## 安装与在线热更新
 
-## 快速运行双窗口示例
+- **在线安装 / 热更新**：在底座「插件」页直接点击「在线安装」或「热更新」，支持不中断直播连接完成升级。
+- **离线导入 / 覆盖更新**：在底座「插件」页导入或更新 `srelm-monopoly-v1.0.2-plugin.zip`。
+- **双窗口入口**：
+  - 主播操作控制台：`http://127.0.0.1:<端口>/`（可在底座详情页点击「打开主播控制台」）
+  - OBS 透明浏览器源：`http://127.0.0.1:<端口>/?mode=overlay`（端口被占用时自动顺延并在状态栏上报最新 `browserSourceUrl`）
+
+## 配置项与运行数据目录
+
+- 配置项（`configSchema`）：
+  - `browserPort`：本地 HTTP / SSE 服务端口（默认 `17890`，修改保存后重启插件生效）。
+  - `autoOpenControl`：启动插件时是否自动打开浏览器控制台（默认 `true`）。
+- 运行时数据目录（`SRELM_PLUGIN_DATA_DIR`，即 `plugin-data/srelm-monopoly/`）：保存棋盘格子、礼物规则、外观配置与玩家位置/剩余次数等持久化状态，覆盖更新插件不丢档。
+
+## 本地开发、测试与构建
 
 ```powershell
-cd web
-npm install
-npm run dev
+# 1. 前端开发与检查
+Set-Location plugins\srelm-monopoly\web
+npm ci
+npm run typecheck
+npm run build
+
+# 2. Go 后端测试与静态检查
+Set-Location ..\plugin
+go test -count=1 ./...
+go vet ./...
+
+# 3. 一键构建前端、后端 EXE 与插件发布 ZIP
+Set-Location ..\..\..
+powershell -ExecutionPolicy Bypass -File plugins\srelm-monopoly\scripts\build-plugin.ps1
 ```
 
-1. **主播操作 GUI 窗口**：`http://localhost:5173/`
-2. **OBS 半透明浏览器源**：`http://localhost:5173/?mode=overlay`（或点击控制台右上角 **「打开 OBS 源窗口」**）
+产物输出至 `plugins/srelm-monopoly/dist/srelm-monopoly/` 与 `plugins/srelm-monopoly/dist/srelm-monopoly-v1.0.2-plugin.zip`。

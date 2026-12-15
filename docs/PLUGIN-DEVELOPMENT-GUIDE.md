@@ -52,9 +52,11 @@ minimal-plugin/
 3. 入口程序是插件目录内的 `minimal-plugin.exe`。
 4. 只订阅 `danmu` 和 `gift`。
 
+5. **可选 `minBaseVersion` 与 `onboarding.json`**：如果插件依赖某个底座新增能力（例如 `v1.2.9+` 的 `user.face` 头像透传或 `v1.2.10+` 的 `onboarding.json` 新手引导），可在 `plugin.json` 中声明 `"minBaseVersion": "x.y.z"`；若省略则兼容所有 `pluginApiVersion=1` / `eventSchemaVersion=1` 的底座。若提供 `onboarding.json`，请对照 `contracts/onboarding.schema.json` 校验字段。
+
 ## 4. 实现最小协议循环
 
-一个插件至少需要完成以下动作：
+一个插件至少需要完成以下动作（**解析底座消息与事件时务必使用宽容读取，禁止 `DisallowUnknownFields()`**）：
 
 ```text
 启动
@@ -398,10 +400,11 @@ go vet ./...
 对于仓库示例或插件子模块，在插件自己的模块目录执行对应测试。然后完成：
 
 1. `cmd/base -sim` 协议演练。
-2. 桌面端导入、启用、启动、配置、操作和模拟触发。
-3. `ready` 超时、缺失 `pong`、坏 JSON、队列满和写入超时等故障注入。
-4. ZIP 结构、大小、更新和卸载验证。
-5. 对清单、配置、日志、状态和 ZIP 做秘密扫描。
-6. 使用[插件验收清单](./PLUGIN-ACCEPTANCE-CHECKLIST.md)记录结果。
+2. 编写“未来底座夹具”单元测试（顶层、`user` 含 `face` 及额外键、`data` 含额外键时，事件必须正常触发业务且零丢弃）。
+3. 桌面端导入、启用、启动、配置、操作和模拟触发（若声明了 `minBaseVersion`，额外验证低版本底座拒绝加载/引导升级）。
+4. `ready` 超时、缺失 `pong`、坏 JSON、队列满和写入超时等故障注入。
+5. ZIP 结构、大小、更新和卸载验证。
+6. 对清单、配置、日志、状态和 ZIP 做秘密扫描。
+7. 使用[插件验收清单](./PLUGIN-ACCEPTANCE-CHECKLIST.md)记录结果。
 
 模拟环境、本地测试、桌面端联调和真实直播环境是不同证据等级，发布说明不得互相替代。

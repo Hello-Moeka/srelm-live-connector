@@ -1,25 +1,32 @@
 <!-- generated-by: gsd-doc-writer -->
 # Srelm 插件开发文档
 
-这套文档面向需要为 Srelm 直播底座开发、测试、审核或发布插件的开发者。当前文档对应底座 `1.2.12`、插件 API `1`、事件 schema `1` 和传输协议 `1`。
+这套文档面向需要为 Srelm 直播底座开发、测试、审核或发布插件的开发者。当前文档对应底座 `1.2.13`、插件 API `1`、事件 schema `1` 和传输协议 `1`。
 
 ## 阅读顺序
 
 | 文档 | 用途 |
 |---|---|
-| [插件开发规范](./PLUGIN-DEVELOPMENT-SPEC.md) | 规定清单、协议、生命周期、安全边界和兼容性要求 |
+| [底座架构与更新规范](./BASE-ARCHITECTURE.md) | 理解底座与插件解耦边界、独立更新及 `minBaseVersion` 机制 |
+| [插件开发规范](./PLUGIN-DEVELOPMENT-SPEC.md) | 规定清单、协议、事件宽容解析、安全边界和兼容性要求 |
 | [插件开发指南](./PLUGIN-DEVELOPMENT-GUIDE.md) | 从最小插件开始，完成构建、联调、配置、打包和排错 |
 | [最小可运行示例](./examples/minimal-plugin/README.md) | 一个不依赖第三方库的完整 Go 插件 |
 | [插件验收清单](./PLUGIN-ACCEPTANCE-CHECKLIST.md) | 发布前逐项检查接口、运行、安全和交付物 |
-| [官方锁链插件说明](./SRELM-CHAIN-PRANK.md) | 官方示例插件的安装、更新、锁定形态、运行状态和事件规则 |
 
 底层契约和机器可读定义优先于说明文档：
 
 - [stdio JSON Lines 协议](../contracts/protocol.md)
 - [插件清单 Schema](../contracts/plugin.schema.json)
+- [新手引导 Schema](../contracts/onboarding.schema.json)
 - [事件 Schema](../contracts/event.schema.json)
 - [B 站事件映射](./EVENT-MAPPING.md)
 - [可视化事件规则](./EVENT-RULES.md)
+
+官方插件独立文档：
+
+- [Srelm锁链整蛊](../plugins/srelm-chain/README.md)
+- [直播间大富翁](../plugins/srelm-monopoly/README.md)
+- [捡叶子模拟器](../plugins/srelm-leaf/README.md)
 
 如果本套文档与当前 `contracts/`、宿主实现或测试结果不一致，以能够由代码和测试验证的行为为准，并应修正文档。
 
@@ -69,7 +76,7 @@
 | 项目 | 当前值 |
 |---|---|
 | 目标平台 | Windows 10/11 x64 |
-| 底座版本 | `1.2.12` |
+| 底座版本 | `1.2.13` |
 | 传输协议 | `1` |
 | 插件 API | `1` |
 | 事件 schema | `1` |

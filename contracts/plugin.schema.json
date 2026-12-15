@@ -116,6 +116,11 @@
       "const": 1,
       "description": "归一化事件 schema 版本，当前唯一支持值为 1。"
     },
+    "minBaseVersion": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "description": "可选。声明该插件要求的最低底座 SemVer 版本（x.y.z）；省略时兼容同契约版本下的任意底座版本。"
+    },
     "eventRules": {
       "type": "object",
       "description": "可选的事件规则可视化编辑器声明。声明后插件详情页会出现事件规则分页。",

@@ -24,10 +24,12 @@
 - [ ] `version` 非空，并有明确的版本升级说明。
 - [ ] `pluginApiVersion` 显式为 `1`。
 - [ ] `eventSchemaVersion` 显式为 `1`。
+- [ ] 如插件依赖特定底座新增能力，已准确声明 `minBaseVersion`（`x.y.z`）；若不依赖新底座特性则省略该字段。
+- [ ] 若包含 `onboarding.json`，已通过 `contracts/onboarding.schema.json` 校验且无重复步骤 ID。
 - [ ] `entry.command[0]` 是插件目录内的相对文件路径。
 - [ ] `entry.command[0]` 指向真实存在的常规文件，不使用 `PATH` 查找。
 - [ ] `entry.workdir` 为空或指向插件目录内的真实目录。
-- [ ] 没有使用 `sourceDir`、`minBaseVersion` 或其他未声明顶层字段。
+- [ ] 没有使用 `sourceDir` 或其他未声明顶层字段。
 - [ ] `subscribe` 只包含实际需要的事件类型。
 - [ ] 权限键只使用 `keyboardMouse`、`overlay` 和 `network`。
 - [ ] 插件不依赖安装目录之外的固定路径。

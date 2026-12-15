@@ -696,10 +696,10 @@ export default function App() {
         { refreshOnError: true },
       )
     }
-    if (name === 'Srelm锁链整蛊' && Boolean(item?.state?.locked)) {
+    if (item?.running && Boolean(item?.permissions?.keyboardMouse || item?.permissions?.overlay)) {
       confirmAndRun(
-        '确认热更新锁链插件',
-        '检测到「Srelm锁链整蛊」当前正在锁定接管中，立即热更新会短暂停止插件再重启恢复。是否现在热更新？',
+        `确认热更新 ${pluginLabel(name)}`,
+        `检测到「${pluginLabel(name)}」正在运行且声明了键鼠接管或覆盖层权限，立即热更新会短暂停止插件并自动重启恢复。是否现在热更新？`,
         '立即热更新',
         'primary',
         run,
@@ -707,6 +707,18 @@ export default function App() {
       return
     }
     void run()
+  }
+
+  const handleUpgradeBaseFromPluginPrompt = () => {
+    if (updateState?.base?.staged) {
+      handleApplyBaseRestart()
+      return
+    }
+    if (updateState?.base?.updateAvailable) {
+      void handleDownloadBaseUpdate()
+      return
+    }
+    void handleCheckUpdates()
   }
 
   const handleInstallPluginOnline = (name: string, displayName: string) =>
@@ -1190,6 +1202,7 @@ export default function App() {
               onCheckUpdates={() => void handleCheckUpdates()}
               onUpdateOnline={(name) => handleUpdatePluginOnline(name)}
               onInstallOnline={(name, displayName) => void handleInstallPluginOnline(name, displayName)}
+              onUpgradeBase={handleUpgradeBaseFromPluginPrompt}
             />
           )}
 
@@ -1938,6 +1951,7 @@ function PluginsPage({
   onCheckUpdates,
   onUpdateOnline,
   onInstallOnline,
+  onUpgradeBase,
 }: {
   plugins: main.PluginView[]
   selected: string
@@ -1960,6 +1974,7 @@ function PluginsPage({
   onCheckUpdates: () => void
   onUpdateOnline: (name: string) => void
   onInstallOnline: (name: string, displayName: string) => void
+  onUpgradeBase: () => void
 }) {
   const [installableOpen, setInstallableOpen] = useState(true)
   const current = plugins.find((item) => item.name === selected) ?? null
@@ -2195,18 +2210,41 @@ function PluginsPage({
           </div>
           <div className="action-row">
             {current && currentUpdate?.updateAvailable && (
-              <button
-                className="button primary"
-                disabled={!currentUpdate.compatible || Boolean(busy)}
-                onClick={() => onUpdateOnline(current.name)}
-                title={currentUpdate.compatible ? '不断播在线热更新' : currentUpdate.incompatReason}
-                type="button"
-              >
-                <Download size={15} />
-                {busy === `online-update:${current.name}`
-                  ? '热更新中…'
-                  : `热更新 v${currentUpdate.latestVersion}`}
-              </button>
+              currentUpdate.compatible ? (
+                <button
+                  className="button primary"
+                  disabled={Boolean(busy)}
+                  onClick={() => onUpdateOnline(current.name)}
+                  title="不断播在线热更新"
+                  type="button"
+                >
+                  <Download size={15} />
+                  {busy === `online-update:${current.name}`
+                    ? '热更新中…'
+                    : `热更新 v${currentUpdate.latestVersion}`}
+                </button>
+              ) : currentUpdate.requiresBaseUpdate ? (
+                <button
+                  className="button primary"
+                  disabled={Boolean(busy)}
+                  onClick={onUpgradeBase}
+                  title={currentUpdate.incompatReason}
+                  type="button"
+                >
+                  <Download size={15} />
+                  {updateState?.base?.staged ? '重启升级底座' : '先升级底座'}
+                </button>
+              ) : (
+                <button
+                  className="button primary"
+                  disabled
+                  title={currentUpdate.incompatReason}
+                  type="button"
+                >
+                  <Download size={15} />
+                  {`热更新 v${currentUpdate.latestVersion}`}
+                </button>
+              )
             )}
             <button
               className="button secondary"
@@ -2293,15 +2331,38 @@ function PluginsPage({
                       <p className="error-text">{item.incompatReason}</p>
                     )}
                   </div>
-                  <button
-                    className="button primary small-btn"
-                    disabled={!item.compatible || Boolean(busy)}
-                    onClick={() => onInstallOnline(item.name, item.displayName)}
-                    type="button"
-                  >
-                    <Download size={14} />
-                    {busy === `online-install:${item.name}` ? '安装中…' : '在线安装'}
-                  </button>
+                  {item.compatible ? (
+                    <button
+                      className="button primary small-btn"
+                      disabled={Boolean(busy)}
+                      onClick={() => onInstallOnline(item.name, item.displayName)}
+                      type="button"
+                    >
+                      <Download size={14} />
+                      {busy === `online-install:${item.name}` ? '安装中…' : '在线安装'}
+                    </button>
+                  ) : item.requiresBaseUpdate ? (
+                    <button
+                      className="button primary small-btn"
+                      disabled={Boolean(busy)}
+                      onClick={onUpgradeBase}
+                      title={item.incompatReason}
+                      type="button"
+                    >
+                      <Download size={14} />
+                      {updateState?.base?.staged ? '重启升级底座' : '先升级底座'}
+                    </button>
+                  ) : (
+                    <button
+                      className="button primary small-btn"
+                      disabled
+                      title={item.incompatReason}
+                      type="button"
+                    >
+                      <Download size={14} />
+                      暂不兼容
+                    </button>
+                  )}
                 </div>
               ))}
             </div>

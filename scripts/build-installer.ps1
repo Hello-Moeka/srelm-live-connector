@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = "1.2.12",
+    [string]$Version = "1.2.13",
     [string]$LeafPluginDir = "",
     [string]$MonopolyPluginDir = "",
     [string]$ISCCPath = ""
@@ -75,7 +75,7 @@ function Read-CheckedManifest {
     if ($m.name -ne $ExpectedName) {
         throw "插件清单 name $($m.name) 与预期 $ExpectedName 不一致"
     }
-    foreach ($removedField in @("sourceDir", "minBaseVersion")) {
+    foreach ($removedField in @("sourceDir")) {
         if ($m.PSObject.Properties.Name -contains $removedField) {
             throw "插件清单仍包含已移除字段：$removedField ($ManifestPath)"
         }

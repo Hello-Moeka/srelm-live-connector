@@ -43,6 +43,22 @@ if (-not $SkipFrontend) {
     }
 }
 
+$chainDir = Join-Path $root "plugins\srelm-chain"
+Invoke-Step -Name "Srelm锁链整蛊 Go 测试 (go test)" -WorkDir $chainDir -Action {
+    go test -count=1 ./...
+}
+Invoke-Step -Name "Srelm锁链整蛊 Go 静态检查 (go vet)" -WorkDir $chainDir -Action {
+    go vet ./...
+}
+
+$minimalDir = Join-Path $root "docs\examples\minimal-plugin"
+Invoke-Step -Name "最小示例插件 Go 测试 (go test)" -WorkDir $minimalDir -Action {
+    go test -count=1 ./...
+}
+Invoke-Step -Name "最小示例插件 Go 静态检查 (go vet)" -WorkDir $minimalDir -Action {
+    go vet ./...
+}
+
 $monopolyGoDir = Join-Path $root "plugins\srelm-monopoly\plugin"
 Invoke-Step -Name "直播间大富翁 Go 测试 (go test)" -WorkDir $monopolyGoDir -Action {
     go test -count=1 ./...

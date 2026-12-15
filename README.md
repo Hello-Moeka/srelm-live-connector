@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Hello-Moeka/srelm-live-connector/releases/latest"><img alt="Release v1.2.12" src="https://img.shields.io/badge/release-v1.2.12-2ec4b6?style=flat-square"></a>
+  <a href="https://github.com/Hello-Moeka/srelm-live-connector/releases/latest"><img alt="Release v1.2.13" src="https://img.shields.io/badge/release-v1.2.13-2ec4b6?style=flat-square"></a>
   <a href="LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-2ec4b6?style=flat-square"></a>
   <img alt="Go 1.26.5" src="https://img.shields.io/badge/Go-1.26.5-00ADD8?style=flat-square&logo=go&logoColor=white">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows11&logoColor=white">
@@ -47,9 +47,9 @@
 
 | 发布产物 | 适合场景 | 内容 |
 | --- | --- | --- |
-| `Setup` | 桌面一键安装与覆盖升级 | 安装向导，可选预装 `Srelm锁链整蛊 v1.1.8`、`直播间大富翁 v1.0.2`、`捡叶子模拟器 v1.0.2` |
-| `bundle` | 绿色便携、开箱即用 | 底座 `v1.2.12` + 上述三个官方插件全部预装启用 |
-| `base` | 只使用底座或自研插件 | 底座 `v1.2.12`，不含官方插件 |
+| `Setup` | 桌面一键安装与覆盖升级 | 安装向导，可选预装 `Srelm锁链整蛊 v1.1.9`、`直播间大富翁 v1.0.2`、`捡叶子模拟器 v1.0.2` |
+| `bundle` | 绿色便携、开箱即用 | 底座 `v1.2.13` + 上述三个官方插件全部预装启用 |
+| `base` | 只使用底座或自研插件 | 底座 `v1.2.13`，不含官方插件 |
 | `plugin` | 已有底座，单独安装或更新 | 分别对应三个官方插件的独立 ZIP 包 |
 
 压缩包解压后请保留完整目录。程序是便携模式，配置、登录会话和插件数据都会保存在主程序所在目录。运行日志当前只保存在本次进程内，退出程序后不会保留。
@@ -95,7 +95,7 @@
 
 使用 `bundle` 时，插件已经预装并启用。进入“插件”页启动 `Srelm锁链整蛊`，再点击“进入插件”调整锁定形态、按键、窗口目标和事件规则。
 
-使用 `base` 时，在“插件 → 导入 ZIP”选择 `srelm-chain-prank-v1.1.8-plugin.zip`。新导入插件默认停用，需要手动启用和启动。
+使用 `base` 时，在“插件 → 导入 ZIP”选择 `srelm-chain-prank-v1.1.9-plugin.zip`。新导入插件默认停用，需要手动启用和启动。
 
 已有底座更新插件时，先在插件列表中选中已安装的 `Srelm锁链整蛊`，再点击“更新 ZIP”。更新包必须使用相同 `name`，且版本必须是更高的 `x.y.z`；同版本和降级会被拒绝。更新会停止插件，保留现有启用状态和 `plugin-data/<name>` 数据，完成后需要手动重新启动。
 
@@ -107,7 +107,7 @@
 
 | 插件 | 版本 | 说明 | 文档 |
 | --- | --- | --- | --- |
-| `Srelm锁链整蛊` | `v1.1.8` | 直播事件换算为锁链计数，支持全屏覆盖、窗口跟随与 OBS 浏览器源 | [插件 README](./plugins/srelm-chain/README.md) · [使用说明](./docs/SRELM-CHAIN-PRANK.md) |
+| `Srelm锁链整蛊` | `v1.1.9` | 直播事件换算为锁链计数，支持全屏覆盖、窗口跟随与 OBS 浏览器源 | [插件 README](./plugins/srelm-chain/README.md) |
 | `直播间大富翁` (`srelm-monopoly`) | `v1.0.2` | 双窗口大富翁棋盘互动玩法，支持 5 套造型、自定义配色、头像代理与 OBS 透明源 | [插件 README](./plugins/srelm-monopoly/README.md) |
 | `捡叶子模拟器` (`srelm-leaf`) | `v1.0.2` | 直播事件驱动的捡叶子互动游戏，包含 25 节点技能树、特殊叶连锁与调试面板 | [插件 README](./plugins/srelm-leaf/README.md) |
 
@@ -119,29 +119,19 @@
 - 减数键和急停键通过实际按键录制，不要求手工输入键名。
 - 发布版默认不带触发规则；规则由主播或维护者显式创建、校验并应用。
 
-## 插件开发
+## 文档导航（四层体系）
 
-插件目录至少包含 `plugin.json` 和入口程序。当前合同要求显式声明：
+- **契约层（最高优先级）**：
+  - [stdio JSON Lines 进程协议](./contracts/protocol.md)
+  - [插件清单 Schema](./contracts/plugin.schema.json) · [新手引导 Schema](./contracts/onboarding.schema.json) · [事件信封 Schema](./contracts/event.schema.json)
+- **底座层**：
+  - [底座架构与独立更新规范](./docs/BASE-ARCHITECTURE.md) · [B 站事件映射](./docs/EVENT-MAPPING.md) · [可视化事件规则](./docs/EVENT-RULES.md)
+- **插件开发层**：
+  - [插件开发总览](./docs/PLUGINS.md) · [插件开发规范](./docs/PLUGIN-DEVELOPMENT-SPEC.md) · [插件开发指南](./docs/PLUGIN-DEVELOPMENT-GUIDE.md) · [插件验收清单](./docs/PLUGIN-ACCEPTANCE-CHECKLIST.md) · [最小可运行示例](./docs/examples/minimal-plugin/README.md)
+- **独立插件文档**：
+  - [Srelm锁链整蛊](./plugins/srelm-chain/README.md) · [直播间大富翁](./plugins/srelm-monopoly/README.md) · [捡叶子模拟器](./plugins/srelm-leaf/README.md)
 
-```json
-{
-  "pluginApiVersion": 1,
-  "eventSchemaVersion": 1
-}
-```
-
-兼容性不一致、声明缺失或包含已移除字段的插件不会加载。插件入口和工作目录只能位于插件自身目录内。
-
-- [进程协议](./contracts/protocol.md)
-- [插件清单 Schema](./contracts/plugin.schema.json)
-- [事件信封 Schema](./contracts/event.schema.json)
-- [B 站事件映射](./docs/EVENT-MAPPING.md)
-- [可视化事件规则](./docs/EVENT-RULES.md)
-- [插件开发文档索引](./docs/PLUGINS.md)
-- [插件开发规范](./docs/PLUGIN-DEVELOPMENT-SPEC.md)
-- [插件开发指南](./docs/PLUGIN-DEVELOPMENT-GUIDE.md)
-- [插件验收清单](./docs/PLUGIN-ACCEPTANCE-CHECKLIST.md)
-- [最小可运行示例](./docs/examples/minimal-plugin/README.md)
+插件目录至少包含 `plugin.json` 和入口程序。当前契约要求显式声明 `pluginApiVersion: 1` 与 `eventSchemaVersion: 1`（可选 `minBaseVersion` 声明最低底座版本）。兼容性不一致、声明缺失或包含未知顶层字段的插件不会加载。
 
 ## 本地构建与测试
 
@@ -152,7 +142,7 @@
 powershell -ExecutionPolicy Bypass -File scripts/test-all.ps1
 
 # 一键构建底座、三个官方插件并打包全套发布包与安装程序
-powershell -ExecutionPolicy Bypass -File scripts/build-all.ps1 -Version 1.2.12 -Package
+powershell -ExecutionPolicy Bypass -File scripts/build-all.ps1 -Version 1.2.13 -Package
 ```
 
 也可按组件分别执行：
@@ -166,22 +156,22 @@ npm ci
 npm run build
 Set-Location ../../..
 
-powershell -ExecutionPolicy Bypass -File scripts/build-app.ps1 -Version 1.2.12
-powershell -ExecutionPolicy Bypass -File scripts/build-plugin.ps1
+powershell -ExecutionPolicy Bypass -File scripts/build-app.ps1 -Version 1.2.13
+powershell -ExecutionPolicy Bypass -File plugins/srelm-chain/scripts/build.ps1
 powershell -ExecutionPolicy Bypass -File plugins/srelm-monopoly/scripts/build-plugin.ps1
 powershell -ExecutionPolicy Bypass -File plugins/srelm-leaf/scripts/build.ps1
-powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1 -Version 1.2.12
+powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1 -Version 1.2.13
 ```
 
 `package-release.ps1` 会校验版本、ZIP 根目录、必要文件与敏感运行数据，并生成以下发布产物：
 
 ```text
-dist/srelm-live-connector-v1.2.12-base.zip
-dist/srelm-live-connector-v1.2.12-bundle.zip
-dist/srelm-chain-prank-v1.1.8-plugin.zip
+dist/srelm-live-connector-v1.2.13-base.zip
+dist/srelm-live-connector-v1.2.13-bundle.zip
+dist/srelm-chain-prank-v1.1.9-plugin.zip
 dist/srelm-monopoly-v1.0.2-plugin.zip
 dist/srelm-leaf-simulator-v1.0.2-plugin.zip
-dist/SrelmB站玩法连接器-Setup-v1.2.12.exe
+dist/SrelmB站玩法连接器-Setup-v1.2.13.exe
 dist/SHA256SUMS.txt
 ```
 

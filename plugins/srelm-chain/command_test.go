@@ -2,9 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"testing"
-
-	"lockchain-base/internal/plugin"
 )
 
 func TestPluginCommandSetCountValue(t *testing.T) {
@@ -31,9 +30,21 @@ func TestPluginCommandSetCountValue(t *testing.T) {
 }
 
 func TestManifestDeclaresManualSetCountInput(t *testing.T) {
-	manifest, err := plugin.LoadManifest("plugin.json")
+	raw, err := os.ReadFile("plugin.json")
 	if err != nil {
-		t.Fatalf("load plugin manifest: %v", err)
+		t.Fatalf("read plugin.json: %v", err)
+	}
+	var manifest struct {
+		Actions []struct {
+			ID    string `json:"id"`
+			Input *struct {
+				Type string `json:"type"`
+				Min  *int64 `json:"min"`
+			} `json:"input"`
+		} `json:"actions"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatalf("parse plugin manifest: %v", err)
 	}
 	for _, action := range manifest.Actions {
 		if action.ID != "set-count" {

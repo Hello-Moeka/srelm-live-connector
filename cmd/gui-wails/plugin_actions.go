@@ -51,6 +51,13 @@ func (a *App) ImportPluginZip() (Snapshot, error) {
 	if err := requirePluginDialogSelection("导入", "ZIP", path); err != nil {
 		return a.snapshot(), err
 	}
+	target, err := plugin.InspectZipManifest(path)
+	if err != nil {
+		return a.snapshot(), fmt.Errorf("读取插件安装包失败：%w", err)
+	}
+	if err := a.validatePluginCompatibilityForBase(target); err != nil {
+		return a.snapshot(), fmt.Errorf("导入插件失败：%w", err)
+	}
 	manifest, err := plugin.ImportZip(path, a.pluginsDir())
 	if err != nil {
 		return a.snapshot(), fmt.Errorf("导入插件失败：%w", err)
@@ -68,6 +75,13 @@ func (a *App) ImportPluginFolder() (Snapshot, error) {
 	}
 	if err := requirePluginDialogSelection("导入", "文件夹", path); err != nil {
 		return a.snapshot(), err
+	}
+	target, err := plugin.LoadManifest(filepath.Join(path, "plugin.json"))
+	if err != nil {
+		return a.snapshot(), fmt.Errorf("读取插件目录清单失败：%w", err)
+	}
+	if err := a.validatePluginCompatibilityForBase(target); err != nil {
+		return a.snapshot(), fmt.Errorf("导入插件失败：%w", err)
 	}
 	manifest, err := plugin.ImportDir(path, a.pluginsDir())
 	if err != nil {
@@ -103,6 +117,9 @@ func (a *App) UpdatePluginZip(name string) (Snapshot, error) {
 		return a.snapshot(), fmt.Errorf("更新包属于插件 %s，与当前插件 %s 不一致", target.Name, name)
 	}
 	if err := validatePluginUpdateVersion(current.Version, target.Version); err != nil {
+		return a.snapshot(), err
+	}
+	if err := a.validatePluginCompatibilityForBase(target); err != nil {
 		return a.snapshot(), err
 	}
 	confirmed, err := a.confirmPluginUpdate(current, target, path)
@@ -148,6 +165,9 @@ func (a *App) UpdatePluginFolder(name string) (Snapshot, error) {
 		return a.snapshot(), fmt.Errorf("更新目录属于插件 %s，与当前插件 %s 不一致", target.Name, name)
 	}
 	if err := validatePluginUpdateVersion(current.Version, target.Version); err != nil {
+		return a.snapshot(), err
+	}
+	if err := a.validatePluginCompatibilityForBase(target); err != nil {
 		return a.snapshot(), err
 	}
 	confirmed, err := a.confirmPluginUpdate(current, target, path)

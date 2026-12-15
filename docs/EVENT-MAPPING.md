@@ -1,6 +1,6 @@
 # Srelm 事件契约与 B 站映射表
 
-本文档对应插件事件 `schemaVersion: 1`（底座 `v1.2.12`）。底座只向插件发送执行玩法所需的归一化字段，并在 v1.2.9 起向后兼容地支持可选 `user.face` 头像 URL 透传（不发送 Cookie、认证 token、二维码凭证或完整原始 WebSocket 包）。
+本文档对应插件事件 `schemaVersion: 1`（底座 `v1.2.13`）。底座只向插件发送执行玩法所需的归一化字段，并在 v1.2.9 起向后兼容地支持可选 `user.face` 头像 URL 透传（不发送 Cookie、认证 token、二维码凭证或完整原始 WebSocket 包）。
 
 ## 信封
 
@@ -113,7 +113,7 @@
 
 - 只有已启动且 `plugin.json` 的 `subscribe` 包含对应 `kind` 的插件才会收到事件。
 - `Srelm锁链整蛊` 订阅 `danmu`、`gift`、`guard`、`superchat`、`interact`，不订阅 `system`。
-- 仓库中的 `_echo-go` 订阅全部六类，可用于当前入口规则下的契约联调；`_echo-py` 依赖 `PATH` 中的 `python`，不符合 `entry.command[0]` 必须是插件目录内相对文件的规则，不属于受支持的发布或联调示例。
+- 仓库中的 `_echo-go` 订阅全部六类，可用于当前入口规则下的契约联调。
 - 桌面底座的实时分发器会在 2 分钟窗口内按 `id` 去重；`cmd/base -sim` 演练不带同样的时间去重器，插件自身也可以维护独立去重集合。
 - 桌面底座对弹幕和传统 JSON 礼物包使用“房间 + 原始包字节”的 SHA-256 哈希，不进行 JSON 规范化重编码。
 - `SEND_GIFT_V2` 每个爆出结果使用独立语义 ID。

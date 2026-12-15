@@ -22,8 +22,8 @@ func TestEventRulesRoundTripThroughChainPlugin(t *testing.T) {
 	installDir := t.TempDir()
 	binaryName := "Srelm锁链整蛊-test.exe"
 	binary := filepath.Join(installDir, binaryName)
-	build := exec.Command("go", "build", "-trimpath", "-o", binary, "./plugins/srelm-chain")
-	build.Dir = root
+	build := exec.Command("go", "build", "-trimpath", "-o", binary, ".")
+	build.Dir = filepath.Join(root, "plugins", "srelm-chain")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build chain plugin: %v\n%s", err, output)
 	}

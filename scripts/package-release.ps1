@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = "1.2.12",
+    [string]$Version = "1.2.13",
     [string]$LeafPluginDir = "",
     [string]$MonopolyPluginDir = "",
     [switch]$SkipInstaller
@@ -45,7 +45,7 @@ function Read-CheckedManifest {
     if ($m.name -ne $ExpectedName) {
         throw "插件清单 name $($m.name) 与预期 $ExpectedName 不一致"
     }
-    foreach ($removedField in @("sourceDir", "minBaseVersion")) {
+    foreach ($removedField in @("sourceDir")) {
         if ($m.PSObject.Properties.Name -contains $removedField) {
             throw "插件清单仍包含已移除字段：$removedField ($ManifestPath)"
         }
@@ -353,7 +353,7 @@ try {
     $bundledMonopolyRoot = "${appRoot}plugins/$monopolyPluginName/"
     Assert-ReleaseZip `
         -Path $baseZipPath `
-        -RequiredEntries @("${appRoot}$appFolderName.exe", "${appRoot}config.json", "${appRoot}README.md", "${appRoot}LICENSE", "${appRoot}OFL.txt", "${appRoot}docs/SRELM-CHAIN-PRANK.md") `
+        -RequiredEntries @("${appRoot}$appFolderName.exe", "${appRoot}config.json", "${appRoot}README.md", "${appRoot}LICENSE", "${appRoot}OFL.txt", "${appRoot}docs/BASE-ARCHITECTURE.md") `
         -ForbiddenEntries @("${bundledPluginRoot}plugin.json", "${bundledLeafRoot}plugin.json", "${bundledMonopolyRoot}plugin.json", "${appRoot}session.dat")
     Assert-ReleaseZip `
         -Path $pluginZipPath `
@@ -372,7 +372,7 @@ try {
         -RequiredEntries @(
             "${appRoot}$appFolderName.exe",
             "${appRoot}OFL.txt",
-            "${appRoot}docs/SRELM-CHAIN-PRANK.md",
+            "${appRoot}docs/BASE-ARCHITECTURE.md",
             "${bundledPluginRoot}plugin.json",
             "${bundledPluginRoot}onboarding.json",
             "${bundledPluginRoot}$pluginName.exe",

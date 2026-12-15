@@ -20,10 +20,10 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
-	"lockchain-base/internal/eventrules"
-	"lockchain-base/internal/events"
-	"lockchain-base/internal/ipc"
-	"lockchain-base/plugins/srelm-chain/rules"
+	"srelm-chain/internal/eventrules"
+	"srelm-chain/internal/events"
+	"srelm-chain/internal/ipc"
+	"srelm-chain/rules"
 )
 
 var (
@@ -1004,7 +1004,7 @@ func main() {
 	_ = emit(ipc.Message{
 		Type:    "ready",
 		ID:      "r1",
-		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.8"}),
+		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.9"}),
 	})
 	go emitStateChanges()
 

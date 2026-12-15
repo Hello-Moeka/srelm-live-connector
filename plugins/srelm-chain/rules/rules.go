@@ -7,7 +7,7 @@ import (
 	"io"
 	"os"
 
-	"lockchain-base/internal/eventrules"
+	"srelm-chain/internal/eventrules"
 )
 
 // Default returns an empty current-format rule document. Release builds do not

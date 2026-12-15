@@ -2,9 +2,12 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,6 +18,7 @@ import (
 const (
 	protocolVersion = 1
 	maxLineBytes    = 1 << 20
+	maxSeenIDs      = 1024
 	pluginName      = "minimal-plugin"
 	pluginVersion   = "0.1.0"
 )
@@ -32,6 +36,8 @@ type plugin struct {
 	step     int64
 	announce bool
 	count    int64
+	seenSet  map[string]struct{}
+	seenList []string
 }
 
 type config struct {
@@ -40,12 +46,7 @@ type config struct {
 }
 
 func main() {
-	p := &plugin{
-		out:      bufio.NewWriterSize(os.Stdout, 64*1024),
-		dataDir:  os.Getenv("SRELM_PLUGIN_DATA_DIR"),
-		step:     1,
-		announce: true,
-	}
+	p := newPlugin(os.Stdout, os.Getenv("SRELM_PLUGIN_DATA_DIR"))
 	if err := p.loadConfig(); err != nil {
 		_ = p.log("warn", err.Error())
 	}
@@ -56,24 +57,90 @@ func main() {
 		os.Exit(1)
 	}
 
-	scanner := bufio.NewScanner(os.Stdin)
-	scanner.Buffer(make([]byte, 64*1024), maxLineBytes)
-	for scanner.Scan() {
-		var msg message
-		if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
-			_ = p.log("warn", "invalid JSON line: "+err.Error())
-			continue
-		}
-		if err := p.handle(msg); err != nil {
-			_ = p.log("error", err.Error())
-		}
-		if msg.Type == "shutdown" {
-			return
-		}
-	}
-	if err := scanner.Err(); err != nil && !errors.Is(err, os.ErrClosed) {
+	if err := p.runLoop(os.Stdin); err != nil {
 		_ = p.log("error", "stdin closed: "+err.Error())
 	}
+}
+
+func newPlugin(out io.Writer, dataDir string) *plugin {
+	return &plugin{
+		out:      bufio.NewWriterSize(out, 64*1024),
+		dataDir:  dataDir,
+		step:     1,
+		announce: true,
+		seenSet:  make(map[string]struct{}),
+	}
+}
+
+func (p *plugin) runLoop(r io.Reader) error {
+	reader := bufio.NewReaderSize(r, 64*1024)
+	for {
+		raw, tooLong, err := readLineBounded(reader)
+		if len(raw) > 0 || tooLong {
+			trimmed := bytes.TrimSpace(bytes.TrimRight(raw, "\r\n"))
+			if tooLong {
+				_ = p.log("warn", fmt.Sprintf("line exceeds %d bytes, skipped", maxLineBytes))
+			} else if len(trimmed) > 0 {
+				var msg message
+				if uerr := json.Unmarshal(trimmed, &msg); uerr != nil {
+					_ = p.log("warn", "invalid JSON line: "+uerr.Error())
+				} else if msg.Version != protocolVersion || msg.Type == "" {
+					_ = p.log("warn", "unsupported protocol envelope, skipped")
+				} else {
+					if herr := p.handle(msg); herr != nil {
+						_ = p.log("error", herr.Error())
+					}
+					if msg.Type == "shutdown" {
+						return nil
+					}
+				}
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+func readLineBounded(reader *bufio.Reader) ([]byte, bool, error) {
+	line := make([]byte, 0, 4096)
+	tooLong := false
+	for {
+		fragment, err := reader.ReadSlice('\n')
+		if !tooLong && len(fragment) > 0 {
+			if len(line)+len(fragment) > maxLineBytes {
+				tooLong = true
+				line = nil
+			} else {
+				line = append(line, fragment...)
+			}
+		}
+		switch err {
+		case nil:
+			return line, tooLong, nil
+		case bufio.ErrBufferFull:
+			continue
+		default:
+			return line, tooLong, err
+		}
+	}
+}
+
+func (p *plugin) markSeen(id string) bool {
+	if _, exists := p.seenSet[id]; exists {
+		return false
+	}
+	if len(p.seenList) >= maxSeenIDs {
+		oldest := p.seenList[0]
+		p.seenList = p.seenList[1:]
+		delete(p.seenSet, oldest)
+	}
+	p.seenSet[id] = struct{}{}
+	p.seenList = append(p.seenList, id)
+	return true
 }
 
 func (p *plugin) handle(msg message) error {
@@ -108,6 +175,9 @@ func (p *plugin) handleEvent(msg message) error {
 	}
 	if strings.TrimSpace(event.ID) == "" {
 		return errors.New("event id is empty")
+	}
+	if !p.markSeen(event.ID) {
+		return nil
 	}
 
 	switch event.Kind {
@@ -233,24 +303,25 @@ func (p *plugin) log(level, text string) error {
 func positiveInteger(value any) (int64, bool) {
 	switch typed := value.(type) {
 	case float64:
-		if typed > 0 && typed == float64(int64(typed)) {
+		if !math.IsNaN(typed) && !math.IsInf(typed, 0) && typed > 0 && typed <= float64(math.MaxInt32) && math.Trunc(typed) == typed {
 			return int64(typed), true
 		}
 	case float32:
-		if typed > 0 && typed == float32(int64(typed)) {
-			return int64(typed), true
+		v := float64(typed)
+		if !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 && v <= float64(math.MaxInt32) && math.Trunc(v) == v {
+			return int64(v), true
 		}
 	case int:
-		if typed > 0 {
+		if typed > 0 && typed <= math.MaxInt32 {
 			return int64(typed), true
 		}
 	case int64:
-		if typed > 0 {
+		if typed > 0 && typed <= math.MaxInt32 {
 			return typed, true
 		}
 	case json.Number:
 		number, err := typed.Int64()
-		if err == nil && number > 0 {
+		if err == nil && number > 0 && number <= math.MaxInt32 {
 			return number, true
 		}
 	}
@@ -260,16 +331,17 @@ func positiveInteger(value any) (int64, bool) {
 func nonNegativeNumber(value any) (float64, bool) {
 	switch typed := value.(type) {
 	case float64:
-		return typed, typed >= 0
+		return typed, !math.IsNaN(typed) && !math.IsInf(typed, 0) && typed >= 0
 	case float32:
-		return float64(typed), typed >= 0
+		v := float64(typed)
+		return v, !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0
 	case int:
 		return float64(typed), typed >= 0
 	case int64:
 		return float64(typed), typed >= 0
 	case json.Number:
 		number, err := typed.Float64()
-		return number, err == nil && number >= 0
+		return number, err == nil && !math.IsNaN(number) && !math.IsInf(number, 0) && number >= 0
 	default:
 		return 0, false
 	}

@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.2.13 & 底座/插件彻底解耦与四层文档体系重构 - 2026-12-15
+
+### 底座 `v1.2.13`
+
+- **打通 `minBaseVersion` 全链路门禁**：`contracts/plugin.schema.json` 与 `internal/plugin/manifest.go` 正式支持可选字段 `minBaseVersion`（SemVer `x.y.z`）；在在线安装/热更新（`updater_actions.go`）、离线 ZIP/文件夹导入与覆盖更新（`plugin_actions.go`）以及启动扫描（`app.go`）全部接入统一最低底座版本拦截与明确提示。
+- **底座前端去插件名硬编码 + 一键引导升级**：`App.tsx` 移除对特定插件名的热更新提示硬编码，改为基于 `permissions.keyboardMouse || permissions.overlay` 通用判断；当远端插件要求更高底座版本（`requiresBaseUpdate`）时，提供可点击的「先升级底座 / 重启升级底座」引导入口；`OnboardingTour.tsx` 同步去除具体插件名文案耦合。
+- **发布工具精准透传（`srelm-release`）**：`srelm-release` 与 `scripts/publish-release.ps1` 改为自动读取插件 `plugin.json` 的 `minBaseVersion`（未声明则留空，不再强行锁死最新底座版本），并增加残留旧包防呆；`base` 精简包移除插件专属文档依赖。
+
+### 官方插件与示例升级
+
+- **Srelm锁链整蛊 `v1.1.9`**：新增独立 `plugins/srelm-chain/go.mod` 与内聚内部包，彻底断开对底座 `lockchain-base/internal/*` 的编译期依赖；构建脚本归位 `plugins/srelm-chain/scripts/build.ps1` 并纳入 `scripts/test-all.ps1`。
+- **最小示例与清理**：移除不符合入口规范的 `plugins/_echo-py`；加固 `docs/examples/minimal-plugin`（有界可恢复行读取、事件 ID 去重与未来底座夹具单元测试并纳入 `test-all.ps1`）。
+
+### 四层文档体系重构
+
+- 契约层新增 `contracts/onboarding.schema.json` 并补全 `contracts/plugin.schema.json`；底座层新增 `docs/BASE-ARCHITECTURE.md`；插件开发层同步 `docs/PLUGINS.md` / `PLUGIN-DEVELOPMENT-SPEC.md` / `PLUGIN-DEVELOPMENT-GUIDE.md` / `PLUGIN-ACCEPTANCE-CHECKLIST.md`；删除重复的 `docs/SRELM-CHAIN-PRANK.md` 并统一规范 `plugins/*/README.md`。
+
 ## 连接协议单向兼容规范修订 & 官方插件兼容性升级 - 2026-12-15
 
 > 底座版本保持 `v1.2.12` 不变，仅修订连接规范与迭代三个官方插件版本。

@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"lockchain-base/internal/eventrules"
-	"lockchain-base/internal/events"
+	"srelm-chain/internal/eventrules"
+	"srelm-chain/internal/events"
 )
 
 // blindBoxRules mirrors a deliberate user setup: one rule watches the blind
@@ -50,7 +50,7 @@ func blindBoxEvent(id string) events.Event {
 // replays, then apply rules atomically.
 func applyValidatedEvent(t *testing.T, doc eventrules.Document, s *State, e events.Event) bool {
 	t.Helper()
-	if err := events.Validate(e); err != nil {
+	if err := validateIncomingEvent(e); err != nil {
 		t.Fatalf("test event invalid: %v", err)
 	}
 	if seenEventID(e.ID) {

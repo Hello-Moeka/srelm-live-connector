@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"lockchain-base/plugins/srelm-chain/rules"
+	"srelm-chain/rules"
 )
 
 // The shipped rules.json must always be a current Document so a fresh

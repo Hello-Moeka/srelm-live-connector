@@ -577,6 +577,8 @@ export namespace main {
 	    status: string;
 	    lastError: string;
 	    subscribe: string[];
+	    permissions?: Record<string, boolean>;
+	    minBaseVersion?: string;
 	    configSchema: Record<string, any>;
 	    actions: plugin.Action[];
 	    statusFields: plugin.StatusField[];
@@ -599,6 +601,8 @@ export namespace main {
 	        this.status = source["status"];
 	        this.lastError = source["lastError"];
 	        this.subscribe = source["subscribe"];
+	        this.permissions = source["permissions"];
+	        this.minBaseVersion = source["minBaseVersion"];
 	        this.configSchema = source["configSchema"];
 	        this.actions = this.convertValues(source["actions"], plugin.Action);
 	        this.statusFields = this.convertValues(source["statusFields"], plugin.StatusField);
