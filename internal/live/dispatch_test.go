@@ -379,3 +379,41 @@ func dispatchFixture(t *testing.T, name string) events.Event {
 	}
 	return event
 }
+
+func TestDispatchExtractsAndNormalizesUserFace(t *testing.T) {
+	danmu := []byte(`{"cmd":"DANMU_MSG","info":[[0,1,25,16777215,1793685000,0,0,"",0,0,0,"",0,{},{},{"user":{"uid":10001,"base":{"name":"测试用户","face":"http://i0.hdslb.com/bfs/face/danmu.jpg"}}}],"带头像弹幕",[10001,"测试用户",0,0,0,0]]}`)
+	ev, err := DispatchOp5(danmu, "123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev.User == nil || ev.User.Face != "https://i0.hdslb.com/bfs/face/danmu.jpg" {
+		t.Fatalf("danmu face = %#v", ev.User)
+	}
+
+	gift := []byte(`{"cmd":"SEND_GIFT","data":{"uid":10002,"uname":"礼物老板","face":"//i1.hdslb.com/bfs/face/gift.jpg","giftName":"摩天轮","num":1,"total_coin":1000,"coin_type":"gold"}}`)
+	giftEv, err := DispatchOp5(gift, "123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if giftEv.User == nil || giftEv.User.Face != "https://i1.hdslb.com/bfs/face/gift.jpg" {
+		t.Fatalf("gift face = %#v", giftEv.User)
+	}
+
+	sc := []byte(`{"cmd":"SUPER_CHAT_MESSAGE","data":{"id":99,"ts":1793685000,"message":"你好","price":30,"uid":10003,"user_info":{"uname":"醒目老板","face":"http://i2.hdslb.com/bfs/face/sc.jpg"}}}`)
+	scEv, err := DispatchOp5(sc, "123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scEv.User == nil || scEv.User.Face != "https://i2.hdslb.com/bfs/face/sc.jpg" {
+		t.Fatalf("superchat face = %#v", scEv.User)
+	}
+
+	guard := []byte(`{"cmd":"USER_TOAST_MSG_V2","data":{"sender_uinfo":{"uid":10004,"base":{"name":"舰长老板","face":"https://i0.hdslb.com/bfs/face/guard.jpg"}},"guard_info":{"guard_level":3,"start_time":1700000000},"pay_info":{"num":1,"payflow_id":"pf-1"}}}`)
+	guardEv, err := DispatchOp5(guard, "123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if guardEv.User == nil || guardEv.User.Face != "https://i0.hdslb.com/bfs/face/guard.jpg" {
+		t.Fatalf("guard face = %#v", guardEv.User)
+	}
+}

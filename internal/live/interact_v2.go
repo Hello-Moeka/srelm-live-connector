@@ -11,6 +11,7 @@ const maxInteractV2DecodedBytes = 32 << 10
 type interactV2Decoded struct {
 	UID       int64
 	Uname     string
+	Face      string
 	MsgType   int64
 	Timestamp int64
 }
@@ -57,6 +58,14 @@ func decodeInteractV2(pb string) (interactV2Decoded, error) {
 				return interactV2Decoded{}, err
 			}
 			decoded.Timestamp = int64(value)
+		case field == 22 && wire == 2:
+			value, err := reader.bytes()
+			if err != nil {
+				return interactV2Decoded{}, err
+			}
+			if face := decodeInteractV2UInfoFace(value); face != "" {
+				decoded.Face = face
+			}
 		default:
 			if err := reader.skip(wire); err != nil {
 				return interactV2Decoded{}, err
@@ -67,4 +76,43 @@ func decodeInteractV2(pb string) (interactV2Decoded, error) {
 		return interactV2Decoded{}, fmt.Errorf("互动 V2 protobuf 缺少用户或类型")
 	}
 	return decoded, nil
+}
+
+func decodeInteractV2UInfoFace(data []byte) string {
+	reader := protoReader{data: data}
+	for reader.remaining() > 0 {
+		tag, err := reader.varint()
+		if err != nil {
+			return ""
+		}
+		field, wire := int(tag>>3), int(tag&7)
+		if field == 2 && wire == 2 {
+			baseBytes, err := reader.bytes()
+			if err != nil {
+				return ""
+			}
+			baseReader := protoReader{data: baseBytes}
+			for baseReader.remaining() > 0 {
+				bTag, err := baseReader.varint()
+				if err != nil {
+					break
+				}
+				bField, bWire := int(bTag>>3), int(bTag&7)
+				if bField == 2 && bWire == 2 {
+					val, err := baseReader.bytes()
+					if err != nil {
+						break
+					}
+					if face := normalizeAvatarURL(string(val)); face != "" {
+						return face
+					}
+				} else if err := baseReader.skip(bWire); err != nil {
+					break
+				}
+			}
+		} else if err := reader.skip(wire); err != nil {
+			return ""
+		}
+	}
+	return scanProtobufAvatarURL(data, 0)
 }

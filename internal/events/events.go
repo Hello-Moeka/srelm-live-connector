@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -35,6 +36,7 @@ type Event struct {
 type User struct {
 	UID   int64  `json:"uid"`
 	Uname string `json:"uname"`
+	Face  string `json:"face,omitempty"`
 }
 
 func ValidKind(k string) bool {
@@ -69,11 +71,37 @@ func Validate(e Event) error {
 		if strings.TrimSpace(e.User.Uname) == "" {
 			return fmt.Errorf("user.uname must not be empty")
 		}
+		if err := validateUserFace(e.User.Face); err != nil {
+			return err
+		}
 	}
 	if e.Data == nil {
 		return fmt.Errorf("missing data")
 	}
 	return validateData(e.Kind, e.Data)
+}
+
+func validateUserFace(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	if len(raw) > 512 {
+		return fmt.Errorf("user.face exceeds max length 512")
+	}
+	for _, r := range raw {
+		if r <= 0x20 || r == 0x7f {
+			return fmt.Errorf("user.face must not contain whitespace or control characters")
+		}
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed == nil {
+		return fmt.Errorf("user.face must be a valid URL")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if (scheme != "http" && scheme != "https") || parsed.Host == "" {
+		return fmt.Errorf("user.face must be an http/https URL with non-empty host")
+	}
+	return nil
 }
 
 func validateData(kind string, data map[string]any) error {

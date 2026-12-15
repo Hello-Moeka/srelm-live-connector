@@ -987,9 +987,9 @@ func counterPlateRect(width, height int32) rect {
 	portrait := height > 0 && float64(width)/float64(height) < 0.82
 	var panelWidth int32
 	if portrait {
-		panelWidth = minInt32(minInt32(maxInt32(1, width-32), width*82/100), height*45/100)
+		panelWidth = minInt32(minInt32(minInt32(maxInt32(1, width-32), width*60/100), height*32/100), 500)
 	} else {
-		panelWidth = minInt32(minInt32(maxInt32(1, width-40), height*72/100), 720)
+		panelWidth = minInt32(minInt32(maxInt32(1, width-40), height*50/100), 500)
 	}
 	panelWidth = maxInt32(panelWidth, minInt32(224, maxWidth))
 	panelWidth = minInt32(panelWidth, maxWidth)

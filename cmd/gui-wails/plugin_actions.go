@@ -1135,7 +1135,11 @@ func buildSimulatorEvent(request SimulatorRequest) (events.Event, error) {
 	if uname == "" {
 		uname = "模拟用户"
 	}
-	event.User = &events.User{UID: uid, Uname: uname}
+	event.User = &events.User{
+		UID:   uid,
+		Uname: uname,
+		Face:  strings.TrimSpace(request.Face),
+	}
 
 	switch kind {
 	case "danmu":
@@ -1149,11 +1153,15 @@ func buildSimulatorEvent(request SimulatorRequest) (events.Event, error) {
 		if quantity == 0 {
 			quantity = 1
 		}
-		event.Data = map[string]any{
+		giftData := map[string]any{
 			"giftName":  giftName,
 			"quantity":  quantity,
 			"unitPrice": request.UnitPrice,
 		}
+		if blind := strings.TrimSpace(request.BlindGiftName); blind != "" {
+			giftData["blindGiftName"] = blind
+		}
+		event.Data = giftData
 	case "guard":
 		guardLevel := request.GuardLevel
 		if guardLevel == 0 {

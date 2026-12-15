@@ -11,6 +11,7 @@ const maxGiftV2DecodedBytes = 64 << 10
 type giftV2Decoded struct {
 	UID           int64
 	Uname         string
+	Face          string
 	BlindGiftName string
 	Items         []giftV2Item
 }
@@ -58,6 +59,14 @@ func decodeGiftV2(pb string) (giftV2Decoded, error) {
 				return giftV2Decoded{}, err
 			}
 			decoded.Uname = strings.TrimSpace(string(value))
+		case field == 3 && wire == 2:
+			value, err := reader.bytes()
+			if err != nil {
+				return giftV2Decoded{}, err
+			}
+			if face := normalizeAvatarURL(string(value)); face != "" {
+				decoded.Face = face
+			}
 		case field == 9 && wire == 2:
 			value, err := reader.bytes()
 			if err != nil {
@@ -77,7 +86,15 @@ func decodeGiftV2(pb string) (giftV2Decoded, error) {
 			}
 			decoded.Items = append(decoded.Items, item)
 		default:
-			if err := reader.skip(wire); err != nil {
+			if wire == 2 && decoded.Face == "" {
+				value, err := reader.bytes()
+				if err != nil {
+					return giftV2Decoded{}, err
+				}
+				if face := scanProtobufAvatarURL(value, 0); face != "" {
+					decoded.Face = face
+				}
+			} else if err := reader.skip(wire); err != nil {
 				return giftV2Decoded{}, err
 			}
 		}
@@ -280,4 +297,36 @@ func (r *protoReader) advance(size int) error {
 	}
 	r.pos += size
 	return nil
+}
+
+// scanProtobufAvatarURL 轻量扫描嵌套子消息（如 uinfo -> base -> face）中的 hdslb 头像 URL。
+func scanProtobufAvatarURL(data []byte, depth int) string {
+	if depth > 3 || len(data) == 0 {
+		return ""
+	}
+	reader := protoReader{data: data}
+	for reader.remaining() > 0 {
+		tag, err := reader.varint()
+		if err != nil {
+			return ""
+		}
+		wire := int(tag & 7)
+		if wire == 2 {
+			val, err := reader.bytes()
+			if err != nil {
+				return ""
+			}
+			if face := normalizeAvatarURL(string(val)); face != "" && strings.Contains(strings.ToLower(face), "hdslb.com") {
+				return face
+			}
+			if nested := scanProtobufAvatarURL(val, depth+1); nested != "" {
+				return nested
+			}
+			continue
+		}
+		if err := reader.skip(wire); err != nil {
+			return ""
+		}
+	}
+	return ""
 }

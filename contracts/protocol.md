@@ -2,14 +2,14 @@
 
 UTF-8，一行一条 JSON，单行上限 1 MiB，必须刷新输出。所有请求和响应都携带 `id`，用于关联操作及其结果。
 
-当前底座版本：`1.2.8`。传输协议版本仍为 `protocol=1`，归一化事件 `schemaVersion=1`，插件 API 版本为 `1`。
+当前底座版本：`1.2.9`。传输协议版本仍为 `protocol=1`，归一化事件 `schemaVersion=1`，插件 API 版本为 `1`。
 
 ## 底座 -> 插件
 
 握手：
 
 ```json
-{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.2.8","protocol":1}}
+{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.2.9","protocol":1}}
 ```
 
 `hello` 只声明底座版本与传输协议版本。插件是否可以运行，由 `plugin.json` 中的 `pluginApiVersion`、`eventSchemaVersion` 是否与当前契约完全一致决定，详见 `contracts/plugin.schema.json`。这两个字段必须显式声明；缺失、其他值或已移除字段都会被拒绝。
@@ -17,7 +17,7 @@ UTF-8，一行一条 JSON，单行上限 1 MiB，必须刷新输出。所有请�
 事件：
 
 ```json
-{"v":1,"type":"event","id":"ev-...","payload":{"schemaVersion":1,"id":"bili-...","kind":"gift","source":"bilibili","ts":"2026-11-03T17:00:00Z","room":"23617630","user":{"uid":10450385,"uname":"桃桃摩卡呼呼大睡zzZ"},"data":{"giftName":"爱心抱枕","quantity":1,"unitPrice":1}}}
+{"v":1,"type":"event","id":"ev-...","payload":{"schemaVersion":1,"id":"bili-...","kind":"gift","source":"bilibili","ts":"2026-11-03T17:00:00Z","room":"23617630","user":{"uid":10450385,"uname":"桃桃摩卡呼呼大睡zzZ","face":"https://i0.hdslb.com/bfs/face/..."},"data":{"giftName":"爱心抱枕","quantity":1,"unitPrice":1}}}
 ```
 
 归一化事件只承载插件执行业务所需的字段：
@@ -31,7 +31,7 @@ UTF-8，一行一条 JSON，单行上限 1 MiB，必须刷新输出。所有请�
 | `interact` | `data.msgType`：1 进入、2 关注、3 分享、4 特别关注、5 互相关注、6 点赞 |
 | `system` | `data.command`、`data.unknown` |
 
-所有事件另含 `schemaVersion=1`、`id`、`kind`、`source`、`ts`、`data` 和可选 `room`。平台提供发送者信息时，事件还包含唯一身份字段 `user: {"uid": 10001, "uname": "昵称"}`；业务字段中不重复 UID、昵称或用户名。插件可用它判断特定用户送礼、上舰、发 SC 或互动。底座不向插件发送头像、Cookie、认证 token 或完整原始 WebSocket 包。完整规则见 `docs/EVENT-MAPPING.md` 和 `contracts/event.schema.json`。
+所有事件另含 `schemaVersion=1`、`id`、`kind`、`source`、`ts`、`data` 和可选 `room`。平台提供发送者信息时，事件还包含唯一身份字段 `user: {"uid": 10001, "uname": "昵称", "face": "https://..."}`（`face` 为可选字段，v1.2.9 起在B站业务包中自动提取并在缺失时通过公开名片缓存按需补全，无头像时省略）；业务字段中不重复 UID、昵称或用户名。插件可用它判断特定用户送礼、上舰、发 SC 或互动及展示玩家头像。底座不向插件发送 Cookie、认证 token 或完整原始 WebSocket 包。完整规则见 `docs/EVENT-MAPPING.md` 和 `contracts/event.schema.json`。
 
 批量礼物只用一条事件表示，`data.quantity` 是该批数量。`SEND_GIFT_V2` 的盲盒结果按每个 `gift_items` 项分别分发，`data.giftName` 是爆出礼物名，`data.blindGiftName` 是盲盒名。`COMBO_SEND`、`COMBO_END`、`GIFT_STAR_PROCESS` 和点赞汇总包属于重复展示或派生状态，由底座丢弃，不再次发给插件。带冒号参数的 `cmd` 先按基础命令归类。
 
@@ -95,7 +95,7 @@ SRELM_PLUGIN_DATA_DIR=<程序目录>/plugin-data/<插件名>
 就绪：
 
 ```json
-{"v":1,"type":"ready","id":"r1","payload":{"plugin":"Srelm锁链整蛊","version":"1.1.5"}}
+{"v":1,"type":"ready","id":"r1","payload":{"plugin":"Srelm锁链整蛊","version":"1.1.6"}}
 ```
 
 状态和普通动作：

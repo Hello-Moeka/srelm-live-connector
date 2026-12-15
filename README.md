@@ -47,9 +47,9 @@
 
 | 发布包 | 适合场景 | 内容 |
 | --- | --- | --- |
-| `bundle` | 第一次安装，开箱即用 | 底座 `v1.2.8` + `Srelm锁链整蛊 v1.1.5` |
+| `bundle` | 第一次安装，开箱即用 | 底座 `v1.2.8` + `Srelm锁链整蛊 v1.1.6` |
 | `base` | 只使用底座或自研插件 | 底座 `v1.2.8`，不含锁链插件 |
-| `plugin` | 已有底座，安装或更新插件 | `Srelm锁链整蛊 v1.1.5` 独立 ZIP |
+| `plugin` | 已有底座，安装或更新插件 | `Srelm锁链整蛊 v1.1.6` 独立 ZIP |
 
 压缩包解压后请保留完整目录。程序是便携模式，配置、登录会话和插件数据都会保存在主程序所在目录。运行日志当前只保存在本次进程内，退出程序后不会保留。
 
@@ -94,7 +94,7 @@
 
 使用 `bundle` 时，插件已经预装并启用。进入“插件”页启动 `Srelm锁链整蛊`，再点击“进入插件”调整锁定形态、按键、窗口目标和事件规则。
 
-使用 `base` 时，在“插件 → 导入 ZIP”选择 `srelm-chain-prank-v1.1.5-plugin.zip`。新导入插件默认停用，需要手动启用和启动。
+使用 `base` 时，在“插件 → 导入 ZIP”选择 `srelm-chain-prank-v1.1.6-plugin.zip`。新导入插件默认停用，需要手动启用和启动。
 
 已有底座更新插件时，先在插件列表中选中已安装的 `Srelm锁链整蛊`，再点击“更新 ZIP”。更新包必须使用相同 `name`，且版本必须是更高的 `x.y.z`；同版本和降级会被拒绝。更新会停止插件，保留现有启用状态和 `plugin-data/<name>` 数据，完成后需要手动重新启动。
 
@@ -156,7 +156,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1 -Version 1.
 
 ```text
 dist/srelm-live-connector-v1.2.8-base.zip
-dist/srelm-chain-prank-v1.1.5-plugin.zip
+dist/srelm-chain-prank-v1.1.6-plugin.zip
 dist/srelm-live-connector-v1.2.8-bundle.zip
 dist/SHA256SUMS.txt
 ```

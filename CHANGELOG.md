@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.2.9 - 2026-12-15
+
+### 底座头像透传与生态扩展
+
+- **协议与事件契约（向后兼容 `schemaVersion=1`）**：`user` 新增可选 `face` 字段（`http`/`https` 公开头像 URL）；旧插件忽略未知字段即可无缝兼容，`Srelm锁链整蛊` 与既有契约测试保持 100% 兼容。
+- **B站业务包全链路提取**：支持从 `DANMU_MSG`（`info[0][15].user.base.face`）、`SEND_GIFT` / `SEND_GIFT_V2`、`USER_TOAST_MSG_V2`、`SUPER_CHAT_MESSAGE` 与 `INTERACT_WORD` / `INTERACT_WORD_V2` 自动提取头像并升级 `*.hdslb.com` 为 `https`。
+- **UID 头像缓存与按需补全**：新增线程安全 `AvatarResolver`（有界 2048 缓存 + 并发 inflight 去重 + 无 Cookie 公开名片接口 `x/web-interface/card` 800ms 限时补全），不阻塞事件分发主链路且零凭据泄露。
+- **模拟器增强**：`SimulatorRequest` 新增可选 `face` 与 `blindGiftName` 字段，便于插件联调头像与盲盒规则。
+
+## Srelm锁链整蛊 v1.1.6 - 2026-12-04
+
+- 适配底座 `SrelmB站玩法连接器 v1.2.8`（支持已有 `v1.1.5` 通过“更新 ZIP”原地升级，保留规则、配置与运行状态）
+- 缩小锁链覆盖层（原生覆盖层与 OBS 浏览器源）中央计数板及数字尺寸（1080p 由 `720×291` 缩小至 `500×202`，竖屏上限同步收紧至 `500px`）
+- 发布包 `srelm-chain-prank-v1.1.6-plugin.zip`（并同步更新 `srelm-live-connector-v1.2.8-bundle.zip`）
+
 ## v1.2.8 - 2026-11-08
 
 ### 版本组成

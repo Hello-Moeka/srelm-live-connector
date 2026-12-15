@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -137,13 +138,22 @@ func (a *App) dispatchAndLog(event events.Event) {
 
 func (a *App) dispatchLiveEvent(generation uint64, event events.Event) {
 	configuredRoom := a.savedLiveRoom()
+	now := time.Now()
 	a.liveMu.Lock()
 	if generation != a.liveGeneration || a.liveSupervisor == nil {
 		a.liveMu.Unlock()
 		return
 	}
-	now := time.Now()
 	if !a.liveDeduper.Accept(event.ID, now) {
+		a.liveMu.Unlock()
+		return
+	}
+	a.liveMu.Unlock()
+
+	event = a.enrichEventAvatar(event)
+
+	a.liveMu.Lock()
+	if generation != a.liveGeneration || a.liveSupervisor == nil {
 		a.liveMu.Unlock()
 		return
 	}
@@ -166,6 +176,31 @@ func (a *App) dispatchLiveEvent(generation uint64, event events.Event) {
 	if businessEvent {
 		a.emit("live:state", view)
 	}
+}
+
+func (a *App) enrichEventAvatar(event events.Event) events.Event {
+	if a.avatarResolver == nil || event.User == nil || event.User.UID <= 0 {
+		return event
+	}
+	if event.User.Face != "" {
+		a.avatarResolver.Observe(event.User.UID, event.User.Face)
+		return event
+	}
+	switch event.Kind {
+	case "gift", "guard", "superchat", "danmu":
+	default:
+		return event
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
+	defer cancel()
+	face := a.avatarResolver.Resolve(ctx, event.User.UID)
+	if face == "" {
+		return event
+	}
+	userCopy := *event.User
+	userCopy.Face = face
+	event.User = &userCopy
+	return event
 }
 
 func dispatchErrorCategory(err error) string {

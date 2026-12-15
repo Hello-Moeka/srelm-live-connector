@@ -1,6 +1,6 @@
 # Srelm 事件契约与 B 站映射表
 
-本文档对应插件事件 `schemaVersion: 1`。这是定稿初版契约，底座只向插件发送执行玩法所需的归一化字段，不发送 Cookie、认证 token、二维码凭证、头像或完整原始 WebSocket 包。
+本文档对应插件事件 `schemaVersion: 1`（底座 `v1.2.9`）。底座只向插件发送执行玩法所需的归一化字段，并在 v1.2.9 起向后兼容地支持可选 `user.face` 头像 URL 透传（不发送 Cookie、认证 token、二维码凭证或完整原始 WebSocket 包）。
 
 ## 信封
 
@@ -14,7 +14,8 @@
   "room": "23617630",
   "user": {
     "uid": 10450385,
-    "uname": "桃桃摩卡呼呼大睡zzZ"
+    "uname": "桃桃摩卡呼呼大睡zzZ",
+    "face": "https://i0.hdslb.com/bfs/face/example.jpg"
   },
   "data": {
     "giftName": "爱心抱枕",
@@ -33,7 +34,7 @@
 | `source` | 顶层 | `bilibili` 或 `sim` |
 | `ts` | 顶层 | RFC 3339 时间 |
 | `room` | 顶层 | B 站真实房间号；模拟事件可省略 |
-| `user` | 顶层 | 发送者身份唯一来源，包含 `uid` 与 `uname` |
+| `user` | 顶层 | 发送者身份唯一来源，包含必填 `uid`、`uname` 与可选 `face`（v1.2.9 起透传/补全的公开头像 URL） |
 | `data` | 顶层 | 对应事件类型的全部业务字段 |
 
 有发送者时 `user.uid` 和 `user.uname` 必须同时存在。`system` 等没有发送者的事件可以省略 `user`。用户身份不会重复写入 `data`。

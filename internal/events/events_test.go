@@ -55,6 +55,29 @@ func TestValidateRejectsLegacyAndDuplicateIdentityFields(t *testing.T) {
 	}
 }
 
+func TestValidateUserFace(t *testing.T) {
+	valid := NewSim("gift", "g-face-1", "小心心")
+	valid.User.Face = "https://i0.hdslb.com/bfs/face/member/noface.jpg"
+	if err := Validate(valid); err != nil {
+		t.Fatalf("valid face rejected: %v", err)
+	}
+
+	invalidCases := []string{
+		"javascript:alert(1)",
+		"ftp://i0.hdslb.com/a.jpg",
+		"https://i0.hdslb.com/has space.jpg",
+		"https:///no-host.jpg",
+		"https://i0.hdslb.com/" + strings.Repeat("a", 512),
+	}
+	for _, raw := range invalidCases {
+		bad := NewSim("danmu", "d-face-bad", "hi")
+		bad.User.Face = raw
+		if err := Validate(bad); err == nil {
+			t.Fatalf("invalid face %q should be rejected", raw)
+		}
+	}
+}
+
 func TestMapBilibiliCmd(t *testing.T) {
 	cases := map[string]string{
 		"DANMU_MSG": "danmu", "SEND_GIFT": "gift", "SEND_GIFT_V2": "gift", "GUARD_BUY": "guard",

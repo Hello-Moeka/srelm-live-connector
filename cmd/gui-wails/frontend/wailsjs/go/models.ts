@@ -1,14 +1,14 @@
 export namespace eventrules {
-
+	
 	export class Action {
 	    type: string;
 	    value?: number;
 	    allowNegative: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Action(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.type = source["type"];
@@ -20,11 +20,11 @@ export namespace eventrules {
 	    label: string;
 	    passed: boolean;
 	    detail?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ConditionResult(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.label = source["label"];
@@ -40,11 +40,11 @@ export namespace eventrules {
 	    guardLevel?: number;
 	    minAmount?: number;
 	    interactType?: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Match(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.text = source["text"];
@@ -59,11 +59,11 @@ export namespace eventrules {
 	export class UserFilter {
 	    enabled: boolean;
 	    uids?: number[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new UserFilter(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.enabled = source["enabled"];
@@ -78,11 +78,11 @@ export namespace eventrules {
 	    userFilter: UserFilter;
 	    match: Match;
 	    action: Action;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Rule(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -93,7 +93,7 @@ export namespace eventrules {
 	        this.match = this.convertValues(source["match"], Match);
 	        this.action = this.convertValues(source["action"], Action);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -115,17 +115,17 @@ export namespace eventrules {
 	export class Document {
 	    schemaVersion: number;
 	    rules: Rule[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Document(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.schemaVersion = source["schemaVersion"];
 	        this.rules = this.convertValues(source["rules"], Rule);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -144,8 +144,8 @@ export namespace eventrules {
 		    return a;
 		}
 	}
-
-
+	
+	
 	export class TestInput {
 	    uid: number;
 	    uname?: string;
@@ -157,11 +157,11 @@ export namespace eventrules {
 	    amount?: number;
 	    interactType?: number;
 	    current?: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new TestInput(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.uid = source["uid"];
@@ -183,11 +183,11 @@ export namespace eventrules {
 	    valueAfter: number;
 	    delta: number;
 	    multiplier: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new TestResult(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.matched = source["matched"];
@@ -197,7 +197,7 @@ export namespace eventrules {
 	        this.delta = source["delta"];
 	        this.multiplier = source["multiplier"];
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -220,7 +220,7 @@ export namespace eventrules {
 }
 
 export namespace live {
-
+	
 	export class AuthView {
 	    phase: string;
 	    qrImage: string;
@@ -228,11 +228,11 @@ export namespace live {
 	    uname: string;
 	    uid: number;
 	    expiresAt: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new AuthView(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.phase = source["phase"];
@@ -247,15 +247,15 @@ export namespace live {
 }
 
 export namespace main {
-
+	
 	export class AppInfo {
 	    name: string;
 	    version: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new AppInfo(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -274,11 +274,11 @@ export namespace main {
 	    errors: string[];
 	    warnings: string[];
 	    draftSavedAt: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new EventRuleEditorView(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.available = source["available"];
@@ -293,7 +293,7 @@ export namespace main {
 	        this.warnings = source["warnings"];
 	        this.draftSavedAt = source["draftSavedAt"];
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -319,12 +319,13 @@ export namespace main {
 	    ts: string;
 	    uid: number;
 	    uname: string;
+	    face?: string;
 	    data: Record<string, any>;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new LiveEventView(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.schemaVersion = source["schemaVersion"];
@@ -333,6 +334,7 @@ export namespace main {
 	        this.ts = source["ts"];
 	        this.uid = source["uid"];
 	        this.uname = source["uname"];
+	        this.face = source["face"];
 	        this.data = source["data"];
 	    }
 	}
@@ -350,11 +352,11 @@ export namespace main {
 	    lastEventKind: string;
 	    lastEventAt: string;
 	    events: LiveEventView[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new LiveConnectionView(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.state = source["state"];
@@ -371,7 +373,7 @@ export namespace main {
 	        this.lastEventAt = source["lastEventAt"];
 	        this.events = this.convertValues(source["events"], LiveEventView);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -390,7 +392,7 @@ export namespace main {
 		    return a;
 		}
 	}
-
+	
 	export class LiveView {
 	    enabled: boolean;
 	    room: string;
@@ -408,11 +410,11 @@ export namespace main {
 	    lastEventKind: string;
 	    lastEventAt: string;
 	    events: LiveEventView[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new LiveView(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.enabled = source["enabled"];
@@ -432,7 +434,7 @@ export namespace main {
 	        this.lastEventAt = source["lastEventAt"];
 	        this.events = this.convertValues(source["events"], LiveEventView);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -458,11 +460,11 @@ export namespace main {
 	    reloadCommand: string;
 	    content: string;
 	    error: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new PluginFileView(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.path = source["path"];
@@ -484,11 +486,11 @@ export namespace main {
 	    heartbeatsSent: number;
 	    heartbeatsAcked: number;
 	    restartCount: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new PluginRuntimeStats(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.eventsSent = source["eventsSent"];
@@ -519,11 +521,11 @@ export namespace main {
 	    editableFiles: plugin.EditableFile[];
 	    state: Record<string, any>;
 	    stats: PluginRuntimeStats;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new PluginView(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -542,7 +544,7 @@ export namespace main {
 	        this.state = source["state"];
 	        this.stats = this.convertValues(source["stats"], PluginRuntimeStats);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -567,11 +569,11 @@ export namespace main {
 	    files: PluginFileView[];
 	    configError: string;
 	    eventRules?: EventRuleEditorView;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new PluginDetail(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.plugin = this.convertValues(source["plugin"], PluginView);
@@ -580,7 +582,7 @@ export namespace main {
 	        this.configError = source["configError"];
 	        this.eventRules = this.convertValues(source["eventRules"], EventRuleEditorView);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -599,9 +601,9 @@ export namespace main {
 		    return a;
 		}
 	}
-
-
-
+	
+	
+	
 	export class Snapshot {
 	    app: AppInfo;
 	    pluginsDir: string;
@@ -609,11 +611,11 @@ export namespace main {
 	    live: LiveView;
 	    plugins: PluginView[];
 	    logs: string[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Snapshot(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.app = this.convertValues(source["app"], AppInfo);
@@ -623,7 +625,7 @@ export namespace main {
 	        this.plugins = this.convertValues(source["plugins"], PluginView);
 	        this.logs = source["logs"];
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -646,18 +648,18 @@ export namespace main {
 	    message: string;
 	    targets: string[];
 	    snapshot: Snapshot;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new SimulationResult(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.message = source["message"];
 	        this.targets = source["targets"];
 	        this.snapshot = this.convertValues(source["snapshot"], Snapshot);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -681,24 +683,28 @@ export namespace main {
 	    text?: string;
 	    uid?: number;
 	    uname?: string;
+	    face?: string;
 	    giftName?: string;
+	    blindGiftName?: string;
 	    quantity?: number;
 	    unitPrice?: number;
 	    guardLevel?: number;
 	    amount?: number;
 	    interactType?: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new SimulatorRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.kind = source["kind"];
 	        this.text = source["text"];
 	        this.uid = source["uid"];
 	        this.uname = source["uname"];
+	        this.face = source["face"];
 	        this.giftName = source["giftName"];
+	        this.blindGiftName = source["blindGiftName"];
 	        this.quantity = source["quantity"];
 	        this.unitPrice = source["unitPrice"];
 	        this.guardLevel = source["guardLevel"];
@@ -710,18 +716,18 @@ export namespace main {
 }
 
 export namespace plugin {
-
+	
 	export class ActionInput {
 	    type: string;
 	    label: string;
 	    placeholder?: string;
 	    min?: number;
 	    max?: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ActionInput(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.type = source["type"];
@@ -737,11 +743,11 @@ export namespace plugin {
 	    description?: string;
 	    confirm?: boolean;
 	    input?: ActionInput;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Action(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -750,7 +756,7 @@ export namespace plugin {
 	        this.confirm = source["confirm"];
 	        this.input = this.convertValues(source["input"], ActionInput);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -769,17 +775,17 @@ export namespace plugin {
 		    return a;
 		}
 	}
-
+	
 	export class EditableFile {
 	    path: string;
 	    label: string;
 	    description?: string;
 	    reloadCommand?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new EditableFile(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.path = source["path"];
@@ -792,11 +798,11 @@ export namespace plugin {
 	    key: string;
 	    label: string;
 	    values?: Record<string, string>;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new StatusField(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.key = source["key"];
@@ -806,3 +812,4 @@ export namespace plugin {
 	}
 
 }
+

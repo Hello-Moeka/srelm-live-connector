@@ -120,6 +120,27 @@ func TestCounterPlateStaysInsideResponsiveViewports(t *testing.T) {
 	}
 }
 
+func TestCounterPlateUsesCompactMaxWidth(t *testing.T) {
+	tests := []struct {
+		width      int32
+		height     int32
+		wantWidth  int32
+		wantHeight int32
+	}{
+		{width: 1920, height: 1080, wantWidth: 500, wantHeight: 202},
+		{width: 1280, height: 720, wantWidth: 360, wantHeight: 145},
+		{width: 1080, height: 1920, wantWidth: 500, wantHeight: 202},
+	}
+	for _, tc := range tests {
+		rc := counterPlateRect(tc.width, tc.height)
+		gotWidth := rc.Right - rc.Left
+		gotHeight := rc.Bottom - rc.Top
+		if gotWidth != tc.wantWidth || gotHeight != tc.wantHeight {
+			t.Fatalf("counterPlateRect(%d, %d) size = %dx%d, want %dx%d", tc.width, tc.height, gotWidth, gotHeight, tc.wantWidth, tc.wantHeight)
+		}
+	}
+}
+
 func TestChainRailsUseOneUniformBeamScale(t *testing.T) {
 	for _, size := range []struct {
 		width  int32

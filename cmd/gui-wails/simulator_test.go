@@ -77,13 +77,23 @@ func TestBuildSimulatorEvent(t *testing.T) {
 
 func TestBuildSimulatorEventUsesCustomUserAndRejectsInvalidValues(t *testing.T) {
 	event, err := buildSimulatorEvent(SimulatorRequest{
-		Kind: "interact", UID: 12345, Uname: "测试用户", InteractType: 1,
+		Kind: "interact", UID: 12345, Uname: "测试用户", Face: "https://i0.hdslb.com/bfs/face/u.jpg", InteractType: 1,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if event.User == nil || event.User.UID != 12345 || event.User.Uname != "测试用户" {
+	if event.User == nil || event.User.UID != 12345 || event.User.Uname != "测试用户" || event.User.Face != "https://i0.hdslb.com/bfs/face/u.jpg" {
 		t.Fatalf("unexpected custom user: %+v", event.User)
+	}
+
+	giftEv, err := buildSimulatorEvent(SimulatorRequest{
+		Kind: "gift", UID: 888, Uname: "老板", Face: "https://i0.hdslb.com/bfs/face/boss.jpg", GiftName: "爱心抱枕", BlindGiftName: "心动盲盒", Quantity: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if giftEv.Data["blindGiftName"] != "心动盲盒" || giftEv.User.Face != "https://i0.hdslb.com/bfs/face/boss.jpg" {
+		t.Fatalf("unexpected gift event: %+v", giftEv)
 	}
 
 	if _, err := buildSimulatorEvent(SimulatorRequest{Kind: "guard", GuardLevel: 4}); err == nil {

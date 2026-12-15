@@ -21,7 +21,7 @@ import (
 
 const (
 	appName          = "SrelmB站玩法连接器"
-	appVersion       = "1.2.8"
+	appVersion       = "1.2.9"
 	pluginAPIVersion = plugin.CurrentPluginAPIVersion
 	maxLogRows       = 500
 )
@@ -70,6 +70,7 @@ type App struct {
 	liveMu          sync.RWMutex
 	liveGeneration  uint64
 	liveSupervisor  *live.Supervisor
+	avatarResolver  *live.AvatarResolver
 	liveStatus      live.ConnectionStatus
 	liveEvents      []LiveEventView
 	liveDeduper     liveEventDeduper
@@ -170,16 +171,18 @@ type SimulationResult struct {
 }
 
 type SimulatorRequest struct {
-	Kind         string  `json:"kind"`
-	Text         string  `json:"text,omitempty"`
-	UID          int64   `json:"uid,omitempty"`
-	Uname        string  `json:"uname,omitempty"`
-	GiftName     string  `json:"giftName,omitempty"`
-	Quantity     int64   `json:"quantity,omitempty"`
-	UnitPrice    float64 `json:"unitPrice,omitempty"`
-	GuardLevel   int     `json:"guardLevel,omitempty"`
-	Amount       float64 `json:"amount,omitempty"`
-	InteractType int     `json:"interactType,omitempty"`
+	Kind          string  `json:"kind"`
+	Text          string  `json:"text,omitempty"`
+	UID           int64   `json:"uid,omitempty"`
+	Uname         string  `json:"uname,omitempty"`
+	Face          string  `json:"face,omitempty"`
+	GiftName      string  `json:"giftName,omitempty"`
+	BlindGiftName string  `json:"blindGiftName,omitempty"`
+	Quantity      int64   `json:"quantity,omitempty"`
+	UnitPrice     float64 `json:"unitPrice,omitempty"`
+	GuardLevel    int     `json:"guardLevel,omitempty"`
+	Amount        float64 `json:"amount,omitempty"`
+	InteractType  int     `json:"interactType,omitempty"`
 }
 
 func NewApp() *App {
@@ -193,6 +196,7 @@ func NewApp() *App {
 		cfgPath:         cfgPath,
 		manifests:       map[string]plugin.Manifest{},
 		runnings:        map[string]*plugin.Running{},
+		avatarResolver:  live.NewAvatarResolver(live.AvatarResolverOptions{}),
 		lastError:       map[string]string{},
 		states:          map[string]map[string]any{},
 		restartCounts:   map[string]int{},

@@ -60,6 +60,7 @@ type LiveEventView struct {
 	TS            string         `json:"ts"`
 	UID           int64          `json:"uid"`
 	Uname         string         `json:"uname"`
+	Face          string         `json:"face,omitempty"`
 	Data          map[string]any `json:"data"`
 }
 
@@ -77,6 +78,9 @@ func liveEventView(event events.Event) LiveEventView {
 	if event.User != nil {
 		view.UID = event.User.UID
 		view.Uname = strings.TrimSpace(safeConnectionText(event.User.Uname, 80))
+		if strings.HasPrefix(event.User.Face, "http://") || strings.HasPrefix(event.User.Face, "https://") {
+			view.Face = event.User.Face
+		}
 	}
 
 	switch event.Kind {

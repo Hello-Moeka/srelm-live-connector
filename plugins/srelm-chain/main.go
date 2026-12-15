@@ -646,8 +646,8 @@ function layoutPlate() {
   const portrait = width / height < 0.82;
   const availableWidth = Math.max(4, width - 8);
   let plateWidth = portrait
-    ? Math.min(width - 32, width * 0.82, height * 0.45)
-    : Math.min(width - 40, height * 0.72, 720);
+    ? Math.min(width - 32, width * 0.60, height * 0.32, 500)
+    : Math.min(width - 40, height * 0.50, 500);
   plateWidth = Math.max(4, Math.min(Math.max(4, plateWidth), availableWidth));
   const plateHeight = Math.max(2, plateWidth * 0.405);
   const layout = counterLayout(String(currentCount), plateWidth, plateHeight);
@@ -1002,7 +1002,7 @@ func main() {
 	_ = emit(ipc.Message{
 		Type:    "ready",
 		ID:      "r1",
-		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.5"}),
+		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.6"}),
 	})
 	go emitStateChanges()
 

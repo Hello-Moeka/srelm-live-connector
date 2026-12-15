@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -138,6 +139,24 @@ func mapDanmu(e *events.Event, raw map[string]any) {
 	if len(info) > 1 {
 		e.Data["text"] = textValue(info[1])
 	}
+	var face string
+	if len(info) > 0 {
+		meta := sliceValue(info[0])
+		if len(meta) > 15 {
+			var extra map[string]any
+			switch typed := meta[15].(type) {
+			case map[string]any:
+				extra = typed
+			case string:
+				_ = json.Unmarshal([]byte(typed), &extra)
+			}
+			if extra != nil {
+				user := mapValue(extra["user"])
+				base := mapValue(user["base"])
+				face = textValue(base["face"])
+			}
+		}
+	}
 	if len(info) > 2 {
 		sender := sliceValue(info[2])
 		var uid int64
@@ -148,13 +167,19 @@ func mapDanmu(e *events.Event, raw map[string]any) {
 		if len(sender) > 1 {
 			uname = textValue(sender[1])
 		}
-		setEventUser(e, uid, uname)
+		setEventUserWithFace(e, uid, uname, face)
 	}
 }
 
 func mapGift(e *events.Event, raw map[string]any) {
 	data := mapValue(raw["data"])
-	setEventUserFromData(e, data, "uid", "uname")
+	face := textValue(data["face"])
+	if face == "" {
+		senderBase := mapValue(mapValue(data["sender_uinfo"])["base"])
+		face = textValue(senderBase["face"])
+	}
+	uid, _ := int64Value(data["uid"])
+	setEventUserWithFace(e, uid, textValue(data["uname"]), face)
 	giftName := textValue(data["giftName"])
 	if giftName != "" {
 		e.Data["giftName"] = giftName
@@ -186,7 +211,7 @@ func mapGiftV2Events(base events.Event, raw map[string]any) ([]events.Event, boo
 	for index, item := range decoded.Items {
 		e := base
 		e.Data = map[string]any{}
-		setEventUser(&e, decoded.UID, decoded.Uname)
+		setEventUserWithFace(&e, decoded.UID, decoded.Uname, decoded.Face)
 		e.Data["giftName"] = item.GiftName
 		if decoded.BlindGiftName != "" {
 			e.Data["blindGiftName"] = decoded.BlindGiftName
@@ -249,6 +274,7 @@ func mapGuard(e *events.Event, raw map[string]any) {
 
 	var uid int64
 	var uname string
+	var face string
 	var guardLevel int64
 	var num int64
 	var startTime int64
@@ -258,6 +284,10 @@ func mapGuard(e *events.Event, raw map[string]any) {
 		uname = textValue(senderBase["name"])
 		if uname == "" {
 			uname = textValue(data["username"])
+		}
+		face = textValue(senderBase["face"])
+		if face == "" {
+			face = textValue(data["face"])
 		}
 		guardLevel, _ = int64Value(guardInfo["guard_level"])
 		startTime, _ = int64Value(guardInfo["start_time"])
@@ -269,13 +299,14 @@ func mapGuard(e *events.Event, raw map[string]any) {
 		if uname == "" {
 			uname = textValue(data["uname"])
 		}
+		face = textValue(data["face"])
 		guardLevel, _ = int64Value(data["guard_level"])
 		num, _ = int64Value(data["num"])
 		startTime, _ = int64Value(data["start_time"])
 		payflowID = textValue(data["payflow_id"])
 	}
 
-	setEventUser(e, uid, uname)
+	setEventUserWithFace(e, uid, uname, face)
 	e.Data["guardLevel"] = float64(guardLevel)
 	if num <= 0 {
 		num = 1
@@ -308,8 +339,12 @@ func mapSuperChat(e *events.Event, raw map[string]any) {
 	if uname == "" {
 		uname = textValue(data["uname"])
 	}
+	face := textValue(userInfo["face"])
+	if face == "" {
+		face = textValue(data["face"])
+	}
 	uid, _ := int64Value(data["uid"])
-	setEventUser(e, uid, uname)
+	setEventUserWithFace(e, uid, uname, face)
 	e.Data["text"] = textValue(data["message"])
 	copyNumericFields(e.Data, data, "amount")
 	if _, exists := e.Data["amount"]; !exists {
@@ -332,14 +367,19 @@ func mapInteract(e *events.Event, raw map[string]any, cmd string) {
 	if cmd == "INTERACT_WORD_V2" {
 		if pb := eventV2Protobuf(data); pb != "" {
 			if decoded, err := decodeInteractV2(pb); err == nil {
-				setEventUser(e, decoded.UID, decoded.Uname)
+				setEventUserWithFace(e, decoded.UID, decoded.Uname, decoded.Face)
 				e.Data["msgType"] = float64(decoded.MsgType)
 				normalizeInteractionID(e, decoded.Timestamp)
 				return
 			}
 		}
 	}
-	setEventUserFromData(e, data, "uid", "uname")
+	face := textValue(mapValue(mapValue(data["uinfo"])["base"])["face"])
+	if face == "" {
+		face = textValue(data["face"])
+	}
+	uid, _ := int64Value(data["uid"])
+	setEventUserWithFace(e, uid, textValue(data["uname"]), face)
 	copyNumericFields(e.Data, data, "msgType")
 	if _, exists := e.Data["msgType"]; !exists {
 		copyNumericFields(e.Data, data, "msg_type")
@@ -417,11 +457,54 @@ func setEventUserFromData(e *events.Event, data map[string]any, uidKey, unameKey
 }
 
 func setEventUser(e *events.Event, uid int64, uname string) {
+	setEventUserWithFace(e, uid, uname, "")
+}
+
+func setEventUserWithFace(e *events.Event, uid int64, uname, face string) {
 	uname = strings.TrimSpace(uname)
 	if uid <= 0 && uname == "" {
 		return
 	}
-	e.User = &events.User{UID: uid, Uname: uname}
+	e.User = &events.User{
+		UID:   uid,
+		Uname: uname,
+		Face:  normalizeAvatarURL(face),
+	}
+}
+
+func normalizeAvatarURL(raw string) string {
+	cleaned := strings.TrimSpace(raw)
+	if cleaned == "" {
+		return ""
+	}
+	if strings.HasPrefix(cleaned, "//") {
+		cleaned = "https:" + cleaned
+	}
+	if len(cleaned) > 512 {
+		return ""
+	}
+	for _, r := range cleaned {
+		if r <= 0x20 || r == 0x7f {
+			return ""
+		}
+	}
+	parsed, err := url.Parse(cleaned)
+	if err != nil || parsed == nil || parsed.Host == "" {
+		return ""
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if scheme == "http" && (host == "hdslb.com" || strings.HasSuffix(host, ".hdslb.com")) {
+		parsed.Scheme = "https"
+		cleaned = parsed.String()
+		if len(cleaned) > 512 {
+			return ""
+		}
+	}
+	return cleaned
 }
 
 func copyNumericFields(target map[string]any, source map[string]any, keys ...string) {

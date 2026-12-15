@@ -23,6 +23,8 @@ func TestPageHTMLUsesValidCSSAndLowLatencyStateStream(t *testing.T) {
 		`background-size:auto 100%`,
 		`function splitCounterTextInto`,
 		`function counterLayout`,
+		`Math.min(width - 32, width * 0.60, height * 0.32, 500)`,
+		`Math.min(width - 40, height * 0.50, 500)`,
 		"prefers-reduced-motion:reduce",
 		`fetch("/state?token="`,
 		`new EventSource("/events?token="`,
