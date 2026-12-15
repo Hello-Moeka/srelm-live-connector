@@ -1,13 +1,19 @@
 ﻿param(
     [string]$Version = "1.2.9",
-    [string]$LeafPluginDir = "E:\OpenCode\Srelm直播底座插件开发\捡叶子2\dist\捡叶子模拟器",
-    [string]$MonopolyPluginDir = "E:\OpenCode\Srelm直播底座插件开发\大富翁\dist\srelm-monopoly",
+    [string]$LeafPluginDir = "",
+    [string]$MonopolyPluginDir = "",
     [switch]$SkipInstaller
 )
 
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($LeafPluginDir)) {
+    $LeafPluginDir = Join-Path $root "plugins\srelm-leaf\dist\捡叶子模拟器"
+}
+if ([string]::IsNullOrWhiteSpace($MonopolyPluginDir)) {
+    $MonopolyPluginDir = Join-Path $root "plugins\srelm-monopoly\dist\srelm-monopoly"
+}
 $distDir = Join-Path $root "dist"
 $appFolderName = "SrelmB站玩法连接器"
 $pluginName = "Srelm锁链整蛊"
