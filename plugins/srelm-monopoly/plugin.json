@@ -1,0 +1,76 @@
+{
+  "name": "srelm-monopoly",
+  "displayName": "直播间大富翁",
+  "version": "1.0.0",
+  "pluginApiVersion": 1,
+  "eventSchemaVersion": 1,
+  "entry": {
+    "command": ["srelm-monopoly.exe"]
+  },
+  "subscribe": ["gift", "danmu"],
+  "permissions": {
+    "network": true
+  },
+  "configSchema": {
+    "type": "object",
+    "required": ["browserPort"],
+    "properties": {
+      "browserPort": {
+        "type": "string",
+        "title": "直播画面与控制台端口",
+        "x-order": 10,
+        "x-copyTitle": "OBS 透明直播画面地址",
+        "x-copyUrlTemplate": "http://127.0.0.1:{browserPort}/?mode=overlay",
+        "default": "17890",
+        "description": "本机 1024-65535 端口（修改后需重启插件）；粘贴上方地址到 OBS 浏览器来源即可显示透明棋盘",
+        "pattern": "^[0-9]{1,5}$"
+      },
+      "autoOpenControl": {
+        "type": "boolean",
+        "title": "启动插件时自动打开主播控制台",
+        "x-order": 20,
+        "default": true,
+        "description": "开启后每次启动插件会自动在默认浏览器打开主播操作窗口"
+      }
+    }
+  },
+  "configReloadCommand": "reload-config",
+  "actions": [
+    {
+      "id": "open-control-gui",
+      "label": "打开主播控制台",
+      "description": "在浏览器中打开大富翁主播控制台（配置棋盘、礼物规则、外观与摇骰子）"
+    },
+    {
+      "id": "reset-game",
+      "label": "清空当前对局进度",
+      "description": "清空所有参与玩家的位置与剩余摇骰次数，保留已配置好的棋盘与礼物规则",
+      "confirm": true
+    }
+  ],
+  "status": {
+    "fields": [
+      { "key": "controlUrl", "label": "主播控制台地址" },
+      { "key": "browserSourceUrl", "label": "OBS 透明画面地址" },
+      { "key": "tiles", "label": "棋盘格数" },
+      { "key": "players", "label": "参与玩家数" },
+      { "key": "totalRollsLeft", "label": "待摇总次数" },
+      { "key": "clients", "label": "在线页面数" },
+      { "key": "events", "label": "累计收到事件" },
+      {
+        "key": "lastEvent",
+        "label": "最近事件",
+        "values": {
+          "gift": "礼物",
+          "danmu": "弹幕",
+          "guard": "上舰",
+          "superchat": "醒目留言",
+          "-": "暂无"
+        }
+      }
+    ]
+  },
+  "lifecycle": {
+    "uninstallCleanup": []
+  }
+}

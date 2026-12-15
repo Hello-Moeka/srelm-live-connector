@@ -1,0 +1,277 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	pluginName    = "srelm-monopoly"
+	pluginVersion = "1.0.0"
+)
+
+type pluginConfig struct {
+	BrowserPort     string `json:"browserPort"`
+	AutoOpenControl *bool  `json:"autoOpenControl,omitempty"`
+}
+
+func defaultPluginConfig() pluginConfig {
+	autoOpen := true
+	return pluginConfig{
+		BrowserPort:     "17890",
+		AutoOpenControl: &autoOpen,
+	}
+}
+
+func (c pluginConfig) shouldAutoOpen() bool {
+	if c.AutoOpenControl == nil {
+		return true
+	}
+	return *c.AutoOpenControl
+}
+
+func (c pluginConfig) parsedPort() int {
+	p, err := strconv.Atoi(strings.TrimSpace(c.BrowserPort))
+	if err != nil || p < 1024 || p > 65535 {
+		return 17890
+	}
+	return p
+}
+
+func loadPluginConfig(path string) pluginConfig {
+	cfg := defaultPluginConfig()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return cfg
+	}
+	var parsed pluginConfig
+	if json.Unmarshal(raw, &parsed) != nil {
+		return cfg
+	}
+	if strings.TrimSpace(parsed.BrowserPort) != "" {
+		cfg.BrowserPort = strings.TrimSpace(parsed.BrowserPort)
+	}
+	if parsed.AutoOpenControl != nil {
+		cfg.AutoOpenControl = parsed.AutoOpenControl
+	}
+	return cfg
+}
+
+func openBrowserURL(targetURL string) {
+	if strings.TrimSpace(targetURL) == "" {
+		return
+	}
+	if os.Getenv("MONOPOLY_NO_BROWSER") == "1" {
+		return
+	}
+	if runtime.GOOS == "windows" {
+		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL).Start()
+		return
+	}
+	_ = exec.Command("xdg-open", targetURL).Start()
+}
+
+type runtimeMetrics struct {
+	mu          sync.Mutex
+	eventsCount uint64
+	lastEvent   string
+	actualPort  int
+}
+
+func (m *runtimeMetrics) RecordEvent(kind string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.eventsCount++
+	m.lastEvent = kind
+}
+
+func (m *runtimeMetrics) StatusPayload(store *stateStore, hub *sseHub) map[string]any {
+	tiles, players, totalRolls := store.StatsSnapshot()
+	clients := hub.ClientCount()
+	m.mu.Lock()
+	eventsCount := m.eventsCount
+	lastEvent := m.lastEvent
+	port := m.actualPort
+	m.mu.Unlock()
+
+	if lastEvent == "" {
+		lastEvent = "-"
+	}
+	controlURL := fmt.Sprintf("http://127.0.0.1:%d/", port)
+	overlayURL := fmt.Sprintf("http://127.0.0.1:%d/?mode=overlay", port)
+
+	return map[string]any{
+		"controlUrl":       controlURL,
+		"browserSourceUrl": overlayURL,
+		"browserPort":      strconv.Itoa(port),
+		"tiles":            tiles,
+		"players":          players,
+		"totalRollsLeft":   totalRolls,
+		"clients":          clients,
+		"events":           eventsCount,
+		"lastEvent":        lastEvent,
+	}
+}
+
+func main() {
+	dataDir := strings.TrimSpace(os.Getenv("SRELM_PLUGIN_DATA_DIR"))
+	if dataDir == "" {
+		dataDir = filepath.Join(".", "plugin-data")
+	}
+	_ = os.MkdirAll(dataDir, 0700)
+
+	configPath := filepath.Join(dataDir, "config.json")
+	cfg := loadPluginConfig(configPath)
+
+	store := newStateStore(dataDir)
+	deduper := newEventDeduper()
+	metrics := &runtimeMetrics{}
+
+	var srvRef *monopolyServer
+	pushStatus := func(msgID string) {
+		if srvRef == nil {
+			return
+		}
+		_ = emitAction(msgID, metrics.StatusPayload(store, srvRef.hub))
+	}
+
+	srvRef = newMonopolyServer(dataDir, store, func() {
+		pushStatus("")
+	})
+
+	listener, actualPort, err := srvRef.Listen(cfg.parsedPort())
+	if err != nil {
+		emitLog("error", "大富翁本地服务启动失败: "+err.Error())
+		os.Exit(1)
+	}
+	metrics.actualPort = actualPort
+
+	httpServer := &http.Server{
+		Handler:           srvRef.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	var closing atomic.Bool
+	go func() {
+		if err := httpServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) && !closing.Load() {
+			emitLog("error", "HTTP 服务异常: "+err.Error())
+		}
+	}()
+
+	if err := emitReady(pluginName, pluginVersion); err != nil {
+		os.Exit(1)
+	}
+	pushStatus("")
+	emitLog("info", fmt.Sprintf("直播间大富翁已就绪: http://127.0.0.1:%d/", actualPort))
+
+	if cfg.shouldAutoOpen() {
+		openBrowserURL(fmt.Sprintf("http://127.0.0.1:%d/", actualPort))
+	}
+
+	_ = scanIPCLines(os.Stdin, func(msg ipcMessage) error {
+		switch msg.Type {
+		case "hello":
+			return nil
+		case "ping":
+			return emitStdout(ipcMessage{Type: "pong", ID: msg.ID})
+		case "event":
+			var ev pluginEvent
+			if err := json.Unmarshal(msg.Payload, &ev); err != nil {
+				emitLog("warn", "收到无效事件包: "+err.Error())
+				return nil
+			}
+			if !deduper.Accept(ev.ID) {
+				return nil
+			}
+			metrics.RecordEvent(ev.Kind)
+			switch ev.Kind {
+			case "gift":
+				if ev.User != nil {
+					giftName, _ := ev.Data["giftName"].(string)
+					blindGiftName, _ := ev.Data["blindGiftName"].(string)
+					var qty int64 = 1
+					if qf, ok := ev.Data["quantity"].(float64); ok && qf > 0 {
+						qty = int64(qf)
+					}
+					nextState, changed, _, err := store.ApplyGiftEvent(
+						ev.User.UID,
+						ev.User.Uname,
+						ev.User.Face,
+						giftName,
+						blindGiftName,
+						qty,
+					)
+					if err != nil {
+						emitLog("warn", "处理礼物事件失败: "+err.Error())
+					} else if changed {
+						srvRef.BroadcastStateSync("srelm-base", nextState)
+					}
+				}
+			case "danmu":
+				if ev.User != nil {
+					nextState, changed, err := store.RefreshPlayerIdentity(ev.User.UID, ev.User.Uname, ev.User.Face)
+					if err == nil && changed {
+						srvRef.BroadcastStateSync("srelm-base", nextState)
+					}
+				}
+			}
+			pushStatus(msg.ID)
+		case "command":
+			var cmd pluginCommand
+			if err := json.Unmarshal(msg.Payload, &cmd); err != nil {
+				emitLog("warn", "收到无效命令: "+err.Error())
+				return nil
+			}
+			switch cmd.Cmd {
+			case "open-control-gui":
+				controlURL := fmt.Sprintf("http://127.0.0.1:%d/", actualPort)
+				openBrowserURL(controlURL)
+				emitLog("info", "已打开主播控制台: "+controlURL)
+			case "reset-game":
+				nextState, err := store.ResetProgress()
+				if err != nil {
+					emitLog("error", "重置对局失败: "+err.Error())
+				} else {
+					srvRef.BroadcastStateSync("srelm-base", nextState)
+					emitLog("info", "已清空玩家位置与剩余次数")
+				}
+			case "reload-config":
+				nextCfg := loadPluginConfig(configPath)
+				if nextCfg.parsedPort() != actualPort {
+					emitLog("warn", "浏览器源端口已修改，重启插件后生效")
+					_ = emitAction(msg.ID, map[string]any{
+						"restartRequired": true,
+						"reason":          "browserPort",
+					})
+					return nil
+				}
+				emitLog("info", "配置已重载")
+			}
+			pushStatus(msg.ID)
+		case "shutdown":
+			closing.Store(true)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = httpServer.Shutdown(ctx)
+			cancel()
+			os.Exit(0)
+		}
+		return nil
+	})
+
+	closing.Store(true)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	_ = httpServer.Shutdown(ctx)
+	cancel()
+}
