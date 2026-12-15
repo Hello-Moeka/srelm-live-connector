@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Hello-Moeka/srelm-live-connector/releases/latest"><img alt="Release v1.2.11" src="https://img.shields.io/badge/release-v1.2.11-2ec4b6?style=flat-square"></a>
+  <a href="https://github.com/Hello-Moeka/srelm-live-connector/releases/latest"><img alt="Release v1.2.12" src="https://img.shields.io/badge/release-v1.2.12-2ec4b6?style=flat-square"></a>
   <a href="LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-2ec4b6?style=flat-square"></a>
   <img alt="Go 1.26.5" src="https://img.shields.io/badge/Go-1.26.5-00ADD8?style=flat-square&logo=go&logoColor=white">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows11&logoColor=white">
@@ -48,8 +48,8 @@
 | 发布产物 | 适合场景 | 内容 |
 | --- | --- | --- |
 | `Setup` | 桌面一键安装与覆盖升级 | 安装向导，可选预装 `Srelm锁链整蛊 v1.1.7`、`直播间大富翁 v1.0.0`、`捡叶子模拟器 v1.0` |
-| `bundle` | 绿色便携、开箱即用 | 底座 `v1.2.11` + 上述三个官方插件全部预装启用 |
-| `base` | 只使用底座或自研插件 | 底座 `v1.2.11`，不含官方插件 |
+| `bundle` | 绿色便携、开箱即用 | 底座 `v1.2.12` + 上述三个官方插件全部预装启用 |
+| `base` | 只使用底座或自研插件 | 底座 `v1.2.12`，不含官方插件 |
 | `plugin` | 已有底座，单独安装或更新 | 分别对应三个官方插件的独立 ZIP 包 |
 
 压缩包解压后请保留完整目录。程序是便携模式，配置、登录会话和插件数据都会保存在主程序所在目录。运行日志当前只保存在本次进程内，退出程序后不会保留。
@@ -152,7 +152,7 @@
 powershell -ExecutionPolicy Bypass -File scripts/test-all.ps1
 
 # 一键构建底座、三个官方插件并打包全套发布包与安装程序
-powershell -ExecutionPolicy Bypass -File scripts/build-all.ps1 -Version 1.2.11 -Package
+powershell -ExecutionPolicy Bypass -File scripts/build-all.ps1 -Version 1.2.12 -Package
 ```
 
 也可按组件分别执行：
@@ -166,22 +166,22 @@ npm ci
 npm run build
 Set-Location ../../..
 
-powershell -ExecutionPolicy Bypass -File scripts/build-app.ps1 -Version 1.2.11
+powershell -ExecutionPolicy Bypass -File scripts/build-app.ps1 -Version 1.2.12
 powershell -ExecutionPolicy Bypass -File scripts/build-plugin.ps1
 powershell -ExecutionPolicy Bypass -File plugins/srelm-monopoly/scripts/build-plugin.ps1
 powershell -ExecutionPolicy Bypass -File plugins/srelm-leaf/scripts/build.ps1
-powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1 -Version 1.2.11
+powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1 -Version 1.2.12
 ```
 
 `package-release.ps1` 会校验版本、ZIP 根目录、必要文件与敏感运行数据，并生成以下发布产物：
 
 ```text
-dist/srelm-live-connector-v1.2.11-base.zip
-dist/srelm-live-connector-v1.2.11-bundle.zip
+dist/srelm-live-connector-v1.2.12-base.zip
+dist/srelm-live-connector-v1.2.12-bundle.zip
 dist/srelm-chain-prank-v1.1.7-plugin.zip
 dist/srelm-monopoly-v1.0.0-plugin.zip
 dist/srelm-leaf-simulator-v1.0-plugin.zip
-dist/SrelmB站玩法连接器-Setup-v1.2.11.exe
+dist/SrelmB站玩法连接器-Setup-v1.2.12.exe
 dist/SHA256SUMS.txt
 ```
 

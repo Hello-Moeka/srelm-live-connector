@@ -21,7 +21,7 @@ import (
 
 const (
 	appName          = "SrelmB站玩法连接器"
-	appVersion       = "1.2.11"
+	appVersion       = "1.2.12"
 	pluginAPIVersion = plugin.CurrentPluginAPIVersion
 	maxLogRows       = 500
 )

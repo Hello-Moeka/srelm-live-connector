@@ -184,6 +184,7 @@ export function computeBubblePlacement(
 
 interface OnboardingTourProps {
   open: boolean
+  tourKey?: string
   steps: TourStep[]
   badgeLabel?: string
   ariaLabel?: string
@@ -193,6 +194,7 @@ interface OnboardingTourProps {
 
 export function OnboardingTour({
   open,
+  tourKey,
   steps,
   badgeLabel = '新手引导',
   ariaLabel = '首次使用引导',
@@ -212,19 +214,25 @@ export function OnboardingTour({
   const totalSteps = steps.length
   const safeIdx = totalSteps > 0 ? Math.min(stepIdx, totalSteps - 1) : 0
   const step = steps[safeIdx]
+  const stepRef = useRef(step)
+  stepRef.current = step
+  const stepId = step?.id ?? ''
+  const stepTargetId = step?.targetId ?? ''
+  const stepPage = step?.page
+  const stepTab = step?.tab
 
   useEffect(() => {
     if (open) {
       setStepIdx(0)
     }
-  }, [open, steps])
+  }, [open, tourKey])
 
   const measureTarget = useCallback(() => {
-    if (!open || !step) {
+    if (!open || !stepTargetId) {
       setTargetRect(null)
       return
     }
-    const el = document.querySelector<HTMLElement>(`[data-tour-id="${step.targetId}"]`)
+    const el = document.querySelector<HTMLElement>(`[data-tour-id="${stepTargetId}"]`)
     if (!el) {
       setTargetRect(null)
       return
@@ -245,15 +253,17 @@ export function OnboardingTour({
       width: Math.max(24, right - left),
       height: Math.max(24, bottom - top),
     })
-  }, [open, step])
+  }, [open, stepTargetId])
 
   useEffect(() => {
-    if (!open || !step) return
-    onActivateStepRef.current?.(step)
+    if (!open || !stepId || !stepTargetId) return
+    if (stepRef.current) {
+      onActivateStepRef.current?.(stepRef.current)
+    }
 
     let scrolled = false
     const scrollAndMeasure = () => {
-      const el = document.querySelector<HTMLElement>(`[data-tour-id="${step.targetId}"]`)
+      const el = document.querySelector<HTMLElement>(`[data-tour-id="${stepTargetId}"]`)
       if (el && !scrolled) {
         scrolled = true
         el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' })
@@ -262,7 +272,7 @@ export function OnboardingTour({
     }
 
     const rafId = window.requestAnimationFrame(scrollAndMeasure)
-    const timer1 = window.setTimeout(measureTarget, 140)
+    const timer1 = window.setTimeout(scrollAndMeasure, 140)
     const timer2 = window.setTimeout(measureTarget, 340)
 
     return () => {
@@ -270,7 +280,7 @@ export function OnboardingTour({
       window.clearTimeout(timer1)
       window.clearTimeout(timer2)
     }
-  }, [open, step, measureTarget])
+  }, [open, stepId, stepTargetId, stepPage, stepTab, measureTarget])
 
   useLayoutEffect(() => {
     if (!open) return
@@ -278,7 +288,9 @@ export function OnboardingTour({
     window.addEventListener('resize', onReflow)
     window.addEventListener('scroll', onReflow, true)
     let observer: ResizeObserver | null = null
-    const el = step ? document.querySelector<HTMLElement>(`[data-tour-id="${step.targetId}"]`) : null
+    const el = stepTargetId
+      ? document.querySelector<HTMLElement>(`[data-tour-id="${stepTargetId}"]`)
+      : null
     if (el && typeof ResizeObserver !== 'undefined') {
       observer = new ResizeObserver(onReflow)
       observer.observe(el)
@@ -288,7 +300,7 @@ export function OnboardingTour({
       window.removeEventListener('scroll', onReflow, true)
       observer?.disconnect()
     }
-  }, [open, step, measureTarget])
+  }, [open, stepTargetId, measureTarget])
 
   useLayoutEffect(() => {
     if (!open || !bubbleRef.current) return

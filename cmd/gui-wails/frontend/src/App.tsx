@@ -2,6 +2,7 @@ import {
   FormEvent,
   KeyboardEvent as ReactKeyboardEvent,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -603,7 +604,10 @@ export default function App() {
     setBaseTourOpen(true)
   }
 
-  const pluginTourSteps = toPluginTourSteps(detail?.onboarding)
+  const pluginTourSteps = useMemo(
+    () => toPluginTourSteps(detail?.onboarding),
+    [detail?.onboarding],
+  )
 
   const confirmInputText = confirmRequest?.input?.value.trim() ?? ''
   const confirmInputNumber = Number(confirmInputText)
@@ -1480,6 +1484,7 @@ export default function App() {
 
       <OnboardingTour
         open={baseTourOpen}
+        tourKey="base"
         steps={BASE_ONBOARDING_STEPS}
         badgeLabel="底座新手引导"
         ariaLabel="Srelm 直播底座使用引导"
@@ -1496,6 +1501,7 @@ export default function App() {
 
       <OnboardingTour
         open={pluginTourOpen && Boolean(detail) && pluginTourSteps.length > 0}
+        tourKey={detail?.plugin.name || 'plugin'}
         steps={pluginTourSteps}
         badgeLabel={detail?.onboarding?.badge || `${detail?.plugin.displayName || '插件'}引导`}
         ariaLabel={detail?.onboarding?.title || '插件新手引导'}

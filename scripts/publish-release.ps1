@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = "1.2.11",
+    [string]$Version = "1.2.12",
     [switch]$OnlyBase,
     [string]$OnlyPlugin = "",
     [string]$BaseChangelog = "常规功能优化与稳定性修复",

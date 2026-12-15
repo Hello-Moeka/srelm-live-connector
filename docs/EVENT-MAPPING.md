@@ -1,6 +1,6 @@
 # Srelm 事件契约与 B 站映射表
 
-本文档对应插件事件 `schemaVersion: 1`（底座 `v1.2.10`）。底座只向插件发送执行玩法所需的归一化字段，并在 v1.2.9 起向后兼容地支持可选 `user.face` 头像 URL 透传（不发送 Cookie、认证 token、二维码凭证或完整原始 WebSocket 包）。
+本文档对应插件事件 `schemaVersion: 1`（底座 `v1.2.12`）。底座只向插件发送执行玩法所需的归一化字段，并在 v1.2.9 起向后兼容地支持可选 `user.face` 头像 URL 透传（不发送 Cookie、认证 token、二维码凭证或完整原始 WebSocket 包）。
 
 ## 信封
 

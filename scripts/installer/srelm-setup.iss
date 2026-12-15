@@ -2,7 +2,7 @@
 ; 默认打包底座 + 全部 3 个内置插件，并在覆盖升级时严格保留用户登录态、配置与插件数据。
 
 #ifndef AppVersion
-  #define AppVersion "1.2.11"
+  #define AppVersion "1.2.12"
 #endif
 #ifndef ChainPluginVersion
   #define ChainPluginVersion "1.1.7"

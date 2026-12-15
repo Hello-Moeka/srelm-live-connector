@@ -719,7 +719,7 @@ func (r *Running) readProtocol(stdout io.Reader, ready chan<- error) {
 	hello := ipc.Message{
 		Type:    "hello",
 		ID:      "hello-1",
-		Payload: ipc.MustPayload(map[string]any{"base": "1.2.11", "protocol": 1}),
+		Payload: ipc.MustPayload(map[string]any{"base": "1.2.12", "protocol": 1}),
 	}
 	helloTimeout := r.snapshotOpts().WriteTimeout
 	if helloTimeout <= 0 {
