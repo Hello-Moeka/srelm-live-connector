@@ -1,28 +1,12 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": null,
-  "phases": [
-    {
-      "number": "1",
-      "name": "能力底座",
-      "status": "complete"
-    },
-    {
-      "number": "2",
-      "name": "锁链插件",
-      "status": "complete"
-    },
-    {
-      "number": "3",
-      "name": "真实直播接入与联调",
-      "status": "complete"
-    }
-  ],
+  "milestone": "v2.0",
+  "phases": [],
   "next": {
-    "command": "$gsd-progress",
-    "label": "Show progress",
-    "reason": "Unsure of state — showing progress"
+    "command": "$gsd-discuss-phase",
+    "label": "Discuss the first phase",
+    "reason": "Project initialized — plan your first phase"
   },
-  "updated_at": "2026-11-03T19:07:10.775Z"
+  "updated_at": "2026-12-16T20:13:12.208Z"
 }
