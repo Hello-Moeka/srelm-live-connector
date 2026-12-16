@@ -2,6 +2,7 @@
     [string]$Version = "1.2.14",
     [string]$LeafPluginDir = "",
     [string]$MonopolyPluginDir = "",
+    [string]$CopybookPluginDir = "",
     [string]$ISCCPath = ""
 )
 
@@ -14,11 +15,15 @@ if ([string]::IsNullOrWhiteSpace($LeafPluginDir)) {
 if ([string]::IsNullOrWhiteSpace($MonopolyPluginDir)) {
     $MonopolyPluginDir = Join-Path $root "plugins\srelm-monopoly\dist\srelm-monopoly"
 }
+if ([string]::IsNullOrWhiteSpace($CopybookPluginDir)) {
+    $CopybookPluginDir = Join-Path $root "plugins\srelm-copybook\dist\srelm-copybook"
+}
 $distDir = Join-Path $root "dist"
 $appFolderName = "SrelmB站玩法连接器"
 $pluginName = "Srelm锁链整蛊"
 $leafPluginName = "捡叶子模拟器"
 $monopolyPluginName = "srelm-monopoly"
+$copybookPluginName = "srelm-copybook"
 
 $guiExe = Join-Path $root "cmd\gui-wails\build\bin\$appFolderName.exe"
 $pluginSourceDir = Join-Path $root "plugins\srelm-chain"
@@ -28,6 +33,8 @@ $leafManifestPath = Join-Path $LeafPluginDir "plugin.json"
 $leafExe = Join-Path $LeafPluginDir "$leafPluginName.exe"
 $monopolyManifestPath = Join-Path $MonopolyPluginDir "plugin.json"
 $monopolyExe = Join-Path $MonopolyPluginDir "$monopolyPluginName.exe"
+$copybookManifestPath = Join-Path $CopybookPluginDir "plugin.json"
+$copybookExe = Join-Path $CopybookPluginDir "$copybookPluginName.exe"
 
 $licensePath = Join-Path $root "LICENSE"
 $readmePath = Join-Path $root "README.md"
@@ -105,6 +112,7 @@ function Write-AppConfig {
             $pluginName = $true
             $leafPluginName = $true
             $monopolyPluginName = $true
+            $copybookPluginName = $true
         }
         live = [ordered]@{
             enabled = $false
@@ -159,6 +167,8 @@ $leafManifest = Read-CheckedManifest -ManifestPath $leafManifestPath -ExpectedNa
 $leafVersion = [string]$leafManifest.version
 $monopolyManifest = Read-CheckedManifest -ManifestPath $monopolyManifestPath -ExpectedName $monopolyPluginName
 $monopolyVersion = [string]$monopolyManifest.version
+$copybookManifest = Read-CheckedManifest -ManifestPath $copybookManifestPath -ExpectedName $copybookPluginName
+$copybookVersion = [string]$copybookManifest.version
 
 $wailsConfigPath = Join-Path $root "cmd\gui-wails\wails.json"
 $appSourcePath = Join-Path $root "cmd\gui-wails\app.go"
@@ -183,7 +193,7 @@ if ($matchedBaseVersion -ne $Version) {
     throw "插件握手版本 $found 与打包版本 $Version 不一致"
 }
 
-foreach ($required in @($guiExe, $pluginExe, $leafExe, $monopolyExe, $licensePath, $readmePath, $fontLicensePath, $embeddedFontLicensePath, $iconPath, $issPath, $islPath)) {
+foreach ($required in @($guiExe, $pluginExe, $leafExe, $monopolyExe, $copybookExe, $licensePath, $readmePath, $fontLicensePath, $embeddedFontLicensePath, $iconPath, $issPath, $islPath)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "缺少安装程序构建所需文件：$required"
     }
@@ -255,12 +265,14 @@ try {
     Copy-PluginFiles -Destination (Join-Path $stagingDir "plugins\$pluginName")
     Copy-GenericPluginFiles -SourceDir $LeafPluginDir -Destination (Join-Path $stagingDir "plugins\$leafPluginName")
     Copy-GenericPluginFiles -SourceDir $MonopolyPluginDir -Destination (Join-Path $stagingDir "plugins\$monopolyPluginName")
+    Copy-GenericPluginFiles -SourceDir $CopybookPluginDir -Destination (Join-Path $stagingDir "plugins\$copybookPluginName")
 
     $isccArgs = @(
         "/DAppVersion=$Version",
         "/DChainPluginVersion=$pluginVersion",
         "/DLeafPluginVersion=$leafVersion",
         "/DMonopolyPluginVersion=$monopolyVersion",
+        "/DCopybookPluginVersion=$copybookVersion",
         "/DStageDir=$stagingFull",
         "/DOutputDir=$distRoot",
         "/DIconFile=$iconPath",

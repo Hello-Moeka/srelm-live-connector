@@ -2,6 +2,7 @@
     [string]$Version = "1.2.14",
     [string]$LeafPluginDir = "",
     [string]$MonopolyPluginDir = "",
+    [string]$CopybookPluginDir = "",
     [switch]$SkipInstaller
 )
 
@@ -14,11 +15,15 @@ if ([string]::IsNullOrWhiteSpace($LeafPluginDir)) {
 if ([string]::IsNullOrWhiteSpace($MonopolyPluginDir)) {
     $MonopolyPluginDir = Join-Path $root "plugins\srelm-monopoly\dist\srelm-monopoly"
 }
+if ([string]::IsNullOrWhiteSpace($CopybookPluginDir)) {
+    $CopybookPluginDir = Join-Path $root "plugins\srelm-copybook\dist\srelm-copybook"
+}
 $distDir = Join-Path $root "dist"
 $appFolderName = "SrelmB站玩法连接器"
 $pluginName = "Srelm锁链整蛊"
 $leafPluginName = "捡叶子模拟器"
 $monopolyPluginName = "srelm-monopoly"
+$copybookPluginName = "srelm-copybook"
 $guiExe = Join-Path $root "cmd\gui-wails\build\bin\$appFolderName.exe"
 $pluginSourceDir = Join-Path $root "plugins\srelm-chain"
 $pluginExe = Join-Path $pluginSourceDir "$pluginName.exe"
@@ -27,6 +32,8 @@ $leafManifestPath = Join-Path $LeafPluginDir "plugin.json"
 $leafExe = Join-Path $LeafPluginDir "$leafPluginName.exe"
 $monopolyManifestPath = Join-Path $MonopolyPluginDir "plugin.json"
 $monopolyExe = Join-Path $MonopolyPluginDir "$monopolyPluginName.exe"
+$copybookManifestPath = Join-Path $CopybookPluginDir "plugin.json"
+$copybookExe = Join-Path $CopybookPluginDir "$copybookPluginName.exe"
 $licensePath = Join-Path $root "LICENSE"
 $readmePath = Join-Path $root "README.md"
 $readmeAssetsDir = Join-Path $root "assets\readme"
@@ -59,6 +66,8 @@ $leafManifest = Read-CheckedManifest -ManifestPath $leafManifestPath -ExpectedNa
 $leafVersion = [string]$leafManifest.version
 $monopolyManifest = Read-CheckedManifest -ManifestPath $monopolyManifestPath -ExpectedName $monopolyPluginName
 $monopolyVersion = [string]$monopolyManifest.version
+$copybookManifest = Read-CheckedManifest -ManifestPath $copybookManifestPath -ExpectedName $copybookPluginName
+$copybookVersion = [string]$copybookManifest.version
 
 $wailsConfigPath = Join-Path $root "cmd\gui-wails\wails.json"
 $appSourcePath = Join-Path $root "cmd\gui-wails\app.go"
@@ -85,7 +94,7 @@ if ($matchedBaseVersion -ne $Version) {
     throw "插件握手版本 $found 与打包版本 $Version 不一致"
 }
 
-foreach ($required in @($guiExe, $pluginExe, $leafExe, $monopolyExe, $licensePath, $readmePath, $fontLicensePath, $embeddedFontLicensePath)) {
+foreach ($required in @($guiExe, $pluginExe, $leafExe, $monopolyExe, $copybookExe, $licensePath, $readmePath, $fontLicensePath, $embeddedFontLicensePath)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "缺少发布所需文件：$required"
     }
@@ -117,19 +126,21 @@ $baseZipName = "srelm-live-connector-v$Version-base.zip"
 $pluginZipName = "srelm-chain-prank-v$pluginVersion-plugin.zip"
 $leafZipName = "srelm-leaf-simulator-v$leafVersion-plugin.zip"
 $monopolyZipName = "srelm-monopoly-v$monopolyVersion-plugin.zip"
+$copybookZipName = "srelm-copybook-v$copybookVersion-plugin.zip"
 $bundleZipName = "srelm-live-connector-v$Version-bundle.zip"
 $installerExeName = "$appFolderName-Setup-v$Version.exe"
 $baseZipPath = Join-Path $distDir $baseZipName
 $pluginZipPath = Join-Path $distDir $pluginZipName
 $leafZipPath = Join-Path $distDir $leafZipName
 $monopolyZipPath = Join-Path $distDir $monopolyZipName
+$copybookZipPath = Join-Path $distDir $copybookZipName
 $bundleZipPath = Join-Path $distDir $bundleZipName
 $installerExePath = Join-Path $distDir $installerExeName
 $checksumPath = Join-Path $distDir "SHA256SUMS.txt"
 
 New-Item -ItemType Directory -Path $distDir -Force | Out-Null
 $distRoot = [System.IO.Path]::GetFullPath($distDir).TrimEnd("\", "/")
-$allTargets = @($baseZipPath, $pluginZipPath, $leafZipPath, $monopolyZipPath, $bundleZipPath, $checksumPath)
+$allTargets = @($baseZipPath, $pluginZipPath, $leafZipPath, $monopolyZipPath, $copybookZipPath, $bundleZipPath, $checksumPath)
 if (-not $SkipInstaller) {
     $allTargets += $installerExePath
 }
@@ -184,6 +195,7 @@ function Write-AppConfig {
         $config.enabled[$pluginName] = $true
         $config.enabled[$leafPluginName] = $true
         $config.enabled[$monopolyPluginName] = $true
+        $config.enabled[$copybookPluginName] = $true
     }
     $configJson = (($config | ConvertTo-Json -Depth 4) + "`n")
     Write-Utf8NoBom -Path $Path -Text $configJson
@@ -313,11 +325,13 @@ try {
     $pluginStageRoot = Join-Path $stagingRoot "plugin"
     $leafStageRoot = Join-Path $stagingRoot "leaf"
     $monopolyStageRoot = Join-Path $stagingRoot "monopoly"
+    $copybookStageRoot = Join-Path $stagingRoot "copybook"
     $bundleStageRoot = Join-Path $stagingRoot "bundle"
     $baseAppDir = Join-Path $baseStageRoot $appFolderName
     $pluginDir = Join-Path $pluginStageRoot $pluginName
     $leafDir = Join-Path $leafStageRoot $leafPluginName
     $monopolyDir = Join-Path $monopolyStageRoot $monopolyPluginName
+    $copybookDir = Join-Path $copybookStageRoot $copybookPluginName
     $bundleAppDir = Join-Path $bundleStageRoot $appFolderName
 
     New-Item -ItemType Directory -Path $baseAppDir -Force | Out-Null
@@ -336,6 +350,7 @@ try {
     Copy-PluginFiles -Destination $pluginDir
     Copy-GenericPluginFiles -SourceDir $LeafPluginDir -Destination $leafDir
     Copy-GenericPluginFiles -SourceDir $MonopolyPluginDir -Destination $monopolyDir
+    Copy-GenericPluginFiles -SourceDir $CopybookPluginDir -Destination $copybookDir
 
     New-Item -ItemType Directory -Path $bundleAppDir -Force | Out-Null
     Copy-Item -LiteralPath $guiExe -Destination (Join-Path $bundleAppDir "$appFolderName.exe")
@@ -344,24 +359,28 @@ try {
     Copy-PluginFiles -Destination (Join-Path $bundleAppDir "plugins\$pluginName")
     Copy-GenericPluginFiles -SourceDir $LeafPluginDir -Destination (Join-Path $bundleAppDir "plugins\$leafPluginName")
     Copy-GenericPluginFiles -SourceDir $MonopolyPluginDir -Destination (Join-Path $bundleAppDir "plugins\$monopolyPluginName")
+    Copy-GenericPluginFiles -SourceDir $CopybookPluginDir -Destination (Join-Path $bundleAppDir "plugins\$copybookPluginName")
 
     New-ReleaseZip -SourceParent $baseStageRoot -Destination $baseZipPath
     New-ReleaseZip -SourceParent $pluginStageRoot -Destination $pluginZipPath
     New-ReleaseZip -SourceParent $leafStageRoot -Destination $leafZipPath
     New-ReleaseZip -SourceParent $monopolyStageRoot -Destination $monopolyZipPath
+    New-ReleaseZip -SourceParent $copybookStageRoot -Destination $copybookZipPath
     New-ReleaseZip -SourceParent $bundleStageRoot -Destination $bundleZipPath
 
     $appRoot = "$appFolderName/"
     $pluginRoot = "$pluginName/"
     $leafRoot = "$leafPluginName/"
     $monopolyRoot = "$monopolyPluginName/"
+    $copybookRoot = "$copybookPluginName/"
     $bundledPluginRoot = "${appRoot}plugins/$pluginName/"
     $bundledLeafRoot = "${appRoot}plugins/$leafPluginName/"
     $bundledMonopolyRoot = "${appRoot}plugins/$monopolyPluginName/"
+    $bundledCopybookRoot = "${appRoot}plugins/$copybookPluginName/"
     Assert-ReleaseZip `
         -Path $baseZipPath `
         -RequiredEntries @("${appRoot}$appFolderName.exe", "${appRoot}config.json", "${appRoot}README.md", "${appRoot}LICENSE", "${appRoot}OFL.txt", "${appRoot}docs/BASE-ARCHITECTURE.md") `
-        -ForbiddenEntries @("${bundledPluginRoot}plugin.json", "${bundledLeafRoot}plugin.json", "${bundledMonopolyRoot}plugin.json", "${appRoot}session.dat")
+        -ForbiddenEntries @("${bundledPluginRoot}plugin.json", "${bundledLeafRoot}plugin.json", "${bundledMonopolyRoot}plugin.json", "${bundledCopybookRoot}plugin.json", "${appRoot}session.dat")
     Assert-ReleaseZip `
         -Path $pluginZipPath `
         -RequiredEntries @("${pluginRoot}plugin.json", "${pluginRoot}onboarding.json", "${pluginRoot}$pluginName.exe", "${pluginRoot}README.md", "${pluginRoot}LICENSE") `
@@ -374,6 +393,10 @@ try {
         -Path $monopolyZipPath `
         -RequiredEntries @("${monopolyRoot}plugin.json", "${monopolyRoot}onboarding.json", "${monopolyRoot}$monopolyPluginName.exe") `
         -ForbiddenEntries @("${monopolyRoot}session.dat", "${monopolyRoot}rules.json")
+    Assert-ReleaseZip `
+        -Path $copybookZipPath `
+        -RequiredEntries @("${copybookRoot}plugin.json", "${copybookRoot}onboarding.json", "${copybookRoot}$copybookPluginName.exe") `
+        -ForbiddenEntries @("${copybookRoot}session.dat", "${copybookRoot}rules.json")
     Assert-ReleaseZip `
         -Path $bundleZipPath `
         -RequiredEntries @(
@@ -388,16 +411,20 @@ try {
             "${bundledLeafRoot}$leafPluginName.exe",
             "${bundledMonopolyRoot}plugin.json",
             "${bundledMonopolyRoot}onboarding.json",
-            "${bundledMonopolyRoot}$monopolyPluginName.exe"
+            "${bundledMonopolyRoot}$monopolyPluginName.exe",
+            "${bundledCopybookRoot}plugin.json",
+            "${bundledCopybookRoot}onboarding.json",
+            "${bundledCopybookRoot}$copybookPluginName.exe"
         ) `
         -ForbiddenEntries @("${appRoot}session.dat", "${appRoot}rules.json")
 
-    $checksumFiles = @($baseZipPath, $pluginZipPath, $leafZipPath, $monopolyZipPath, $bundleZipPath)
+    $checksumFiles = @($baseZipPath, $pluginZipPath, $leafZipPath, $monopolyZipPath, $copybookZipPath, $bundleZipPath)
     if (-not $SkipInstaller) {
         & (Join-Path $PSScriptRoot "build-installer.ps1") `
             -Version $Version `
             -LeafPluginDir $LeafPluginDir `
-            -MonopolyPluginDir $MonopolyPluginDir
+            -MonopolyPluginDir $MonopolyPluginDir `
+            -CopybookPluginDir $CopybookPluginDir
         if ($LASTEXITCODE -ne 0) {
             throw "构建安装程序失败，退出码：$LASTEXITCODE"
         }
@@ -427,6 +454,7 @@ Write-Output "BASE_ZIP=$baseZipPath"
 Write-Output "PLUGIN_ZIP=$pluginZipPath"
 Write-Output "LEAF_ZIP=$leafZipPath"
 Write-Output "MONOPOLY_ZIP=$monopolyZipPath"
+Write-Output "COPYBOOK_ZIP=$copybookZipPath"
 Write-Output "BUNDLE_ZIP=$bundleZipPath"
 if (-not $SkipInstaller) {
     Write-Output "INSTALLER_EXE=$installerExePath"

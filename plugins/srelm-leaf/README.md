@@ -1,46 +1,71 @@
 # 捡叶子模拟器 (`捡叶子模拟器`)
 
-`捡叶子模拟器` 是基于 REA 规格复刻的 Srelm 直播底座互动插件，将直播间的礼物、上舰与醒目留言（SC）实时转化为游戏内叶片掉落、25 节点技能树升级、特殊叶连锁与自定义礼物图鉴掉落，并通过本地浏览器源与 OBS 呈现。
+`捡叶子模拟器` 是面向 `SrelmB站玩法连接器` 的交互式挂机掉落玩法插件（规格详情见 [REA_SPEC.md](./docs/REA_SPEC.md)），将直播间的礼物、上舰与醒目留言（SC）实时转化为游戏内叶片掉落、4 类特殊叶连锁、25 节点技能树升级、扎袋 QTE 结算与自定义礼物图鉴掉落，并通过本地浏览器源与 OBS 呈现。
 
-当前版本：`v1.0.2`
+当前版本：`v1.0.6` · 稳定 ID (`name`)：`捡叶子模拟器`
+
+---
 
 ## 运行与兼容要求
 
-- 运行平台：Windows 10/11 x64
-- 契约基线：`pluginApiVersion: 1`、`eventSchemaVersion: 1`（未额外声明 `minBaseVersion`，兼容同契约版本的所有底座；配合底座 `v1.2.10+` 可显示详情页 4 步引导）
-- 订阅事件：`gift`、`guard`、`superchat`
-- 权限声明：`network`
+| 项目 | 要求 / 基线 |
+| --- | --- |
+| 运行平台 | Windows 10 / 11 x64 |
+| 契约基线 | `pluginApiVersion: 1` · `eventSchemaVersion: 1`（未声明 `minBaseVersion`，兼容同契约版本全部底座；搭配底座 `v1.2.10+` 展示 4 步新手引导） |
+| 订阅事件 | `gift`、`guard`、`superchat` |
+| 权限声明 | `network` |
+| 技术栈 | Go `1.26`（`plugins/srelm-leaf/go.mod`） + Vue `3.5` / PixiJS `8.9` / `break_eternity.js` / TypeScript `5.8` / Vite `6.2`（内嵌 `embed.FS` 单文件交付） |
 
-## 安装与在线热更新
+---
+
+## 安装与访问入口
 
 - **在线安装 / 热更新**：在底座「插件」页直接点击「在线安装」或「热更新」。
-- **离线导入 / 覆盖更新**：在底座「插件」页导入或更新 `srelm-leaf-simulator-v1.0.2-plugin.zip`。
-- **常用页面地址**（默认端口 `17882`，端口冲突时自动顺延并上报 `browserSourceUrl`）：
-  - OBS 浏览器源：`http://127.0.0.1:<端口>/`（可在插件详情页点击「复制 OBS 地址」）
-  - 浏览器调试模式：`http://127.0.0.1:<端口>/?debug=1`（可在详情页点击「复制调试地址」）
-  - 跳过游戏内新手教程：`http://127.0.0.1:<端口>/?tutorial=off`
-- **可靠性说明**：`/api/events` 支持 SSE `id: <seq>` 与 5 分钟 / 256 条环形缓冲及 `Last-Event-ID` 补发，OBS 刷新或短时重连不漏礼物；`plugin` 模式下自动关闭 `POST /api/debug/event`。
+- **离线导入 / 覆盖更新**：在底座「插件」页导入或更新统一发布包 `srelm-leaf-simulator-v1.0.6-plugin.zip`（独立脚本产物为 `捡叶子模拟器_v1.0.6.zip`）。
+- **常用页面地址**（默认端口 `17882`，仅监听 `127.0.0.1`）：
+  - **OBS 浏览器源**：`http://127.0.0.1:<端口>/`（可在底座详情页点击「复制 OBS 地址」）；
+  - **浏览器调试模式**：`http://127.0.0.1:<端口>/?debug=1`（可在详情页点击「复制调试地址」）；
+  - **跳过游戏内新手教程**：`http://127.0.0.1:<端口>/?tutorial=off`。
 
-## 配置项与运行数据目录
+> 端口被本机其他进程占用时，插件会自动向上顺延可用端口，并将实际端口原子回写至 `SRELM_PLUGIN_DATA_DIR/config.json`，同时在状态栏上报最新 `browserSourceUrl`。
 
-- 配置项（`configSchema`）：
-  - `browserPort`：本地浏览器源端口（默认 `17882`，支持 `1024-65535`，修改保存后重启插件生效）。
-- 运行时数据目录（`SRELM_PLUGIN_DATA_DIR`，即 `plugin-data/捡叶子模拟器/`）：
-  - `config.json`：插件端口配置。
-  - `game-state.json`：游戏进度存档、音频/白名单/着色器设置及自定义掉落规则元数据（启动时自动兼容迁移旧版浏览器 `localStorage` 数据，改端口或切换 OBS 不丢档）。
-  - `drops/`：自定义礼物掉落图片资源（启动时自动同步与缓存迁移）。
+---
+
+## 核心特性与近期优化（至 `v1.0.6`）
+
+- **高频掉落与视觉表现（v1.0.6）**：25 节点技能树、普通/金叶/带电/爆炸 4 类树叶与连锁效果；采用特殊叶合批渲染与快照缓存优化后端与渲染管线。
+- **高可靠 SSE 事件补发与防重生（v1.0.5）**：`/api/events` 支持 SSE `id: <seq>` 与 `5 分钟 / 256 条` 环形缓冲及 `Last-Event-ID` 断线补发，OBS 刷新或短时重连不漏礼物；`v1.0.5` 修复状态同步时已结算满袋重新生成的问题；`plugin` 运行模式下自动禁用 `POST /api/debug/event`。
+- **宿主集成与引导**：
+  - 配置项：`browserPort`（默认 `17882`，支持 `1024-65535`）；
+  - 快捷操作：**复制 OBS 地址（`copy-obs-url`）**、**复制调试地址（`copy-debug-url`）**；
+  - 状态看板：展示事件数、页面连接、游戏实例（已连接/等待页面）、最近事件、丢弃数、本机端口与浏览器源地址（内部采用 200ms Leading+Trailing 节流上报）；
+  - 内置 4 步聚光灯新手引导（`onboarding.json`）。
+
+---
+
+## 数据目录与持久化机制
+
+运行时数据全部写入 `SRELM_PLUGIN_DATA_DIR`（`plugin-data/捡叶子模拟器/`）：
+
+| 文件 / 目录 | 作用与健壮性保障 |
+| --- | --- |
+| `config.json` | 浏览器源端口配置（端口顺延时自动原子回写，保留其余字段） |
+| `game-state.json` | 游戏进度存档、音频/白名单/着色器设置及自定义掉落规则元数据（启动时自动兼容迁移旧版浏览器 `localStorage` 数据，改端口或切换 OBS 不丢档） |
+| `drops/` | 自定义礼物掉落图片资源（启动时自动同步与缓存迁移） |
+
+---
 
 ## 本地开发、测试与构建
 
 ```powershell
-# 1. 前端检查、单测与构建
+# 1. 前端类型检查、Vitest 单元测试与构建（在 plugins\srelm-leaf\web 目录）
 Set-Location plugins\srelm-leaf\web
 npm ci
 npm run typecheck
 npm test
 npm run build
 
-# 2. Go 后端测试与静态检查
+# 2. Go 后端测试与静态检查（在 plugins\srelm-leaf 目录）
 Set-Location ..
 go test -count=1 ./...
 go vet ./...
@@ -48,9 +73,16 @@ go vet ./...
 # 3. 独立调试运行（不连接底座，可选指定数据目录）
 go run ./cmd/srelm-leaf2 --standalone --port 17882 --data-dir .\local-data
 
-# 4. 一键构建前端、Go 单文件与插件 ZIP
+# 4. 在仓库根目录一键构建前端、Go 单文件与独立插件 ZIP
 Set-Location ..\..
-powershell -ExecutionPolicy Bypass -File plugins\srelm-leaf\scripts\build.ps1
+powershell -ExecutionPolicy Bypass -File .\plugins\srelm-leaf\scripts\build.ps1
 ```
 
-产物输出至 `plugins/srelm-leaf/dist/捡叶子模拟器/` 与 `plugins/srelm-leaf/dist/捡叶子模拟器_v1.0.2.zip`。
+独立构建产物输出至 `plugins\srelm-leaf\dist\捡叶子模拟器\` 与 `plugins\srelm-leaf\dist\捡叶子模拟器_v1.0.6.zip`，并已纳入仓库根 `.\scripts\test-all.ps1`、`.\scripts\build-all.ps1` 与 `.\scripts\package-release.ps1`（生成统一发布包 `dist\srelm-leaf-simulator-v1.0.6-plugin.zip`）。
+
+---
+
+## 许可证与相关文档
+
+- 许可证：遵循仓库根目录 [`LICENSE`](../../LICENSE)（`AGPL-3.0-only`）。
+- 规格与规范：[REA 逆向与复刻规格](./docs/REA_SPEC.md) · [插件开发规范](../../docs/PLUGIN-DEVELOPMENT-SPEC.md)

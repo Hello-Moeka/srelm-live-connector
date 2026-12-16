@@ -41,7 +41,7 @@
 | `user` | 顶层 | 否 | object | 发送者唯一身份源：`uid`（正整数）、`uname`（非空字符串）、可选 `face`（`http`/`https` 公开头像 URL）；`system` 事件通常省略 |
 | `data` | 顶层 | 是 | object | 对应 `kind` 的纯业务字段（绝不在 `data` 中重复 `uid`/`uname`） |
 
-> **消费端解析要求**：虽然底座出站受 `additionalProperties: false` 约束，但插件入站解析时必须遵循 **Tolerant Reader**（宽容读取）原则，忽略未来可能新增的顶层、`user` 或 `data` 可选键，禁止开启拒绝未知字段的严格反序列化。
+> **消费端解析要求**：虽然底座出站受 `additionalProperties: false` 约束，但插件入站解析时必须遵循 **Tolerant Reader**（宽容读取）原则，忽略未来可能新增的顶层、`user` 或 `data` 可选键，严禁开启拒绝未知字段的严格反序列化。
 
 ---
 
@@ -79,8 +79,9 @@
 | `system` | `command`、`unknown` | 无 | `command` 非空字符串；`unknown` 为布尔值 `true` |
 
 ### 礼物单价与盲盒拆项细节
+
 - **单价计算**：银瓜子（`coin_type` 忽略大小写等于 `"silver"`）`unitPrice` 恒为 `0`。金瓜子按 `total_coin / 1000 / quantity` 换算为单件人民币元（缺失 `total_coin` 时依次回退至 `discount_price` / `price`）。
-- **批量礼物**：单次批量赠送只发 **1 条**事件，通过 `data.quantity` 表达数量；规则或插件如需按数量计算，请自行读取 `quantity`。
+- **批量礼物**：单次批量赠送只发 **1 条**事件，通过 `data.quantity` 表达数量；插件或规则如需按数量计算，请自行读取 `quantity`。
 - **盲盒礼物**：`data.giftName` 为**爆出礼物名**，`data.blindGiftName` 为**盲盒名**；插件或事件规则可同时支持匹配两者。
 
 ---
@@ -105,6 +106,7 @@
 ## 5. 已知忽略包与去重机制
 
 ### 底座直接丢弃的噪声包
+
 | 原始 `cmd` | 丢弃原因 |
 | --- | --- |
 | `COMBO_SEND` | 与 `SEND_GIFT` / `SEND_GIFT_V2` 重复 |
@@ -113,6 +115,7 @@
 | `LIKE_INFO_V3_UPDATE` | 点赞汇总数值，主事件已由 `LIKE_INFO_V3_CLICK` 承载 |
 
 ### 去重与语义 ID
+
 - **桌面端去重器**：实时分发链路内置 `2 分钟` 滑动窗口，按事件 `id` 去重（`cmd/base -sim` 无此窗口去重；推荐插件自身也维护有界去重集保证幂等）。
 - **语义 ID 生成规则**：
   - `DANMU_MSG` / 传统 JSON `SEND_GIFT`：`sha256(room + "\x00" + rawBody)` 前 16 字节十六进制（前缀 `bili-`）；
@@ -127,6 +130,7 @@
 ## 6. 废弃字段与「未提供给插件的数据」清单
 
 ### 严禁读取的废弃旧字段
+
 | 已废弃字段 | 当前规范字段 |
 | --- | --- |
 | 顶层 `text` | `data.text` |
@@ -137,7 +141,9 @@
 | `data.msg_type` | `data.msgType` |
 
 ### 当前明确未提供给插件的数据（防幻觉边界）
+
 以下信息虽然 B 站原始包或底座内部可能存在，但**当前事件契约 v1 并未下发给插件**：
+
 - 粉丝勋章（粉丝牌名称、等级、点亮状态）与用户大航海/房管身份标识（非上舰事件中无法从 `danmu`/`gift` 得知发送者当前是否舰长或房管）；
 - 礼物数字 ID（`giftId`）、货币类型原始字符串（`coin_type`，仅能通过 `unitPrice == 0` 识别银瓜子/免费礼物）；
 - 弹幕表情包图片 URL、弹幕颜色、回复/艾特目标 UID；

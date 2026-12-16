@@ -15,6 +15,7 @@
 ## 1. 插件目录、命名与入口要求
 
 ### 1.1 目录结构与 ZIP 形态
+
 插件安装目录至少包含 `plugin.json` 与 `entry.command[0]` 声明的入口文件，所有依赖和资源均必须位于插件目录内，不得依赖目录外固定路径：
 
 ```text
@@ -31,17 +32,20 @@
 2. 文件直接位于 ZIP 根路径 `./plugin.json`（与入口、资源在同一根目录）。
 
 ### 1.2 目录名与稳定 ID（`name`）
+
 - `name` 必须与插件安装目录名完全一致，发布后不应修改（更新包靠 `name` 匹配目标插件）。
 - 面向用户的展示名称使用 `displayName`。
 - `name` 不得为空、不得含首尾空白、不得以 `.` 结尾、不得等于 `.` 或 `..`、不得含 `/`、`\`、`:` 或控制字符、不得使用 `.plugin-` 前缀、`plugin-data` 保留名或 Windows 设备名（`CON`/`PRN`/`AUX`/`NUL`/`COM1..9`/`LPT1..9`）。
 
 ### 1.3 入口程序与静默启动
+
 - `entry.command` 为非空字符串数组，`entry.command[0]` 必须是插件目录内真实存在的常规相对路径文件（不得是绝对路径、盘符路径、`..` 逃逸或 `python`/`node` 等需要查 `PATH` 的命令名）。
 - `entry.workdir` 为空时工作目录为插件根目录；非空时必须是插件目录内存在的目录。
 - 解释型语言插件必须编译为原生可执行文件，或将解释器与启动器一并放入插件目录。
 - Windows GUI 宿主启动插件时默认附加 `HideWindow` 与 `CREATE_NO_WINDOW`，不会弹出黑框。
 
 ### 1.4 导入与安全限制
+
 导入器对 ZIP/目录强制校验：
 - 最多 `2048` 个文件；解压后总字节 `<= 256 MiB`；`plugin.json <= 4 MiB`；
 - 禁止任何符号链接、Windows 重解析点/NTFS 目录联接点、设备文件或其他非常规文件；
@@ -55,6 +59,7 @@
 `plugin.json` 必须是单个 UTF-8 JSON 对象。底座启用 `DisallowUnknownFields()` 严格校验顶层与固定嵌套对象，**任何拼写错误或未定义字段都会直接拒载**（含历史已移除字段 `sourceDir`）。完整 Schema 见 [plugin.schema.json](../contracts/plugin.schema.json)。
 
 ### 2.1 必填字段
+
 | 字段 | 类型 | 约束 |
 | --- | --- | --- |
 | `name` | string | 稳定 ID，必须等于目录名 |
@@ -65,6 +70,7 @@
 | `subscribe` | string[] | 仅填写插件实际消费的事件类型（可为空数组 `[]`） |
 
 ### 2.2 可选字段
+
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `displayName` | string | UI 展示名称 |
@@ -80,6 +86,7 @@
 | `enabled` | boolean | 初始默认启用提示；最终由底座 `config.json` 覆盖 |
 
 ### 2.3 关键子项约束
+
 - **`subscribe`**：合法值为 `danmu`、`gift`、`guard`、`superchat`、`interact`、`system`。不得空转订阅不需要的高频事件（如无必要禁止订阅 `danmu`/`interact`/`system`）。
 - **`permissions`**：声明门禁（非 OS 沙箱）。若底座以特定权限策略启动，未声明对应键的插件将被拒绝启动。
 - **`actions`**：`id` 必须非空且插件内唯一。可选 `input` 当前仅支持 `{"type": "integer", "label": "...", "placeholder"?: "...", "min"?: int, "max"?: int}`，宿主会在发送前校验范围并保证 `min <= max`。
@@ -104,11 +111,13 @@
 ## 4. 进程通信协议（stdio JSON Lines v1）
 
 ### 4.1 传输规范
+
 - 通信通道：`stdin` / `stdout`，UTF-8 编码，每条消息为单行 JSON（以 `\n` 结尾），单行严格 `<= 1 MiB`，写后必须立即 `Flush()`。
 - **严禁向 `stdout` 打印普通文本、调试日志或 ANSI 彩色字符**；任何诊断日志必须通过 `type: "log"` 上报。`stderr` 仅作崩溃尾栈环形缓冲（8 KiB），不进入宿主结构化日志。
 - 信封格式：`{"v":1,"type":"...","id":"...","payload":{...}}`。
 
 ### 4.2 双向消息类型
+
 - **宿主 → 插件**：
   - `hello`：`{"base":"1.2.14","protocol":1}`（仅作诊断参考，不得用于硬编码拒绝高版本底座）
   - `event`：归一化直播事件
@@ -122,6 +131,7 @@
   - `pong`：收到 `ping` 后**必须在快速通道原样返回相同 `id`**
 
 ### 4.3 消费端宽容读取铁律（Tolerant Reader）
+
 - **禁止**在解析 `ipc` 信封、`command`、`event`、`user`、`data` 时开启拒绝未知字段的严格模式（如 Go `DisallowUnknownFields()`、Pydantic `extra="forbid"`）。
 - **禁止**在插件内直接复用底座出站的严格校验 `events.Validate`。
 - 插件只校验自身业务所需的必填字段、类型与数值范围；遇到未知键（如 `user.face` 或未来底座新增字段）必须静默忽略并正常完成业务。
@@ -150,11 +160,13 @@
 ## 7. 运行数据、配置表单与扩展协议
 
 ### 7.1 数据目录与持久化规范
+
 - 桌面端与 `cmd/base` 均会提前创建并注入环境变量 `SRELM_PLUGIN_DATA_DIR=<程序目录>/plugin-data/<插件名>`。
 - 插件必须将配置文件、规则、状态、缓存、上传资源写入 `SRELM_PLUGIN_DATA_DIR`（若在脱离底座直接单测或独立启动时环境变量为空，应安全回退到工作目录或内存默认态）。
 - **原子写入与损坏隔离**：插件自写的持久文件应使用“写同目录临时文件 → `Sync` → `Rename`”原子落盘，并在 `shutdown`（及 `defer`）时强制刷盘；若读取既有 JSON 损坏或结构版本不兼容，应先备份为 `.corrupt-<时间戳>.bak` 并通过 `log` 报错后再回退默认状态。
 
 ### 7.2 `configSchema` 支持范围与 8 个 UI 扩展
+
 宿主前端与后端共同支持受限 JSON Schema 子集：
 - 类型：`string`、`integer`、`number`、`boolean`、`array`、`object`
 - 校验关键字：`required`、`properties`、`additionalProperties`（bool）、`enum`、`const`、`default`、`minLength`、`maxLength`、`pattern`、`minimum`、`maximum`、`exclusiveMinimum`、`exclusiveMaximum`、`minItems`、`maxItems`、`items`
@@ -164,7 +176,6 @@
 
 | 扩展字段 | 类型 | 作用与精确写法 |
 | --- | --- | --- |
-| `title` / `description` | string | 表单项标题与说明文案（Schema 标准描述字段） |
 | `x-order` | number | 排序权重，越小越靠前（缺省按 `1_000_000` 排后） |
 | `x-enumLabels` | object | `enum` 取值到中文文案映射，如 `{"fullscreen":"全屏覆盖"}` |
 | `x-secret` | boolean | 界面读取时脱敏为 `********`（提交占位符保留磁盘原值）；**不加密磁盘文件** |
@@ -175,6 +186,7 @@
 | `x-copyTitle` | string | 配合 `x-copyUrlTemplate` 自定义链接卡片标题（缺省显示 `"浏览器源"`） |
 
 ### 7.3 本地 HTTP 端口顺延持久化规范（Web / OBS 插件）
+
 若插件基于配置的端口（如 `browserPort` / `overlayPort`）启动本地 HTTP 服务且发生端口冲突并自动顺延至新可用端口：
 1. 必须仅监听回环地址 `127.0.0.1:<port>`（避免暴露到局域网/公网）；
 2. **必须**将实际监听端口原子回写持久化到 `<SRELM_PLUGIN_DATA_DIR>/config.json` 对应字段（保留其余字段不变），避免底座界面模板与下次重启端口不一致；

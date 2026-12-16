@@ -2,23 +2,26 @@
 
 本指南带你在 Windows 10/11 x64 环境下，从最小示例出发完成一个生产级 Srelm 插件的开发、配置表单、事件规则、新手引导、本地 Web/OBS 服务集成、联调与打包发布。
 
-所有硬性约束与边界以 [插件开发规范](./PLUGIN-DEVELOPMENT-SPEC.md) 和 [contracts/](../contracts/protocol.md) 为准。
+所有硬性约束与边界以 [插件开发规范](./PLUGIN-DEVELOPMENT-SPEC.md) 和 [contracts/protocol.md](../contracts/protocol.md) 为准。
 
 ---
 
 ## 1. 环境准备与技术路线选择
 
 ### 1.1 推荐环境
+
 - Windows 10 或 Windows 11 x64
 - Go `1.26.5`（对应本仓库 `go.mod`）
-- 可运行 `go test` / `go vet` 的 PowerShell 终端（如需构建内嵌 Web 前端，额外需要 Node.js）
+- PowerShell 5.1 终端（如需构建内嵌 Web 前端，额外需要 Node.js）
 
 ### 1.2 实现方案选型
+
 底座与插件完全通过 `stdin/stdout` JSON Lines 通信，**不提供也不允许反向引入底座内部包 `lockchain-base/internal/*`**。插件应建立自己独立的 `go.mod`：
 
-- **纯后端交互插件（Go）**：如 `Srelm锁链整蛊`，单文件 `.exe` 交付，适合原生键鼠钩子、Win32 覆盖层、系统自动化。
-- **Go + 内嵌前端（OBS 浏览器源 / 控制台网页）**：如 `直播间大富翁`、`捡叶子模拟器`，使用 Go `embed.FS` 将 Vue/React 编译产物打进单个 `.exe`，通过 `http://127.0.0.1:<port>` 提供浏览器源与交互界面。
-- **其他语言（Rust/C#/C++/Python/Node）**：需编译为原生可执行文件，或将自包含运行时与启动器一并打包在插件目录内。
+- **纯后端原生交互插件（Go）**：如 `Srelm锁链整蛊`，单文件 `.exe` 交付，适合原生键鼠钩子、Win32 覆盖层、系统自动化。
+- **Go + 内嵌前端（OBS 浏览器源 / 控制台网页）**：如 `直播间大富翁`、`捡叶子模拟器`，使用 Go `embed.FS` 将 React/Vue 编译产物打进单个 `.exe`，通过 `http://127.0.0.1:<port>` 提供浏览器源与交互界面。
+- **Go + Wails 独立桌面窗 + OBS 同步**：如 `鼠标写字帖`，在插件自身进程内拉起独立 WebView2 桌面窗，同时通过本地 WebSocket 向 OBS 浏览器源同步画面。
+- **其他语言（Rust / C# / C++ / Python / Node）**：需编译为原生可执行文件，或将自包含运行时与启动器一并打包在插件目录内。
 
 ---
 
@@ -27,6 +30,7 @@
 工作区提供了零第三方依赖的 [minimal-plugin](./examples/minimal-plugin/README.md)，包含完整的 `plugin.json`、`go.mod`、`main.go` 和单元测试 `main_test.go`。
 
 ### 2.1 复制到独立测试目录并构建
+
 ```powershell
 $repo = (Get-Location).Path
 $work = Join-Path $env:TEMP "srelm-plugin-work"
@@ -42,11 +46,14 @@ go build -trimpath -ldflags="-s -w" -o ".\minimal-plugin.exe" .
 ```
 
 ### 2.2 使用 CLI 底座本地协议演练（`cmd/base -sim`）
+
 ```powershell
 Set-Location $repo
 go run .\cmd\base -dir $work -sim
 ```
+
 预期输出：
+
 ```text
 发现插件 1 个
 插件 minimal-plugin 已就绪
@@ -111,6 +118,7 @@ func runLoop(r io.Reader) {
 ## 4. 按需接入宿主通用 UI 能力
 
 ### 4.1 声明配置表单与 8 种 UI 扩展（`configSchema`）
+
 宿主根据 `plugin.json` 的 `configSchema` 自动渲染表单并原子写入 `<SRELM_PLUGIN_DATA_DIR>/config.json`，随后下发 `configReloadCommand`：
 
 ```json
@@ -164,7 +172,9 @@ func runLoop(r io.Reader) {
 ```
 
 ### 4.2 响应动态选项扫描（`x-optionsCommand`）
+
 用户在界面点击“扫描”时，宿主发送 `{"v":1,"type":"command","id":"options:...","payload":{"cmd":"scan-windows"}}` 并等待 `8s`。插件必须用相同 `id` 回复：
+
 ```json
 {
   "v": 1,
@@ -179,6 +189,7 @@ func runLoop(r io.Reader) {
 ```
 
 ### 4.3 快捷操作按钮与状态节流上报（`actions` + `status.fields`）
+
 ```json
 {
   "actions": [
@@ -199,14 +210,18 @@ func runLoop(r io.Reader) {
   }
 }
 ```
+
 - 高频事件期间，建议参考 `捡叶子模拟器` 使用 **200ms Leading + Trailing 状态节流**合并上报，避免状态回包挤占通道；
 - 单插件状态总计不超过 **64 个键 / 64 KiB**。
 
 ### 4.4 接入可视化事件规则（`eventRules`）
+
 只需在 `plugin.json` 声明 `eventRules`（见 [EVENT-RULES.md](./EVENT-RULES.md)），并处理 `reload-rules`（读取 `rules.json` 返回 `{"eventRules":{"ok":true}}`）和 `test-rules`（纯内存调用求值逻辑、返回 `{"result": ...}`，**严禁改动真实状态**）。
 
 ### 4.5 接入可编辑文件（`editableFiles`）
+
 用于暴露数据目录内的纯文本或 JSON 词库/配置（限制 `<= 2 MiB`）：
+
 ```json
 {
   "editableFiles": [
@@ -221,7 +236,9 @@ func runLoop(r io.Reader) {
 ```
 
 ### 4.6 编写新手引导（`onboarding.json`）
+
 在插件根目录放置 `onboarding.json`，`targetId` 使用底座预置锚点（详情见 [PLUGIN-DEVELOPMENT-SPEC.md](./PLUGIN-DEVELOPMENT-SPEC.md#3-新手引导侧车onboardingjson)）：
+
 ```json
 {
   "version": 1,
@@ -270,15 +287,16 @@ func runLoop(r io.Reader) {
 
 ## 6. 桌面端验证与打包发布
 
-### 6.1 桌面端全流程检查
 1. **打包 ZIP**：将 `plugin.json`、`onboarding.json`（如有）、`<name>.exe` 及必要资源放入单个根目录打包：
+
    ```powershell
    $pkgRoot = Join-Path $env:TEMP "srelm-pkg\my-plugin"
    New-Item -ItemType Directory -Force $pkgRoot | Out-Null
    Copy-Item ".\plugin.json", ".\onboarding.json", ".\my-plugin.exe", ".\README.md" $pkgRoot
    Compress-Archive -Path $pkgRoot -DestinationPath (Join-Path $env:TEMP "my-plugin-v1.0.0-plugin.zip") -Force
    ```
-2. 打开 `SrelmB站玩法连接器.exe` → **插件** → **导入 ZIP**，确认：
+
+2. 打开 `SrelmB站玩法连接器.exe` → **插件** → **导入 ZIP**，逐项验证：
    - 若 `plugin.json` 声明了 `minBaseVersion` 且高于当前底座，应明确拒绝导入；
    - 导入成功默认停用，启用并启动后无黑框弹出；
    - 首次进入详情页自动展示 `onboarding.json` 聚光灯引导；

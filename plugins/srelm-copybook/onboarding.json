@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "badge": "写字帖引导",
+  "title": "鼠标写字帖快速上手",
+  "steps": [
+    {
+      "id": "copybook-welcome",
+      "targetId": "plugin-detail-tabs",
+      "tab": "overview",
+      "preferredSide": "bottom",
+      "title": "欢迎使用鼠标写字帖",
+      "content": "观众送出指定礼物后，系统会自动为其建立字帖，并采集他接下来发送的弹幕拼接成文。\n\n主播在独立写字窗口里按绿色起点提示逐笔描红写完，OBS 浏览器源会实时同步展示写字画面。",
+      "tip": "点击写字窗口右上角关闭按钮只会隐藏窗口，后台仍会继续收礼采弹幕；随时可在概览页重新唤出。"
+    },
+    {
+      "id": "copybook-actions",
+      "targetId": "plugin-actions-panel",
+      "tab": "overview",
+      "preferredSide": "top",
+      "title": "快速唤出写字窗与置顶",
+      "content": "• 打开写字窗口：随时唤出桌面写字板。\n• 切换窗口置顶：让写字窗保持在直播软件或游戏最前方。\n• 清空当前队列：清空排队中的待写卡片（历史作品和礼物规则会保留）。",
+      "tip": "也可以在写字窗内点击「自建字帖」随时输入文本试写手感。"
+    },
+    {
+      "id": "copybook-status",
+      "targetId": "plugin-status-panel",
+      "tab": "overview",
+      "preferredSide": "bottom",
+      "title": "查看运行状态与 OBS 连接",
+      "content": "这里可以实时查看 OBS 浏览器源地址、写字窗口显示状态、当前排队人数、正在采集弹幕的观众数与待写字数。",
+      "tip": "把链接添加到 OBS「浏览器」来源后，「OBS 画面连接数」会变为 1 以上。"
+    },
+    {
+      "id": "copybook-config",
+      "targetId": "config-field-browserPort",
+      "tab": "config",
+      "preferredSide": "bottom",
+      "title": "设置 OBS 端口与推荐分辨率",
+      "content": "插件默认通过 17892 端口提供 OBS 同步画面。在写字窗右上角点「OBS 链接」可按直播布局直接复制对应地址：\n• 横屏完整版：建议宽高 840 × 380\n• 竖屏完整版：建议宽高 400 × 680\n• 紧凑单格版：建议宽高 340 × 380",
+      "tip": "端口被占用时插件会自动顺延到可用端口并同步更新链接。"
+    },
+    {
+      "id": "copybook-rules-header",
+      "targetId": "er-header-panel",
+      "tab": "rules",
+      "preferredSide": "bottom",
+      "title": "配置「送礼 → 采集字数」规则",
+      "content": "在这里或写字窗顶部的「礼物规则」弹窗中，可以设置礼物、盲盒、上舰或 SC 对应要采集的弹幕字数。\n\n例如：设置「心动盲盒」增加 100 字，粉丝送 1 个即从下一条弹幕起采集满 100 字。",
+      "tip": "同一位观众在还未采满字数前再次送礼，会自动把新字数累加到他的当前字帖中。"
+    },
+    {
+      "id": "copybook-rules-list",
+      "targetId": "er-rules-list",
+      "tab": "rules",
+      "preferredSide": "top",
+      "title": "管理与测试礼物规则",
+      "content": "规则列表支持启用/停用、盲盒名双匹配、限定 UID 以及单条规则模拟测试，与写字窗内的快捷规则面板实时互通。\n\n之后随时可点右上角「使用引导」重看本说明。",
+      "tip": "如还没配规则，可在写字窗点击「礼物规则」一键添加「心动盲盒 +100 字」示例。"
+    }
+  ]
+}

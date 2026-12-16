@@ -1,67 +1,75 @@
-<svg xmlns="http://www.w3.org/2000/svg"
-     width="1200" height="260" viewBox="0 0 1200 260"
-     role="img" aria-labelledby="title desc">
-  <title id="title">Srelm 直播事件处理流程</title>
-  <desc id="desc">B站直播事件经过底座归一化与异步队列进入插件规则引擎，最终呈现为锁链覆盖层或浏览器源。</desc>
+<svg viewBox="0 0 780 220" width="780" xmlns="http://www.w3.org/2000/svg">
+  <style>
+    text { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif; }
+  </style>
+  <defs>
+    <marker id="arrow-blue" markerWidth="8" markerHeight="8" refX="2" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L8,4 L0,8 L2,4 z" fill="#3b82f6"/>
+    </marker>
+    <marker id="arrow-orange" markerWidth="8" markerHeight="8" refX="2" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L8,4 L0,8 L2,4 z" fill="#f59e0b"/>
+    </marker>
+    <marker id="arrow-purple" markerWidth="8" markerHeight="8" refX="2" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L8,4 L0,8 L2,4 z" fill="#a855f7"/>
+    </marker>
+    <marker id="arrow-red" markerWidth="8" markerHeight="8" refX="2" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L8,4 L0,8 L2,4 z" fill="#ef4444"/>
+    </marker>
+  </defs>
 
-  <rect width="1200" height="260" rx="26" fill="#f4f7f9"/>
-  <rect x="1" y="1" width="1198" height="258" rx="25" fill="none" stroke="#d7e1e8" stroke-width="2"/>
+  <!-- White canvas background -->
+  <rect x="0" y="0" width="780" height="220" fill="#ffffff"/>
 
-  <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, sans-serif">
-    <g transform="translate(52 58)">
-      <rect width="178" height="144" rx="20" fill="#0b1d2d"/>
-      <text x="26" y="38" fill="#8da8bc"
-            font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
-            font-size="17">SOURCE</text>
-      <text x="26" y="78" fill="#f8fbfc" font-size="24" font-weight="700">B站直播</text>
-      <text x="26" y="108" fill="#b6c9d7" font-size="18">扫码登录</text>
-      <text x="26" y="133" fill="#b6c9d7" font-size="18">WSS 事件流</text>
-      <circle cx="150" cy="30" r="7" fill="#31d8c3"/>
-    </g>
+  <!-- Title centered on content center (24 + 756) / 2 = 390; y = 24 + 16*0.75 = 36 -->
+  <text x="390" y="36" font-size="16" font-weight="700" fill="#1e293b" text-anchor="middle">直播事件全链路处理流程</text>
 
-    <path d="M240 130 H285" stroke="#7b95a8" stroke-width="3"/>
-    <path d="M277 123 L287 130 L277 137" fill="none" stroke="#7b95a8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Connectors painted before boxes (horizontal gap = 28px -> start +5, end -11) -->
+  <path d="M153,97 L 165,97" fill="none" stroke="#3b82f6" stroke-width="1.5" marker-end="url(#arrow-blue)"/>
+  <path d="M305,97 L 317,97" fill="none" stroke="#f59e0b" stroke-width="1.5" marker-end="url(#arrow-orange)"/>
+  <path d="M457,97 L 469,97" fill="none" stroke="#f59e0b" stroke-width="1.5" marker-end="url(#arrow-orange)"/>
+  <path d="M609,97 L 621,97" fill="none" stroke="#a855f7" stroke-width="1.5" marker-end="url(#arrow-purple)"/>
 
-    <g transform="translate(296 58)">
-      <rect width="218" height="144" rx="20" fill="#ffffff" stroke="#d5e0e8" stroke-width="2"/>
-      <text x="26" y="38" fill="#6f8495"
-            font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
-            font-size="17">BASE</text>
-      <text x="26" y="78" fill="#152535" font-size="24" font-weight="700">归一化与分发</text>
-      <text x="26" y="108" fill="#5f7484" font-size="18">统一事件协议</text>
-      <text x="26" y="133" fill="#5f7484" font-size="18">独立插件队列</text>
-    </g>
+  <!-- Vertical branch connectors to boundary callouts (gap = 28px: 133+5=138 -> 161-11=150) -->
+  <path d="M238,138 L 238,150" fill="none" stroke="#ef4444" stroke-width="1.5" marker-end="url(#arrow-red)"/>
+  <path d="M542,138 L 542,150" fill="none" stroke="#a855f7" stroke-width="1.5" marker-end="url(#arrow-purple)"/>
 
-    <path d="M524 130 H569" stroke="#7b95a8" stroke-width="3"/>
-    <path d="M561 123 L571 130 L561 137" fill="none" stroke="#7b95a8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Main row: 5 equal boxes (w=124, h=72, y=61, bottom=133, 3 lines at 12px -> y=83,101,119) -->
+  <!-- Box 1: x=24, right=148, cx=86 -->
+  <rect x="24" y="61" width="124" height="72" rx="6" fill="#dbeafe" stroke="#3b82f6"/>
+  <text x="86" y="83" font-size="12" fill="#1e40af" text-anchor="middle">B站 WSS 原始包</text>
+  <text x="86" y="101" font-size="12" fill="#1e40af" text-anchor="middle">JSON / Protobuf</text>
+  <text x="86" y="119" font-size="12" fill="#1e40af" text-anchor="middle">有界解压 &lt;=16MiB</text>
 
-    <g transform="translate(580 58)">
-      <rect width="218" height="144" rx="20" fill="#ffffff" stroke="#d5e0e8" stroke-width="2"/>
-      <text x="26" y="38" fill="#6f8495"
-            font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
-            font-size="17">PLUGIN</text>
-      <text x="26" y="78" fill="#152535" font-size="24" font-weight="700">规则与状态</text>
-      <text x="26" y="108" fill="#5f7484" font-size="18">条件编排</text>
-      <text x="26" y="133" fill="#5f7484" font-size="18">计数 / 动作</text>
-    </g>
+  <!-- Box 2: x=176, right=300, cx=238 -->
+  <rect x="176" y="61" width="124" height="72" rx="6" fill="#fef3c7" stroke="#f59e0b"/>
+  <text x="238" y="83" font-size="12" fill="#b45309" text-anchor="middle">归一化与头像补全</text>
+  <text x="238" y="101" font-size="12" fill="#b45309" text-anchor="middle">6 类标准事件</text>
+  <text x="238" y="119" font-size="12" fill="#b45309" text-anchor="middle">噪声丢弃 &amp; 2m去重</text>
 
-    <path d="M808 130 H853" stroke="#7b95a8" stroke-width="3"/>
-    <path d="M845 123 L855 130 L845 137" fill="none" stroke="#7b95a8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Box 3: x=328, right=452, cx=390 -->
+  <rect x="328" y="61" width="124" height="72" rx="6" fill="#fef3c7" stroke="#f59e0b"/>
+  <text x="390" y="83" font-size="12" fill="#b45309" text-anchor="middle">独立异步分发</text>
+  <text x="390" y="101" font-size="12" fill="#b45309" text-anchor="middle">每插件 128 队列</text>
+  <text x="390" y="119" font-size="12" fill="#b45309" text-anchor="middle">按 subscribe 投递</text>
 
-    <g transform="translate(864 42)">
-      <rect width="284" height="176" rx="20" fill="#e4faf6" stroke="#8bd8cc" stroke-width="2"/>
-      <text x="26" y="40" fill="#357b73"
-            font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
-            font-size="17">OUTPUT</text>
-      <text x="26" y="80" fill="#103a36" font-size="24" font-weight="700">锁链效果</text>
-      <g transform="translate(26 102)" font-size="18">
-        <rect width="104" height="34" rx="17" fill="#ffffff"/>
-        <text x="52" y="23" text-anchor="middle" fill="#24423f">全屏</text>
-        <rect x="116" width="104" height="34" rx="17" fill="#ffffff"/>
-        <text x="168" y="23" text-anchor="middle" fill="#24423f">窗口</text>
-        <rect x="232" width="20" height="34" rx="10" fill="#9a6bff"/>
-      </g>
-      <text x="26" y="164" fill="#4b6b67" font-size="18">OBS 浏览器源同步输出</text>
-    </g>
-  </g>
+  <!-- Box 4: x=480, right=604, cx=542 -->
+  <rect x="480" y="61" width="124" height="72" rx="6" fill="#f3e8ff" stroke="#a855f7"/>
+  <text x="542" y="83" font-size="12" fill="#6b21a8" text-anchor="middle">插件规则与状态</text>
+  <text x="542" y="101" font-size="12" fill="#6b21a8" text-anchor="middle">宽容读取 · 去重</text>
+  <text x="542" y="119" font-size="12" fill="#6b21a8" text-anchor="middle">原子落盘 &amp; 节流</text>
+
+  <!-- Box 5: x=632, right=756, cx=694 -->
+  <rect x="632" y="61" width="124" height="72" rx="6" fill="#d1fae5" stroke="#22c55e"/>
+  <text x="694" y="83" font-size="12" fill="#166534" text-anchor="middle">多形态终端输出</text>
+  <text x="694" y="101" font-size="12" fill="#166534" text-anchor="middle">覆盖层 / 独立窗</text>
+  <text x="694" y="119" font-size="12" fill="#166534" text-anchor="middle">OBS 浏览器源</text>
+
+  <!-- Bottom boundary callout boxes (y=161, h=36, bottom=197, gap between boxes=28px: 100..376 and 404..680) -->
+  <!-- Left boundary callout centered at cx=238: x=100, w=276 (right=376) -->
+  <rect x="100" y="161" width="276" height="36" rx="6" fill="#fce7f3" stroke="#ec4899"/>
+  <text x="238" y="183" font-size="12" fill="#9d174d" text-anchor="middle">安全隔离：Cookie / Token / 原始帧绝不下发</text>
+
+  <!-- Right boundary callout centered at cx=542: x=404, w=276 (right=680) -->
+  <rect x="404" y="161" width="276" height="36" rx="6" fill="#f3e8ff" stroke="#a855f7"/>
+  <text x="542" y="183" font-size="12" fill="#6b21a8" text-anchor="middle">前向兼容：忽略未知扩展键 · 故障单插件隔离</text>
 </svg>

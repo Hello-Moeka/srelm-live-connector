@@ -1,0 +1,10 @@
+node_modules/
+dist/
+web/dist/
+plugin/webdist/
+plugin/strokedata/stroke-counts.json
+plugin/strokedata/strokes.zip
+*.exe
+*.zip
+*.log
+.DS_Store

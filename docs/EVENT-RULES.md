@@ -104,6 +104,7 @@ Srelm 底座内置了一套声明式的**可视化事件规则编辑器**（源�
    - `allowNegative`：为 `false` 时，单条规则执行后的结果低于 `0` 会被截断为 `0`；为 `true` 时允许负值。
 
 ### 规则重叠告警（`Warnings`）
+
 编辑器会检测同事件类型下已启用规则之间是否存在条件重叠（例如同礼物名、同舰长等级、同互动类型、任意两个启用 SC 规则、或包含式弹幕规则与精确/包含规则重叠，且双方 `userFilter` 存在交集），在界面展示提醒但**允许保存**，按规则列表顺序依次执行。
 
 ---
@@ -131,22 +132,31 @@ Srelm 底座内置了一套声明式的**可视化事件规则编辑器**（源�
 宿主发送命令后会等待最多 **`8s`**，插件必须**原样复用请求 `id`** 返回 `type: "action"` 响应。
 
 ### 5.1 应用并重载规则（`reloadCommand`）
+
 宿主先原子写入规则文件（并写好 `.bak` 备份），随后发送：
+
 ```json
 {"v":1,"type":"command","id":"event-rules:my-plugin:1734320000:1","payload":{"cmd":"reload-rules"}}
 ```
+
 插件读取 `<SRELM_PLUGIN_DATA_DIR>/<eventRules.path>` 并校验，返回：
+
 - 成功：
+
   ```json
   {"v":1,"type":"action","id":"event-rules:my-plugin:1734320000:1","payload":{"eventRules":{"ok":true}}}
   ```
-- 失败（宿主收到 `ok: false` 或顶层 `error` 或超时时，会自动用 `.bak` 恢复旧规则并再次发送 `reloadCommand`）：
+
+- 失败（宿主收到 `ok: false`、顶层 `error` 或超时时，会自动用 `.bak` 恢复旧规则并再次发送 `reloadCommand`）：
+
   ```json
   {"v":1,"type":"action","id":"event-rules:my-plugin:1734320000:1","payload":{"eventRules":{"ok":false,"error":"invalid rule json"}}}
   ```
 
 ### 5.2 单条规则测试（`testCommand`，必须零副作用）
+
 宿主发送（`rule` 与 `input` 结构对应 `internal/eventrules.Rule` 与 `TestInput`）：
+
 ```json
 {
   "v": 1,
@@ -174,7 +184,9 @@ Srelm 底座内置了一套声明式的**可视化事件规则编辑器**（源�
   }
 }
 ```
+
 插件**只能做纯计算，严禁修改真实计数、覆盖层、键鼠或持久化文件**，返回 `payload.result`（对应 `internal/eventrules.TestResult`）：
+
 ```json
 {
   "v": 1,

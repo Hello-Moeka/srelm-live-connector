@@ -120,6 +120,7 @@ func TestDiscoverSkipsDisabled(t *testing.T) {
 		"Srelm锁链整蛊":      false,
 		"srelm-monopoly": false,
 		"捡叶子模拟器":         false,
+		"srelm-copybook": false,
 	})
 	if len(mans) != 0 {
 		t.Fatalf("want 0, got %d", len(mans))

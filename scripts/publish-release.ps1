@@ -124,6 +124,10 @@ if ($includePlugins) {
         "monopoly"           = "srelm-monopoly"
         "直播间大富翁"        = "srelm-monopoly"
         "大富翁"             = "srelm-monopoly"
+        "srelm-copybook"     = "srelm-copybook"
+        "copybook"           = "srelm-copybook"
+        "鼠标写字帖"          = "srelm-copybook"
+        "写字帖"             = "srelm-copybook"
     }
 
     $grouped = @{}

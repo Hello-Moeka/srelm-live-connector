@@ -1,135 +1,176 @@
-# stdio JSON Lines v1
+# stdio JSON Lines v1 进程协议
 
-UTF-8，一行一条 JSON，单行上限 1 MiB，必须刷新输出。所有请求和响应都携带 `id`，用于关联操作及其结果。
+UTF-8 编码，每行一条完整 JSON，单行上限 `1 MiB`（`1048576` 字节），每次写入后必须立即 `Flush()`。所有请求与响应均携带 `id` 字段，用于关联指令、回调及异步操作结果。
 
-当前底座版本：`1.2.13`。传输协议版本仍为 `protocol=1`，归一化事件 `schemaVersion=1`，插件 API 版本为 `1`。
+当前底座基线版本：`1.2.14` · `protocol=1` · `pluginApiVersion=1` · `eventSchemaVersion=1`。
 
-## 底座 -> 插件
+---
 
-握手：
+## 1. 底座 → 插件（Host to Plugin）
 
-```json
-{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.2.13","protocol":1}}
-```
-
-`hello` 只声明底座版本与传输协议版本。插件是否可以运行，由 `plugin.json` 中的 `pluginApiVersion`、`eventSchemaVersion` 与可选的 `minBaseVersion`（SemVer `x.y.z`）共同决定，详见 `contracts/plugin.schema.json`。`pluginApiVersion` 与 `eventSchemaVersion` 必须显式声明；缺失、其他值或未声明字段都会被拒绝；若声明 `minBaseVersion`，底座低于该版本时会在在线更新、离线导入/更新与启动扫描阶段拦截并引导升级底座。插件目录内可附带可选的 `onboarding.json` 新手引导侧车文件（契约见 `contracts/onboarding.schema.json`）。
-
-事件：
+### 1.1 启动握手（`hello`）
 
 ```json
-{"v":1,"type":"event","id":"ev-...","payload":{"schemaVersion":1,"id":"bili-...","kind":"gift","source":"bilibili","ts":"2026-11-03T17:00:00Z","room":"23617630","user":{"uid":10450385,"uname":"桃桃摩卡呼呼大睡zzZ","face":"https://i0.hdslb.com/bfs/face/..."},"data":{"giftName":"爱心抱枕","quantity":1,"unitPrice":1}}}
+{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.2.14","protocol":1}}
 ```
 
-归一化事件只承载插件执行业务所需的字段：
+`hello` 仅用于声明当前底座版本与传输协议版本（只作诊断参考，不得用于拒载更高版本的底座）。插件是否允许加载与运行，由 `plugin.json` 中的 `pluginApiVersion`、`eventSchemaVersion` 与可选的 `minBaseVersion`（SemVer `x.y.z`）共同决定，完整约束见 [plugin.schema.json](./plugin.schema.json)：
 
-| `kind` | 业务字段 |
-|--------|----------|
-| `danmu` | `data.text`：弹幕原文 |
-| `gift` | `data.giftName`、`data.quantity`（本次批次数量）、`data.unitPrice`（单件人民币价格）；盲盒可含 `data.blindGiftName` |
-| `guard` | `data.guardLevel`、`data.quantity` |
-| `superchat` | `data.text`：SC 原文；`data.amount`：SC 金额 |
-| `interact` | `data.msgType`：1 进入、2 关注、3 分享、4 特别关注、5 互相关注、6 点赞 |
-| `system` | `data.command`、`data.unknown` |
+- `pluginApiVersion` 与 `eventSchemaVersion` 必须显式声明为 `1`，缺失、其他值或包含未声明字段都会被严格拒绝。
+- 若声明 `minBaseVersion`，当底座版本低于该值时，宿主会在在线更新/安装、离线 ZIP/文件夹导入更新以及启动扫描阶段拦截并引导用户先升级底座。
+- 插件目录内可附带可选的 `onboarding.json` 新手引导侧车文件（契约见 [onboarding.schema.json](./onboarding.schema.json)）。
 
-所有事件另含 `schemaVersion=1`、`id`、`kind`、`source`、`ts`、`data` 和可选 `room`。平台提供发送者信息时，事件还包含唯一身份字段 `user: {"uid": 10001, "uname": "昵称", "face": "https://..."}`（`face` 为可选字段，v1.2.9 起在B站业务包中自动提取并在缺失时通过公开名片缓存按需补全，无头像时省略）；业务字段中不重复 UID、昵称或用户名。插件可用它判断特定用户送礼、上舰、发 SC 或互动及展示玩家头像。底座不向插件发送 Cookie、认证 token 或完整原始 WebSocket 包。完整规则见 `docs/EVENT-MAPPING.md` 和 `contracts/event.schema.json`。
+### 1.2 归一化事件（`event`）
 
-批量礼物只用一条事件表示，`data.quantity` 是该批数量。`SEND_GIFT_V2` 的盲盒结果按每个 `gift_items` 项分别分发，`data.giftName` 是爆出礼物名，`data.blindGiftName` 是盲盒名。`COMBO_SEND`、`COMBO_END`、`GIFT_STAR_PROCESS` 和点赞汇总包属于重复展示或派生状态，由底座丢弃，不再次发给插件。带冒号参数的 `cmd` 先按基础命令归类。
+```json
+{
+  "v": 1,
+  "type": "event",
+  "id": "ev-bili-1001",
+  "payload": {
+    "schemaVersion": 1,
+    "id": "bili-a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "kind": "gift",
+    "source": "bilibili",
+    "ts": "2026-12-16T05:00:00Z",
+    "room": "23617630",
+    "user": {
+      "uid": 10450385,
+      "uname": "桃桃摩卡呼呼大睡zzZ",
+      "face": "https://i0.hdslb.com/bfs/face/example.jpg"
+    },
+    "data": {
+      "giftName": "爱心抱枕",
+      "blindGiftName": "心动盲盒",
+      "quantity": 1,
+      "unitPrice": 1
+    }
+  }
+}
+```
 
-### 前向兼容与字段解析原则（生产端 vs 消费端）
+归一化事件只承载插件执行玩法所需的最小业务字段：
 
-- **单向向后兼容原则**：底座与插件独立演进。**新版底座必须 100% 兼容旧版插件**（底座升级不得破坏既有插件功能或逼迫旧插件同步发版）；**新插件不要求兼容旧版底座**（新插件可直接使用新底座能力，旧底座用户升级底座即可）。
-- **清单严格校验不变**：底座对插件交付的 `plugin.json` 与 `onboarding.json` 保持 `DisallowUnknownFields()` 严格校验不变。
-- **底座出站校验与 Additive-Only 演进（Producer）**：在 `protocol=1` / `eventSchemaVersion=1` 生命周期内，底座只做 Additive-Only 演进（只增可选字段与可选能力，不删改既有字段）；`contracts/event.schema.json` 中声明的 `"additionalProperties": false` 仅用于约束**底座自身出站事件**，确保不向插件输出未定义字段或泄露敏感信息。
-- **插件宽容读取铁律（Consumer / Tolerant Reader）**：插件解析来自底座的 `ipc` 消息、`event` 信封、`user`、`data`、`command` 时，**禁止启用拒绝未知字段的严格反序列化模式**（例如 Go `json.Decoder.DisallowUnknownFields()`、Python Pydantic `extra="forbid"` 等），也**不得直接复用底座出站的严格 `events.Validate`**；只需校验必需字段与数值范围，遇到已知事件携带额外可选字段（如 v1.2.9 新增的 `user.face` 或未来扩展字段）时，**必须忽略多余字段并继续正常处理当前事件**，不得把整条事件判为无效并丢弃。
-- **按需订阅与状态节流**：`plugin.json` 的 `subscribe` 应只声明插件实际消费的事件类型，避免空转接收高频 `danmu` / `interact` 事件并挤占写入队列与 stdout；高频事件下状态回包应做适当节流/合批。
+| `kind` | 业务字段（`data`） | 说明 |
+| --- | --- | --- |
+| `danmu` | `text` | 弹幕原文（非空字符串） |
+| `gift` | `giftName`、`quantity`、`unitPrice`、可选 `blindGiftName` | `quantity` 为批次数量，`unitPrice` 为单件人民币元（银瓜子为 `0`）；盲盒拆出礼物时同时携带 `blindGiftName` |
+| `guard` | `guardLevel`、`quantity` | `guardLevel` 为 `0..3`（`1` 总督、`2` 提督、`3` 舰长、`0` 未知） |
+| `superchat` | `text`、`amount` | SC 留言原文与人民币金额 |
+| `interact` | `msgType` | `1` 进入、`2` 关注、`3` 分享、`4` 特别关注、`5` 互相关注、`6` 点赞 |
+| `system` | `command`、`unknown` | 未显式忽略的平台命令基础名与 `unknown: true`（不转发原始包体） |
 
-操作命令：
+通用字段与发送者规范：
+
+- 所有事件均包含 `schemaVersion=1`、`id`、`kind`、`source`（`bilibili` 或 `sim`）、`ts`（RFC 3339 UTC）、`data` 及可选 `room`。
+- 平台提供发送者信息时，事件包含唯一身份对象 `user: {"uid": 10001, "uname": "昵称", "face": "https://..."}`。`face` 为可选字段（底座 `v1.2.9+` 在 B 站业务包中提取，并在 `danmu`/`gift`/`guard`/`superchat` 缺失时通过无 Cookie 公开名片接口 `800ms` 限时按需补全；`interact` 与 `system` 不触发远程补全）。
+- 业务字段 `data` 中不重复 `uid`、`uname` 或昵称；底座绝不向插件发送 Cookie、认证 Token 或完整原始 WebSocket 包。
+- 批量礼物仅发一条事件并通过 `data.quantity` 表达数量；`SEND_GIFT_V2` 盲盒按每个 `gift_items` 拆分为独立 `gift` 事件；`COMBO_SEND`、`COMBO_END`、`GIFT_STAR_PROCESS` 与 `LIKE_INFO_V3_UPDATE` 由底座直接丢弃。带冒号后缀的 `cmd` 先按基础命令归类。完整映射见 [EVENT-MAPPING.md](../docs/EVENT-MAPPING.md) 与 [event.schema.json](./event.schema.json)。
+
+### 1.3 前向兼容与消费端宽容读取原则（Producer vs Consumer）
+
+- **单向向后兼容**：底座与插件独立演进。**新版底座必须 100% 兼容旧版插件**；新插件若依赖高版本底座特性，可通过 `minBaseVersion` 显式声明。
+- **清单严格校验不变**：底座加载与校验插件交付的 `plugin.json` 和 `onboarding.json` 时保持 `DisallowUnknownFields()` 严格模式。
+- **底座出站严格校验（Producer）**：在 `protocol=1` / `eventSchemaVersion=1` 生命周期内，底座仅做 Additive-Only 演进（只增可选字段与可选能力，不删改既有字段语义）；`contracts/event.schema.json` 中的 `"additionalProperties": false` 仅用于约束**底座自身出站事件**，防止输出未定义字段或泄露凭据。
+- **插件宽容读取铁律（Consumer / Tolerant Reader）**：插件解析来自底座的 `ipc` 消息、`event` 信封、`user`、`data`、`command` 时，**严禁启用拒绝未知字段的严格反序列化模式**（例如 Go `json.Decoder.DisallowUnknownFields()`、Pydantic `extra="forbid"` 等），也**不得直接复用底座出站的 `events.Validate`**；只需校验自身必需字段与合法数值范围，遇到额外可选字段时**必须忽略多余键并继续正常处理事件**。
+- **按需订阅与状态节流**：`plugin.json` 的 `subscribe` 应只声明实际消费的事件类型，避免空转接收高频 `danmu` / `interact` 事件；高频事件下状态回包应做合适节流或合并。
+
+### 1.4 控制命令（`command`）
+
+无参操作或扫描命令：
 
 ```json
 {"v":1,"type":"command","id":"scan-windows","payload":{"cmd":"scan-windows"}}
 ```
 
-带参数操作命令：
+带整数参数的操作命令（`plugin.json` 的 `actions[].input` 由底座预先校验整数类型与 `min`/`max`）：
 
 ```json
 {"v":1,"type":"command","id":"action:Srelm锁链整蛊:set-count:1","payload":{"cmd":"set-count","value":12}}
 ```
 
-`plugin.json` 的 `actions[].input` 可声明整数参数；底座负责在发送前校验 `min`、`max` 和整数类型。
-
-事件规则命令：
+可视化事件规则命令：
 
 ```json
 {"v":1,"type":"command","id":"event-rules:apply","payload":{"cmd":"reload-rules"}}
 {"v":1,"type":"command","id":"event-rules:test","payload":{"cmd":"test-rules","rule":{"id":"gift-1","title":"人气票","enabled":true,"event":"gift","userFilter":{"enabled":false},"match":{"giftName":"人气票","minQuantity":1},"action":{"type":"add","value":10,"allowNegative":false}},"input":{"giftName":"人气票","quantity":10,"current":0}}}
 ```
 
-插件必须在相同 `id` 的 `action` 中返回应用结果或测试结果。测试命令只能计算结果，不得修改真实插件状态。
+插件必须在相同 `id` 的 `action` 消息中返回命令结果（宿主同步等待上限 `8s`）。其中 `test-rules` 等规则试算命令**只能执行纯计算，严禁修改插件真实运行状态或落盘文件**。
 
-心跳和退出：
+### 1.5 心跳探测与优雅退出（`ping` / `shutdown`）
 
 ```json
 {"v":1,"type":"ping","id":"ping-1"}
 {"v":1,"type":"shutdown","id":"bye"}
 ```
 
-### 写入队列与健康检查
+---
 
-底座与每个插件之间使用独立的异步有界写入队列：
+## 2. 写入队列与健康检查
 
-- 每个插件的队列容量默认为 `128` 条消息。
-- 底座向单个插件同步发送控制命令或调用 `SendEvent` 时，写入队列已满最多等待 `5` 秒，超时后丢弃并计数；而直播高并发异步分发路径（`EnqueueEvent`）在队列已满（默认 `128` 条）时会立即丢弃并计数，避免阻塞主分发循环影响其他插件。每个插件拥有独立的事件分发队列，因此某个慢插件不会阻塞其他插件接收事件。
-- 单次写入插件 stdin 的超时上限为 `5` 秒。
-- 同一插件的所有消息经同一队列串行写入，保证事件到达顺序与分发顺序一致。插件不需要处理并发行，只需要保证逐行读取、逐行解析。
-- 底座默认每 `10` 秒向已启动的插件发送一次 `ping`。插件必须返回相同 `id` 的 `pong`。
-- 超过 `30` 秒没有收到任何 `pong`（约连续 `3` 次 ping 无应答）时，底座判定该插件失联并进行隔离，界面中的运行统计会显示心跳失败次数。插件进程本身的存活状态、发送数量、丢弃数量、队列深度和平均写入延迟，都可以在插件页的运行统计中查看。
+底座与每个插件之间维护独立的异步有界写入队列与单写者 goroutine：
 
-### 运行环境与数据目录
+- **队列容量与背压**：每插件默认容量为 `128` 条消息。
+  - 直播高并发异步分发路径（`EnqueueEvent`）在队列满时立即丢弃并计数，避免阻塞主分发循环影响其他插件；
+  - 同步控制命令或 `SendEvent` 在队列满时最多等待 `5s`，超时后丢弃并计数；
+  - 单次写入插件 `stdin` 的超时上限为 `5s`。
+- **串行保序**：同一插件的全部消息由同一队列串行写入 `stdin`，到达顺序与分发顺序一致，插件只需逐行读取、逐行解析。
+- **心跳保活**：底座默认每 `10s` 向运行中插件发送一次 `ping`，插件必须在快速通道原样回复相同 `id` 的 `pong`。超过 `30s`（约连续 `3` 次 `ping`）未收到匹配 `pong`，底座判定该插件失联并隔离。插件的存活状态、发送数、丢弃数、队列深度、平均写入延迟及心跳失败次数均可在插件详情页查看。
 
-插件子进程的环境变量经过过滤，只继承定位系统与解释器所需的变量，例如 `PATH`、`SYSTEMROOT`、`TEMP`、`LOCALAPPDATA` 等。`BILI_*`、`SRELM_*` 以及名称中含有 `TOKEN`、`SECRET`、`PASSWORD`、`COOKIE` 的变量不会被继承。登录会话、Cookie 与弹幕认证 token 不会通过环境变量、事件或插件配置发送给插件。
+---
 
-当前插件仍与底座运行在同一 Windows 用户下，不是文件系统沙箱。恶意插件可以尝试直接读取该用户的本地数据文件；底座只应安装可信插件。真正的同用户凭据隔离需要独立安全主体、AppContainer 或专用凭据代理。
+## 3. 运行环境与数据目录隔离
 
-底座在启动插件时显式传入一个变量：
+- **环境变量白名单**：插件子进程仅继承定位系统与运行时所需的基础变量（如 `PATH`、`SYSTEMROOT`、`TEMP`、`LOCALAPPDATA` 等）。`BILI_*`、`SRELM_*` 以及名称含 `TOKEN`、`SECRET`、`PASSWORD`、`COOKIE` 的变量全部过滤不继承；登录会话、Cookie 与弹幕认证 Token 绝不会通过环境变量、事件或配置发给插件。
+- **同用户进程边界**：插件当前仍与底座运行在同一 Windows 用户权限下，并非操作系统级文件系统沙箱；底座只应安装来源可信的插件。
+- **插件可写数据目录**：桌面端与 `cmd/base` 启动插件前均会创建并显式注入：
 
 ```text
 SRELM_PLUGIN_DATA_DIR=<程序目录>/plugin-data/<插件名>
 ```
 
-该目录在启动前创建，是插件唯一可写的运行时数据位置。插件应当把配置、缓存和运行时文件写在这里，不要写入插件安装目录。安装目录用于存放插件代码与清单，可能位于程序目录并需要保留为只读使用。
+插件必须将配置文件、状态、规则、缓存与上传资源写入 `SRELM_PLUGIN_DATA_DIR`，禁止写入只读的插件安装目录（在脱离底座单独调试时若该变量为空，应安全回退到本地临时或工作目录）。
 
-## 插件 -> 底座
+---
 
-就绪：
+## 4. 插件 → 底座（Plugin to Host）
+
+### 4.1 就绪声明（`ready`）
 
 ```json
-{"v":1,"type":"ready","id":"r1","payload":{"plugin":"Srelm锁链整蛊","version":"1.1.9"}}
+{"v":1,"type":"ready","id":"r1","payload":{"plugin":"Srelm锁链整蛊","version":"1.1.11"}}
 ```
 
-状态和普通动作：
+### 4.2 状态上报与命令响应（`action`）
+
+主动推送状态快照（宿主合并存储，单插件上限 `64` 个键且合并 JSON `<= 64 KiB`）：
 
 ```json
-{"v":1,"type":"action","id":"state-...","payload":{"count":10,"locked":true,"hidden":false}}
+{"v":1,"type":"action","id":"state-1","payload":{"count":10,"locked":true,"hidden":false}}
 ```
 
-带选项的命令响应使用请求的同一个 `id`：
+动态选项扫描响应（必须原样复用请求 `id`）：
 
 ```json
-{"v":1,"type":"action","id":"options:chain:targetTitle:...","payload":{"options":{"targetTitle":["窗口 A","窗口 B"]}}}
+{"v":1,"type":"action","id":"options:chain:targetTitle:1","payload":{"options":{"targetTitle":["窗口 A","窗口 B"]}}}
 ```
 
-日志和心跳：
+### 4.3 结构化日志与心跳回包（`log` / `pong`）
 
 ```json
-{"v":1,"type":"log","id":"log-...","payload":{"level":"info","msg":"rules reloaded"}}
+{"v":1,"type":"log","id":"log-1","payload":{"level":"info","msg":"rules reloaded"}}
 {"v":1,"type":"pong","id":"ping-1"}
 ```
 
-`pong` 必须原样返回 `ping` 的 `id`，用于底座更新该插件的最近心跳时间。
+- `log.level` 支持 `debug`、`info`、`warn`、`error`，宿主单条最多保留 `4000` runes，不得在日志中包含凭据或密钥。
+- `pong` 必须原样返回 `ping` 的 `id`，用于底座刷新插件最近心跳时间戳。
 
-## 生命周期
+---
 
-- 插件启动后 5 秒内必须发送 `ready`，超时判启动失败。
-- 插件崩溃时底座隔离该进程，不退出其他插件。
-- 底座发给同一插件的并发消息必须串行写成完整 JSON 行，插件按行读取即可。
-- 底座使用 Windows Job Object 管理整棵插件进程树。发送 `shutdown` 后 2 秒仍未退出时，底座终止该插件及其派生的子进程；停止插件或退出底座时同样结束整棵树，不残留子进程。
+## 5. 生命周期约束
+
+1. **启动超时**：插件进程启动后 `5s` 内必须在 `stdout` 发送 `ready`，超时判启动失败。
+2. **无黑框静默运行**：Windows GUI 宿主通过 `HideWindow` 与 `CREATE_NO_WINDOW` 启动插件；插件禁止向 `stdout` 打印普通文本、调试横幅或 ANSI 字符。
+3. **故障隔离**：单个插件崩溃或超长行断流时，底座仅隔离该插件，不影响底座及其他插件运行（收集最近 `8 KiB` `stderr` 尾栈用于诊断）。
+4. **进程树回收**：底座通过 Windows Job Object 托管整棵插件进程树；发送 `shutdown` 后排空写队列并等待最多 `2s`，超时仍未退出时强杀该插件及其全部子进程，确保零残留进程。

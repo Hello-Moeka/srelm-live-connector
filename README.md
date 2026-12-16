@@ -1,182 +1,241 @@
 <p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="Srelm B站玩法连接器：把直播事件变成可配置、可扩展的插件能力">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/header/graph.svg?title=Srelm+Live+Connector&subtitle=Bilibili+Live+Plugin+Host+%26+Event+Router&align=left&mode=dark" />
+    <img alt="Srelm Live Connector — Srelm B站玩法连接器" src="https://shieldcn.dev/header/graph.svg?title=Srelm+Live+Connector&subtitle=Bilibili+Live+Plugin+Host+%26+Event+Router&align=left&mode=light" />
+  </picture>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Hello-Moeka/srelm-live-connector/releases/latest"><img alt="Release v1.2.14" src="https://img.shields.io/badge/release-v1.2.14-2ec4b6?style=flat-square"></a>
-  <a href="LICENSE"><img alt="License: AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-2ec4b6?style=flat-square"></a>
-  <img alt="Go 1.26.5" src="https://img.shields.io/badge/Go-1.26.5-00ADD8?style=flat-square&logo=go&logoColor=white">
-  <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=flat-square&logo=windows11&logoColor=white">
-  <img alt="Plugin API 1" src="https://img.shields.io/badge/plugin%20API-1-9a6bff?style=flat-square">
+  <a href="https://github.com/Hello-Moeka/srelm-live-connector/releases/latest"><img alt="GitHub release" src="https://shieldcn.dev/github/release/Hello-Moeka/srelm-live-connector.svg?variant=branded&theme=blue" /></a>
+  <a href="./LICENSE"><img alt="License AGPL-3.0-only" src="https://shieldcn.dev/github/license/Hello-Moeka/srelm-live-connector.svg?variant=secondary" /></a>
+  <img alt="Platform Windows 10 and 11" src="https://shieldcn.dev/badge/Platform-Windows%2010%20%7C%2011-zinc.svg?variant=secondary&logo=windows11" />
+  <img alt="Go 1.26.5" src="https://shieldcn.dev/badge/Go-1.26.5-zinc.svg?variant=secondary&logo=go" />
+  <a href="./contracts/protocol.md"><img alt="Plugin API v1" src="https://shieldcn.dev/badge/Plugin%20API-v1-zinc.svg?variant=secondary" /></a>
 </p>
 
 <p align="center">
-  面向 B 站直播互动的 Windows 桌面连接底座（<code>SrelmB站玩法连接器</code>）。<br>
-  接收弹幕、礼物、上舰、醒目留言与互动事件并归一化，交给独立插件执行可编排玩法。
+  面向 B 站直播互动玩法的 Windows 桌面连接底座（<code>SrelmB站玩法连接器 v1.2.14</code>）。<br />
+  统一处理扫码登录、WSS 弹幕解包、事件归一化与独立插件托管，把直播互动变成可编排、可热更新的插件能力。
 </p>
 
 <p align="center">
   <strong><a href="https://github.com/Hello-Moeka/srelm-live-connector/releases/latest">下载最新版本</a></strong>
   ·
-  <a href="#快速开始">快速开始</a>
+  <a href="#发布包与快速开始">快速开始</a>
   ·
-  <a href="./contracts/protocol.md">插件协议</a>
+  <a href="#系统架构与事件流">架构设计</a>
   ·
-  <a href="./docs/PLUGINS.md">插件开发文档</a>
+  <a href="#官方插件生态">官方插件</a>
+  ·
+  <a href="./contracts/protocol.md">协议契约</a>
   ·
   <a href="./docs/PLUGIN-AGENT-PLAYBOOK.md">AI Agent 手册</a>
 </p>
 
-## 看得见的工作流
+---
+
+## 界面一览
 
 <p align="center">
-  <img src="./assets/readme/app-main.png" width="100%" alt="SrelmB站玩法连接器直播连接页，包含扫码登录、直播间配置和插件运行状态">
+  <img src="./assets/readme/app-main.png" width="100%" alt="SrelmB站玩法连接器直播连接页，包含扫码登录、直播间配置和插件运行状态" />
 </p>
 
-底座只处理 B 站直播接入、事件标准化、插件进程托管、通用管理界面渲染和在线更新调度。每个插件都是独立原生子进程，拥有自己的异步写入队列、配置表单、事件规则页和业务状态；单个慢插件或异常插件会被隔离，不会阻塞其他插件接收事件。
+> [!NOTE]
+> 底座本身不包含任何特定玩法的硬编码逻辑，只承担 B 站接入、事件标准化、插件生命周期托管、通用管理界面渲染与在线更新调度。每个插件都是独立原生子进程，拥有各自的异步队列、配置表单、事件规则页与运行数据目录；单个慢插件或崩溃插件会被自动隔离，不影响其他插件与直播间主链路。
 
 <details>
-<summary><strong>查看插件管理页面</strong></summary>
-<br>
+<summary><strong>查看插件管理与详情托管界面截图</strong></summary>
+<br />
 <p align="center">
-  <img src="./assets/readme/app-plugins.png" width="100%" alt="SrelmB站玩法连接器插件管理页，显示插件版本、状态、订阅事件和启动入口">
+  <img src="./assets/readme/app-plugins.png" width="100%" alt="SrelmB站玩法连接器插件管理页，显示插件版本、状态、订阅事件与启停入口" />
 </p>
 </details>
 
-## 发布包与安装程序
-
-首次使用推荐 `Setup` 安装程序或 `bundle` 便携合集；已有底座只需升级单个插件时使用对应 `plugin` 包；仅需连接器核心或自行开发插件时使用 `base`。
-
-| 发布产物 | 适合场景 | 内容 |
-| --- | --- | --- |
-| `Setup` | 桌面一键安装与覆盖升级 | 安装向导，可选预装 `Srelm锁链整蛊 v1.1.11`、`直播间大富翁 v1.0.5`、`捡叶子模拟器 v1.0.4` |
-| `bundle` | 绿色便携、开箱即用 | 底座 `v1.2.14` + 上述三个官方插件全部预装启用 |
-| `base` | 只使用底座或自研插件 | 底座 `v1.2.14`，不含官方插件 |
-| `plugin` | 已有底座，单独安装或更新 | 分别对应三个官方插件的独立 ZIP 包 |
-
-压缩包解压后请保留完整目录。程序为便携模式，配置、登录会话和插件数据都会保存在主程序所在目录（`plugin-data/<插件名>/`）。运行日志当前仅保留在本次进程内存中，退出程序后不落盘。
+---
 
 ## 底座核心能力
 
-| 能力领域 | 实际实现 |
+| 能力域 | 实现要点 |
 | --- | --- |
-| 直播接入 | B 站客户端扫码登录（DPAPI 加密 `session.dat`）、WBI 签名解析、多节点 WSS 连接、有界解压与断线重连监管 |
-| 事件归一化 | 将 JSON 与 V2 Protobuf 原始包统一为 `schemaVersion=1` 六类事件，丢弃重复汇总包并自动提取/按需补全 `user.face` 头像 |
-| 插件宿主 | 清单扫描、`minBaseVersion` 门禁、ZIP/文件夹导入更新卸载、独立详情页、表单配置、快捷操作与可视化事件规则 |
-| 进程保障 | 128 条独立有界队列、5s 写入超时、10s/30s 心跳失联隔离、`CREATE_NO_WINDOW` 静默无黑框、Windows Job Object 进程树回收 |
-| 在线更新 | 基于 Ed25519 签名验证与 SHA-256 校验，支持底座原地热重启（`.exe.old` + `--wait-pid`）与插件不断播秒级热更新 |
-| 桌面体验 | 按程序目录隔离的单实例、系统托盘与关闭确认、8 步底座引导与 `onboarding.json` 插件聚光灯引导、内置模拟触发器 |
+| **直播接入与会话保护** | B 站客户端扫码登录、Windows 当前用户 DPAPI 加密 `session.dat`、WBI 签名解析、多节点 WSS 监管、有界防炸弹解压（累计 `<= 16 MiB` / 深度 `<= 4` / 子包 `<= 512`）与断线退避重连 |
+| **事件归一化与头像补全** | 将 JSON 与 `SEND_GIFT_V2` / `INTERACT_WORD_V2` Protobuf 及 `USER_TOAST_MSG_V2` 统一映射为 `schemaVersion=1` 六类事件，过滤重复连击/汇总包，提取并 `800ms` 按需补全 `user.face` |
+| **通用插件宿主界面** | 仅凭 `plugin.json`（与可选 `onboarding.json`）零前端代码渲染配置表单（8 个 `x-*` 扩展）、快捷操作按钮、状态看板、结构化日志、可编辑文件、可视化事件规则及聚光灯新手引导 |
+| **进程隔离与资源回收** | 每插件 `128` 条独立异步有界队列、5s 写入超时、10s/30s 心跳失联隔离、Windows `CREATE_NO_WINDOW` 静默无黑框启动、Windows Job Object 整棵进程树 `2s` 优雅退场回收 |
+| **签名在线更新与热更新** | 对接 `https://update.srelm.cn`，内置 Ed25519 公钥（`srelm-ed25519-2026-01`）Fail-Closed 验签与 SHA-256 校验，支持底座 `.exe.old` 原地热重启及插件不断播秒级热更新 |
+| **桌面运维与离线联调** | 按程序目录隔离的单实例互斥、系统托盘与关闭确认、`minBaseVersion` 全链路门禁、2 分钟事件去重窗口以及内置 5 类业务事件「模拟触发」联调器 |
 
-## 事件如何流动
+---
 
-<p align="center">
-  <img src="./assets/readme/event-pipeline.svg" width="100%" alt="事件从B站直播经过底座归一化、独立队列和插件规则，最终输出到全屏、窗口或OBS浏览器源">
-</p>
+## 系统架构与事件流
 
-1. 底座登录 B 站并接入直播间 WSS 流，拦截重解析点/恶意帧并去重。
-2. 原始数据被归一化为精简事件信封；Cookie、认证 Token 与完整原始 WS 包绝不进入插件。
-3. 每个插件使用独立的异步有界写入队列与事件分发队列；单个慢插件不会拖慢其他插件。
-4. 插件根据事件规则更新状态，并输出全屏覆盖、窗口跟随或 OBS 浏览器源。
+![Srelm B站玩法连接器宿主与插件解耦架构](./assets/readme/architecture.svg)
 
-## 快速开始
+![直播事件全链路处理流程](./assets/readme/event-pipeline.svg)
 
-### 1. 运行环境
+1. **接入与防御**：底座登录 B 站并接入直播间 WSS 流，拦截恶意重解析点/超限压缩帧，并丢弃 `COMBO_SEND`、`COMBO_END`、`GIFT_STAR_PROCESS`、`LIKE_INFO_V3_UPDATE` 等派生汇总噪声包。
+2. **最小化归一化**：原始包被清洗为精简事件信封（`danmu`、`gift`、`guard`、`superchat`、`interact`、`system`），桌面端在 `2 分钟` 窗口内按事件 `id` 去重，并在出站前执行严格校验。
+3. **异步隔离投递**：每个运行中插件拥有独立的 `128` 条异步写入队列与单写者 goroutine，仅接收其 `subscribe` 声明的事件类型；慢插件或异常插件被隔离，绝不拖慢其他插件。
+4. **宽容消费与多端输出**：插件以 **Tolerant Reader**（宽容读取）方式解析事件并原子持久化到 `SRELM_PLUGIN_DATA_DIR`，再输出为 Win32 覆盖层、独立交互窗或 `127.0.0.1` OBS 浏览器源。
 
-- Windows 10 或 Windows 11 x64
-- Microsoft Edge WebView2 Runtime
-- 解压或安装目录对当前用户可写
+> [!IMPORTANT]
+> **凭据与隐私红线**：登录 `session.dat`（Cookie）、弹幕认证 Token、原始 WebSocket 帧及粉丝勋章/房管标识**绝不会**通过事件、环境变量或配置文件发送给插件。插件与底座的通信边界详见 [contracts/protocol.md](./contracts/protocol.md) 与 [B 站事件映射](./docs/EVENT-MAPPING.md)。
 
-### 2. 启动流程
+---
+
+## 官方插件生态
+
+本工作区统一维护基于 `Plugin API 1` / `Event Schema 1` 的独立官方插件（均拥有独立 `go.mod`，严禁反向依赖底座内部包）：
+
+| 插件 | `name`（稳定 ID） | 版本 | 订阅事件 | 核心能力 | 打包归属 | 文档 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `Srelm锁链整蛊` | `Srelm锁链整蛊` | `v1.1.11` | `danmu` / `gift` / `guard` / `superchat` / `interact` | 直播事件换算为锁链计数，支持全屏覆盖、窗口跟随与 OBS 浏览器源，接入 `eventRules` 与 9 步引导 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-chain/README.md) |
+| `直播间大富翁` | `srelm-monopoly` | `v1.0.5` | `gift` / `danmu` | 双窗口大富翁棋盘玩法（最高 60 格），支持 5 套造型、6 套配色、头像代理、乐观锁双文件存档与端口顺延回写 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-monopoly/README.md) |
+| `捡叶子模拟器` | `捡叶子模拟器` | `v1.0.6` | `gift` / `guard` / `superchat` | Vue 3 + PixiJS v8 互动挂机游戏，含 25 节点技能树、特殊叶合批渲染、SSE `Last-Event-ID` 补发与端口顺延回写 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-leaf/README.md) |
+| `鼠标写字帖` | `srelm-copybook` | `v1.0.0` | `gift` / `danmu` / `guard` / `superchat` / `interact` | 礼后弹幕定向采集，Wails 独立原生写字窗 + 离线严格笔顺描红 + OBS 横竖屏实时同步 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-copybook/README.md) |
+
+---
+
+## 发布包与快速开始
+
+### 1. 发布产物选型
+
+首次使用推荐 `Setup` 安装程序或 `bundle` 便携合集；已有底座仅需升级单个插件时使用对应 `plugin` 包；仅需连接器核心或自研插件时使用 `base`。
+
+| 发布产物 | 适合场景 | 包含内容 |
+| --- | --- | --- |
+| `Setup` | Windows 一键安装与覆盖升级 | 安装向导，可选预装 `Srelm锁链整蛊 v1.1.11`、`直播间大富翁 v1.0.5`、`捡叶子模拟器 v1.0.6`、`鼠标写字帖 v1.0.0` |
+| `bundle` | 绿色便携、开箱即用 | 底座 `v1.2.14` + 上述 4 个官方插件全部预装启用 |
+| `base` | 仅用底座或开发第三方插件 | 底座 `v1.2.14` 核心程序，不含预装插件 |
+| `plugin` | 已有底座单独安装或更新 | 各官方插件的独立 ZIP 包 |
+
+> 压缩包解压后请保留完整目录。程序默认以**便携模式**运行：配置、DPAPI 加密登录会话与插件数据均保存在主程序所在目录（`plugin-data/<插件名>/`）。运行日志当前仅保留在本次进程内存中，退出程序后不自动落盘。
+
+### 2. 运行环境与启动四步
+
+- **运行环境**：Windows 10 / 11 x64 · Microsoft Edge WebView2 Runtime · 主程序所在目录对当前用户可写
 
 ```text
-解压发布 ZIP（或运行 Setup 安装）
-启动 SrelmB站玩法连接器.exe
-使用手机 B 站客户端扫码登录
-输入直播间号并点击连接
+1. 解压发布 ZIP（或运行 SrelmB站玩法连接器-Setup-v1.2.14.exe 安装）
+2. 启动 SrelmB站玩法连接器.exe
+3. 在「直播连接」页使用手机 B 站客户端扫码登录
+4. 输入直播间号并点击连接
 ```
 
-- 使用 `bundle` 时，三个官方插件已预装并启用，可直接启动并点击“进入插件”调整配置与规则。
-- 使用 `base` 时，可在“插件 → 在线安装”（官方插件）或“插件 → 导入 ZIP”导入插件包；本地导入的插件默认停用，需先启用再启动。
-- 离线覆盖更新插件时，选中目标插件并点击“更新 ZIP”，包内 `name` 必须一致且版本须为更高的 `x.y.z`；更新会保持原有启用状态与 `plugin-data/<name>` 数据，完成后手动重启即可。
-- 没有连接真实直播间时，可在“模拟触发”页面构造 5 类模拟业务事件联调，不会访问 B 站。
+> [!TIP]
+> - `base` 版或独立构建插件可在「插件 → 在线安装」或「插件 → 导入 ZIP」引入；本地导入的插件默认处于停用状态，需手动启用后再启动。
+> - 离线覆盖更新时点击「更新 ZIP」，包内 `name` 必须一致且版本需为更高的 `x.y.z`；更新会保留启用状态与 `plugin-data/<name>/` 全部规则和存档。
+> - 未开播或未连接真实直播间时，可直接在「模拟触发」页构造 5 类业务事件与 `face` / `blindGiftName` 进行离线联调（或通过 `go run .\cmd\base -dir <临时目录> -sim` 演练）。
 
-## 官方插件
+---
 
-本工作区统一维护三个基于 `Plugin API 1` / `Event Schema 1` 的独立插件（均拥有独立 `go.mod` 与构建脚本）：
+## 技术栈与硬性协议指标
 
-| 插件 | `name`（稳定 ID） | 版本 | 说明 | 文档 |
-| --- | --- | --- | --- | --- |
-| `Srelm锁链整蛊` | `Srelm锁链整蛊` | `v1.1.11` | 直播事件换算为锁链计数，支持全屏覆盖、窗口跟随与 OBS 浏览器源 | [插件 README](./plugins/srelm-chain/README.md) |
-| `直播间大富翁` | `srelm-monopoly` | `v1.0.5` | 双窗口大富翁棋盘互动玩法，支持 5 套造型、自定义配色、头像代理与 OBS 透明源 | [插件 README](./plugins/srelm-monopoly/README.md) |
-| `捡叶子模拟器` | `捡叶子模拟器` | `v1.0.4` | 直播事件驱动的捡叶子互动游戏，包含 25 节点技能树、特殊叶连锁、SSE 补发与调试面板 | [插件 README](./plugins/srelm-leaf/README.md) |
+| 组件 | 核心技术栈 |
+| --- | --- |
+| **桌面底座 (`cmd/gui-wails`)** | Go `1.26.5` · Wails `v2.10.1` · React `18.2.0` · TypeScript `4.6.4` · Vite `3.0.7` · Vitest `0.34.6` |
+| **网络与 Windows 集成 (`internal/`)** | `gorilla/websocket` · `andybalholm/brotli` · `skip2/go-qrcode` · `golang.org/x/sys`（Job Object / DPAPI / 重解析点防护） |
+| **官方插件生态 (`plugins/`)** | `Srelm锁链整蛊`（纯 Go + Win32）· `直播间大富翁`（Go `1.24` + React `19`）· `捡叶子模拟器`（Go `1.26` + Vue `3.5` + PixiJS `8.9`）· `鼠标写字帖`（Go `1.26` + Wails `v2.10.1` + React `19`） |
+
+<details>
+<summary><strong>查看协议与运行时硬性数值上限表（核实自源码）</strong></summary>
+
+| 指标项 | 硬性限制 | 源码位置 |
+| --- | --- | --- |
+| stdio 消息单行上限 | `1 MiB`（UTF-8 JSON Lines） | `internal/ipc/protocol.go` |
+| 启动 `ready` 超时 | `5s` | `internal/plugin/process.go` |
+| 心跳发送周期 / 失联判死 | 每 `10s` 发送 `ping` / 超 `30s`（约 3 次未回 `pong`）判失联 | `internal/plugin/process.go` |
+| 异步写入队列 / 写入超时 | 每插件 `128` 条；同步入队 wait `5s`（直播异步满立即丢弃）；单次写 `5s` | `internal/plugin/process.go` |
+| `shutdown` 优雅退出宽限 | `2s`，超时强杀整棵 Windows Job Object 进程树 | `internal/plugin/process.go` |
+| 命令同步等待上限 | `8s`（`x-optionsCommand` / `eventRules` 重载与试算） | `cmd/gui-wails/plugin_actions.go` / `event_rules.go` |
+| 状态快照与日志保留上限 | 单插件最多 `64` 个键 / `64 KiB`；单条日志 `4000` runes | `cmd/gui-wails/plugin_actions.go` |
+| 清单 / 引导 / 可编辑文件 | `plugin.json <= 4 MiB`；`onboarding.json <= 256 KiB`；`editableFiles <= 2 MiB` | `importer.go` / `onboarding.go` / `plugin_actions.go` |
+| ZIP 导入安全限制 | 最多 `2048` 个文件；解压总大小 `<= 256 MiB`；禁止重解析点 | `internal/plugin/importer.go` / `internal/fsutil/` |
+
+</details>
+
+---
 
 ## 文档导航（四层体系 + AI Agent 入口）
 
 - **AI Agent 入口**：
-  - [工作区行为守则与开发红线（AGENTS.md）](./AGENTS.md)
-  - [AI Agent 插件开发执行手册](./docs/PLUGIN-AGENT-PLAYBOOK.md)
+  - [工作区行为守则与发布红线（AGENTS.md）](./AGENTS.md)
+  - [AI Agent 插件开发执行手册（Playbook）](./docs/PLUGIN-AGENT-PLAYBOOK.md)
 - **Layer 1 · 契约层（最高优先级）**：
-  - [stdio JSON Lines 进程协议](./contracts/protocol.md)
+  - [stdio JSON Lines v1 进程协议](./contracts/protocol.md)
   - [插件清单 Schema](./contracts/plugin.schema.json) · [新手引导 Schema](./contracts/onboarding.schema.json) · [事件信封 Schema](./contracts/event.schema.json)
 - **Layer 2 · 底座层**：
-  - [底座架构、完整能力与更新运维规范](./docs/BASE-ARCHITECTURE.md)
-  - [B 站事件映射与数据契约](./docs/EVENT-MAPPING.md)
-  - [可视化事件规则手册](./docs/EVENT-RULES.md)
+  - [底座架构、能力全景与更新运维规范](./docs/BASE-ARCHITECTURE.md) · [桌面端说明](./cmd/gui-wails/README.md)
+  - [B 站事件映射与数据契约](./docs/EVENT-MAPPING.md) · [可视化事件规则手册](./docs/EVENT-RULES.md)
 - **Layer 3 · 插件开发层**：
   - [插件开发总览](./docs/PLUGINS.md) · [插件开发规范](./docs/PLUGIN-DEVELOPMENT-SPEC.md) · [插件开发指南](./docs/PLUGIN-DEVELOPMENT-GUIDE.md) · [插件验收清单](./docs/PLUGIN-ACCEPTANCE-CHECKLIST.md) · [最小可运行示例](./docs/examples/minimal-plugin/README.md)
 - **Layer 4 · 独立插件文档**：
-  - [Srelm锁链整蛊](./plugins/srelm-chain/README.md) · [直播间大富翁](./plugins/srelm-monopoly/README.md) · [捡叶子模拟器](./plugins/srelm-leaf/README.md)
+  - [Srelm锁链整蛊](./plugins/srelm-chain/README.md) · [直播间大富翁](./plugins/srelm-monopoly/README.md) · [捡叶子模拟器](./plugins/srelm-leaf/README.md) · [鼠标写字帖](./plugins/srelm-copybook/README.md)
 
-## 本地构建与测试
+---
 
-工作区级一键测试与全量打包（Windows PowerShell 5.1）：
+## 本地开发、测试与构建
+
+工作区级一键测试与全量打包（Windows PowerShell 5.1，**在仓库根目录执行**）：
 
 ```powershell
-# 运行底座、前端与全部官方插件及最小示例的测试
+# 1. 运行底座、前端、三个统一打包插件与最小示例的全量检查
 powershell -ExecutionPolicy Bypass -File .\scripts\test-all.ps1
 
-# 一键构建底座、三个官方插件并打包全套发布包与安装程序
+# 2. 一键构建底座、三个统一打包插件并生成发布 ZIP 与 Setup 安装程序
 powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1 -Version 1.2.14 -Package
 ```
 
-也可按组件单独执行：
+<details>
+<summary><strong>查看分模块检查、独立插件构建（含鼠标写字帖）与 dist 产物清单</strong></summary>
 
 ```powershell
-go test -count=1 ./...
+# 底座 Go 静态检查与竞态测试
 go vet ./...
+go test -race -count=1 ./internal/... ./cmd/base ./cmd/gui-wails
 
-Set-Location cmd/gui-wails/frontend
-npm ci
-npm run build
-Set-Location ../../..
-
+# 单独构建底座桌面端（需先在 cmd/gui-wails/frontend 执行 npm ci && npm run build）
 powershell -ExecutionPolicy Bypass -File .\scripts\build-app.ps1 -Version 1.2.14
+
+# 单独构建各官方插件
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-chain\scripts\build.ps1
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-monopoly\scripts\build-plugin.ps1
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-leaf\scripts\build.ps1
+powershell -ExecutionPolicy Bypass -File .\plugins\srelm-copybook\scripts\build-plugin.ps1
+
+# 单独执行统一发布打包（生成 base / bundle / 三个已合入插件 ZIP / Setup / SHA256SUMS.txt）
 powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version 1.2.14
 ```
 
-`package-release.ps1` 会校验版本号、ZIP 单根目录结构、必需文档与敏感运行数据隔离，并生成以下产物：
+`package-release.ps1` 会校验版本号、`README.md` 与 `docs/BASE-ARCHITECTURE.md` 存在性及敏感运行数据隔离，在 `dist/` 生成：
 
 ```text
 dist/srelm-live-connector-v1.2.14-base.zip
 dist/srelm-live-connector-v1.2.14-bundle.zip
 dist/srelm-chain-prank-v1.1.11-plugin.zip
 dist/srelm-monopoly-v1.0.5-plugin.zip
-dist/srelm-leaf-simulator-v1.0.4-plugin.zip
+dist/srelm-leaf-simulator-v1.0.6-plugin.zip
 dist/SrelmB站玩法连接器-Setup-v1.2.14.exe
 dist/SHA256SUMS.txt
 ```
 
+`鼠标写字帖` 独立构建产物输出至 `plugins/srelm-copybook/dist/srelm-copybook-v1.0.0-plugin.zip`。
+
+</details>
+
+---
+
 ## 安全与隐私边界
 
-- `session.dat` 使用 Windows 当前用户 DPAPI 加密保存在主程序目录。
-- Cookie、登录会话和认证 Token 绝不会通过插件事件、配置或环境变量下发给插件。
-- 插件仍运行在当前 Windows 用户身份下，并非操作系统内核级沙箱；底座只应安装来源可信的插件。
-- 浏览器源地址可能包含随机访问 Token，请勿在直播画面、截图或公开日志中泄露完整 URL。
-- 安全边界详情见[插件开发规范的安全要求](./docs/PLUGIN-DEVELOPMENT-SPEC.md#9-安全要求)与[进程协议说明](./contracts/protocol.md#运行环境与数据目录)。
+> [!WARNING]
+> **同用户进程模型**：插件目前与底座运行在同一 Windows 用户权限下，**并非操作系统内核级或 AppContainer 文件系统沙箱**；请仅导入与运行来源完全可信的插件。
+
+- `session.dat` 使用 Windows 当前用户 DPAPI 加密存储在主程序目录；Cookie 与弹幕认证 Token 绝不会发给插件。
+- `!dev` 正式生产构建屏蔽 `SRELM_UPDATE_BASE_URL` / `SRELM_UPDATE_KEY_ID` / `SRELM_UPDATE_PUBKEY_B64` 环境变量覆盖，仅信任内置 `https://update.srelm.cn` 与内置 Ed25519 公钥。
+- 本地浏览器源地址（如 `overlay?token=...`）可能包含访问密钥，请勿在直播画面、截图或公开日志中泄露完整 URL。
+- 详情见 [插件开发规范安全要求](./docs/PLUGIN-DEVELOPMENT-SPEC.md#9-安全要求) 与 [进程协议运行环境](./contracts/protocol.md#3-运行环境与数据目录隔离)。
+
+---
 
 ## 许可证
 
-本项目采用 [`AGPL-3.0-only`](./LICENSE)。第三方依赖和字体继续遵循各自许可证；前端内置字体许可见 [`OFL.txt`](./OFL.txt)。
+本项目采用 [`AGPL-3.0-only`](./LICENSE) 开源许可。第三方依赖与字体各自遵循原许可证；底座前端内置字体许可见 [`OFL.txt`](./OFL.txt)。

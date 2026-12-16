@@ -9,6 +9,7 @@
 ## 1. 协议与契约单页速查卡
 
 ### 1.1 `plugin.json` 完整参照模板
+
 > **注意**：底座对 `plugin.json` 开启 `DisallowUnknownFields()`，任何未列出字段（包括 `sourceDir` 等历史字段）均会导致拒绝加载。
 
 ```json
@@ -77,10 +78,12 @@
   }
 }
 ```
+
 - 若插件不依赖 `1.2.9+` 的 `user.face`、`1.2.10+` 的 `onboarding.json` 或 `1.2.14` 特性，**建议省略 `minBaseVersion`** 以兼容所有 `API 1` 底座。
 - `subscribe` 只能包含实际消费的类型（从 `danmu`、`gift`、`guard`、`superchat`、`interact`、`system` 中选取）。
 
 ### 1.2 `configSchema` 全部 8 个受支持的 `x-*` UI 扩展
+
 | 键 | 宿主处理位置 | 精确语法 |
 | --- | --- | --- |
 | `x-order` | `App.tsx` | 数字，越小越靠前（缺省 `1_000_000`） |
@@ -93,6 +96,7 @@
 | `x-copyTitle` | `App.tsx` | 字符串，配合 `x-copyUrlTemplate` 显示卡片标题（缺省 `"浏览器源"`） |
 
 ### 1.3 `onboarding.json` 合法 `targetId`（`data-tour-id`）完整清单
+
 - 通用详情页：`plugin-detail-tabs`、`plugin-status-panel`、`plugin-stats-panel`、`plugin-actions-panel`、`config-save-footer`
 - 配置字段：`config-field-<fieldKey>`（将 `<fieldKey>` 替换为 `configSchema.properties` 中的实际属性名）
 - 事件规则页：`er-header-panel`、`er-tabs-bar`、`er-rules-list`
@@ -102,6 +106,7 @@
 ### 1.4 双向 IPC 消息样本（stdio UTF-8 单行 JSON）
 
 **底座 → 插件**：
+
 ```json
 {"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.2.14","protocol":1}}
 {"v":1,"type":"ping","id":"ping-42"}
@@ -114,6 +119,7 @@
 ```
 
 **插件 → 底座**：
+
 ```json
 {"v":1,"type":"ready","id":"r1","payload":{"plugin":"my-plugin","version":"1.0.0"}}
 {"v":1,"type":"pong","id":"ping-42"}
@@ -125,6 +131,7 @@
 ```
 
 ### 1.5 六类 `event` 完整样本
+
 ```json
 {"v":1,"type":"event","id":"ev-1","payload":{"schemaVersion":1,"id":"bili-1","kind":"danmu","source":"bilibili","ts":"2026-12-16T05:00:00Z","room":"23617630","user":{"uid":1001,"uname":"观众A","face":"https://i0.hdslb.com/bfs/face/a.jpg"},"data":{"text":"你好"}}}
 {"v":1,"type":"event","id":"ev-2","payload":{"schemaVersion":1,"id":"bili-2","kind":"gift","source":"bilibili","ts":"2026-12-16T05:00:01Z","room":"23617630","user":{"uid":1001,"uname":"观众A"},"data":{"giftName":"爱心抱枕","blindGiftName":"心动盲盒","quantity":2,"unitPrice":1}}}
@@ -168,18 +175,22 @@
 ## 4. AI Agent 标准交付流水线（6 阶段）
 
 ### 阶段 1：清单与协议建模
+
 - 确定唯一稳定 `name`（纯目录安全名），设定 `subscribe` 最小集合与 `permissions`。
 - 设计 `configSchema`（使用 8 个标准 `x-*` 扩展）、`actions`、`status.fields`（`<= 64` 键）、可选 `eventRules` 与 `onboarding.json`（严格对照 `data-tour-id` 列表）。
 
 ### 阶段 2：实现独立协议内核
+
 - 实现带行界限制的读取器（防超长行截断卡死）+ 单写者发送器 + `ready`/`ping`/`shutdown` 生命周期 + 宽容事件解析器。
 - 从 `os.Getenv("SRELM_PLUGIN_DATA_DIR")` 定位可写数据目录（空值回退本地临时/工作目录，方便脱离底座直接测试）。
 
 ### 阶段 3：实现业务逻辑与持久化
+
 - 实现事件幂等去重、配置热重载、状态节流上报（建议 `200ms` 合并）、原子持久化与损坏备份。
 - 若含本地 Web 服务：实现端口顺延 + `config.json` 回写 + `127.0.0.1` 绑定 + `browserSourceUrl` 上报。
 
 ### 阶段 4：编写必备自动化测试套件
+
 每个新插件的 Go 测试必须包含以下 6 类用例：
 1. **清单与引导合法性校验测试**：使用 JSON 解码校验 `plugin.json`（含 `DisallowUnknownFields` 语义模拟或通过工作区底座测试）及 `onboarding.json` 无重复步骤 ID。
 2. **协议生命周期测试**：验证 5s 内输出 `ready`、`ping` 秒回同 `id` `pong`、`shutdown` 与 `stdin` EOF 优雅退出、超长行/坏 JSON 恢复不崩。
@@ -189,6 +200,7 @@
 6. **状态大小限制自检**：确保上报的状态键数 `<= 64` 且 JSON 体积远低于 `64 KiB`。
 
 ### 阶段 5：本地编译与 `cmd/base -sim` 实测
+
 ```powershell
 # 在插件目录
 go test -race -count=1 ./...
@@ -204,6 +216,7 @@ go run .\cmd\base -dir $work -sim
 ```
 
 ### 阶段 6：工作区回归与发布规范检查
+
 - 若插件属于本仓库，更新对应构建/测试/打包脚本后执行 `.\scripts\test-all.ps1` 并确保全绿；
 - 按 [AGENTS.md](../AGENTS.md) 强制规则向用户报告验收结果，**禁止擅自 `git push` 或远端发布**。
 

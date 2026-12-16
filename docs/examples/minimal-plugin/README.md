@@ -1,4 +1,4 @@
-# 最小 Srelm 插件（minimal-plugin）
+# 最小 Srelm 插件（`minimal-plugin`）
 
 这是一个零第三方依赖的 Go 插件最小可运行示例，演示如何接入 **Srelm 直播底座（`v1.2.14`）**：
 
@@ -7,14 +7,19 @@
 - 消费端宽容读取（Tolerant Reader）及未来底座未知字段夹具单元测试；
 - `SRELM_PLUGIN_DATA_DIR` 读取、配置热重载（`reload-config`）与动态选项扫描响应（`scan-targets`）。
 
+---
+
 ## 构建与自测
 
+在 `docs\examples\minimal-plugin` 目录运行：
+
 ```powershell
-go mod tidy
 go test -count=1 ./...
 go vet ./...
 go build -trimpath -ldflags="-s -w" -o ".\minimal-plugin.exe" .
 ```
+
+---
 
 ## 本地协议演练（`cmd/base -sim`）
 
@@ -36,6 +41,8 @@ go run .\cmd\base -dir $root -sim
 ```
 
 > **提示**：桌面端与 `cmd/base`（`v1.2.14+`）启动插件时均会自动创建并注入 `SRELM_PLUGIN_DATA_DIR`（位于 `$root\plugin-data\minimal-plugin`）；若直接脱离底座单独运行 `minimal-plugin.exe`（该变量为空），示例会安全回退到内存默认配置。
+
+---
 
 ## 打包为可导入 ZIP
 

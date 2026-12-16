@@ -1,51 +1,92 @@
-# Srelm锁链整蛊
+# Srelm锁链整蛊 (`Srelm锁链整蛊`)
 
-`Srelm锁链整蛊` 是 `SrelmB站玩法连接器` 的官方独立插件，将直播间的弹幕、礼物、上舰、醒目留言与互动事件转换为可编排的计数规则，并通过全屏覆盖、窗口跟随或 OBS 浏览器源呈现锁链计数效果。
+`Srelm锁链整蛊` 是 `SrelmB站玩法连接器` 的官方原生独立插件，将直播间的弹幕、礼物、上舰、醒目留言与互动事件转换为可编排的计数规则，并通过全屏覆盖、窗口跟随或 OBS 浏览器源实时呈现锁链计数与控场效果。
 
-当前版本：`v1.1.10`
+当前版本：`v1.1.11` · 稳定 ID (`name`)：`Srelm锁链整蛊`
+
+---
 
 ## 运行与兼容要求
 
-- 运行平台：Windows 10/11 x64
-- 契约基线：`pluginApiVersion: 1`、`eventSchemaVersion: 1`（未额外声明 `minBaseVersion`，兼容同契约版本的所有底座；配合底座 `v1.2.10+` 可显示 9 步新手引导）
-- 权限声明：`keyboardMouse`、`overlay`、`network`
+| 项目 | 要求 / 基线 |
+| --- | --- |
+| 运行平台 | Windows 10 / 11 x64 |
+| 契约基线 | `pluginApiVersion: 1` · `eventSchemaVersion: 1`（未声明 `minBaseVersion`，兼容同契约版本全部底座；搭配底座 `v1.2.10+` 展示 9 步新手引导） |
+| 订阅事件 | `danmu`、`gift`、`guard`、`superchat`、`interact` |
+| 权限声明 | `keyboardMouse`、`overlay`、`network` |
+| 技术栈 | 独立 Go Module（`plugins/srelm-chain/go.mod`，Go `1.26.5` + `golang.org/x/sys`） |
+
+---
 
 ## 安装与在线热更新
 
-- **在线安装 / 热更新**：在底座「插件」页直接点击「在线安装」或「热更新」（底座可在不断开 B 站直播连接的前提下秒级切换插件目录并恢复运行）。
-- **离线导入 / 覆盖更新**：在底座「插件」页选择「导入 ZIP」或「更新 ZIP」，导入 `srelm-chain-prank-v1.1.10-plugin.zip`。更新会保留启用状态及 `plugin-data/Srelm锁链整蛊/` 下的规则、配置与运行状态。
+- **在线安装 / 热更新**：在底座「插件」页直接点击「在线安装」或「热更新」，可在不断开 B 站直播连接的前提下秒级切换版本并按原状态拉起。
+- **离线导入 / 覆盖更新**：在底座「插件」页选择「导入 ZIP」或「更新 ZIP」，导入 `srelm-chain-prank-v1.1.11-plugin.zip`（与 `Setup` / `bundle` 预装同源）。更新自动保留启用状态与 `plugin-data/Srelm锁链整蛊/` 下的规则、配置和运行状态。
 
-### 三种锁定形态与操作
+---
 
-- `全屏覆盖`：每台显示器独立透明覆盖层；锁定期间接管键鼠，减数键（默认 `Space`）和急停键（默认 `F12`）有效。
-- `窗口跟随`：仅当选定目标窗口及其子窗口位于前台时显示覆盖层并响应按键，其余时间普通键鼠直通。
-- `仅浏览器源`：通过 `http://127.0.0.1:<端口>/overlay?token=<token>` 输出到 OBS 浏览器源，不接管全局键鼠。
-- **继续本轮 / 设数 / 结束**：急停保留剩余次数并隐藏；点击「继续本轮」先倒计时 10 秒再恢复锁定；「手动设置数量」支持直接输入非负整数。
+## 核心功能与宿主控制面
 
-## 配置项与运行数据目录
+### 1. 三种锁定形态
 
-运行时数据全部写入底座传入的 `SRELM_PLUGIN_DATA_DIR`（`plugin-data/Srelm锁链整蛊/`）：
+| 形态 (`mode`) | 行为说明 |
+| --- | --- |
+| `fullscreen`（全屏覆盖） | 为每台显示器创建透明置顶覆盖层；锁定期间接管键鼠，仅减数键（默认 `Space`）与急停键（默认 `F12`）生效 |
+| `window`（窗口跟随） | 仅当选定目标窗口（含其子窗口）处于前台时显示覆盖层并响应按键，其余时间普通键鼠直通 |
+| `browser`（仅浏览器源） | 仅通过 `http://127.0.0.1:<端口>/overlay?token=<token>` 向 OBS 输出浏览器源（SSE + 轮询降级），不接管本地键鼠 |
 
-- `config.json`：锁定形态、减数键/急停键、目标窗口及浏览器源端口（默认 `17880`，端口被占用时自动向上顺延并上报 `browserSourceUrl`）。
-- `rules.json`：可视化事件规则文件（发布版默认空规则，支持盲盒名称/爆出物双匹配、UID 过滤、单条测试与备份）。
-- `runtime-state.json`：剩余次数与事件去重快照（运行期合并写盘，收到 `shutdown` 时优先刷盘并退出）。
+### 2. 配置项（`configSchema`）与快捷操作（`actions`）
 
-> 更新插件不会删除上述数据目录；**卸载插件会删除整个数据目录**，卸载前请先导出或备份规则。
+- **配置表单**：
+  - `mode`：锁定形态（`fullscreen` / `window` / `browser`）
+  - `unlockKey`：减数按键（支持 `x-keyCapture` 一键录制，默认 `Space`，不可与急停键相同）
+  - `emergencyKey`：急停按键（支持 `x-keyCapture` 一键录制，默认 `F12`，按下立即隐藏覆盖层并释放键鼠、保留剩余次数）
+  - `overlayPort`：本地浏览器源端口（默认 `17880`，支持 `1024-65535`，端口被占用时自动向上顺延并在状态栏上报最新 `browserSourceUrl`）
+  - `targetTitle`：目标窗口标题（`window` 形态下显示，支持点击「扫描」下发 `scan-windows` 获取当前窗口列表）
+- **快捷操作**：
+  - **10 秒后继续本轮（`resume`）**：启动 10 秒倒计时（期间继续隐藏并放行输入），倒计时结束后恢复剩余次数与锁定；
+  - **手动设置数量（`set-count`）**：输入 `0..2147483647` 非负整数立即更新剩余次数；
+  - **结束本轮（`end`，需确认）**：清零次数、释放输入并隐藏覆盖层。
+- **可视化事件规则与新手引导**：
+  - 接入底座 `eventRules`（`rules.json`），支持盲盒名称/爆出礼物名双匹配、UID 过滤、单条无副作用测试与 `.bak` 失败自动回滚；
+  - 内置 9 步聚光灯新手引导（`onboarding.json`）。
+
+---
+
+## 数据目录与持久化机制
+
+运行时数据全部写入底座注入的 `SRELM_PLUGIN_DATA_DIR`（`plugin-data/Srelm锁链整蛊/`）：
+
+| 文件 | 作用与健壮性保障 |
+| --- | --- |
+| `config.json` | 锁定形态、按键、目标窗口与浏览器源端口配置 |
+| `rules.json` | 可视化事件规则文件（默认空规则；使用原子写入并配合底座 `.bak` 回滚） |
+| `runtime-state.json` | 剩余次数与事件去重快照（防抖合并写盘；`main()` 挂载 `defer flushRuntimeState()` 及 `shutdown` 优先刷盘；损坏或不兼容时自动备份 `.corrupt-*.bak` 并上报日志后回退空状态） |
+
+> **注意**：更新插件不会删除上述数据目录；**卸载插件会删除整个数据目录**，卸载前请先导出或备份规则。
+
+---
 
 ## 本地开发、测试与构建
 
-本插件为完全独立的 Go Module（`plugins/srelm-chain/go.mod`），不依赖底座内部包：
+本插件为完全独立的 Go Module（不依赖底座 `internal/*`）：
 
 ```powershell
+# 1. 运行单元测试与静态检查（在 plugins\srelm-chain 目录）
 Set-Location plugins\srelm-chain
-go test -count=1 ./...
+go test -race -count=1 ./...
 go vet ./...
 
-# 构建带 Windows 版本资源的插件可执行文件
+# 2. 在仓库根目录构建带 Windows 版本资源的插件 EXE
 Set-Location ..\..
-powershell -ExecutionPolicy Bypass -File plugins\srelm-chain\scripts\build.ps1
+powershell -ExecutionPolicy Bypass -File .\plugins\srelm-chain\scripts\build.ps1
 ```
 
-## 许可证
+产物输出为 `plugins\srelm-chain\Srelm锁链整蛊.exe`，并已纳入仓库根 `.\scripts\test-all.ps1`、`.\scripts\build-all.ps1`、`.\scripts\package-release.ps1` 与安装程序构建。
 
-遵循仓库根目录 [`LICENSE`](../../LICENSE)（`AGPL-3.0-only`）。
+---
+
+## 许可证与相关文档
+
+- 许可证：遵循仓库根目录 [`LICENSE`](../../LICENSE)（`AGPL-3.0-only`）。
+- 协议与规范：[stdio JSON Lines 协议](../../contracts/protocol.md) · [插件开发规范](../../docs/PLUGIN-DEVELOPMENT-SPEC.md) · [可视化事件规则手册](../../docs/EVENT-RULES.md)
