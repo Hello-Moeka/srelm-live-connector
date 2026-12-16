@@ -1,77 +1,58 @@
 ---
-gsd_state_version: "1.0"
-status: Awaiting next milestone
-stopped_at: Milestone v1 archived; awaiting next milestone definition
-last_updated: "2026-11-03T19:07:10.746Z"
-last_activity: 2026-11-04
-last_activity_desc: Milestone v1 completed and archived
-state_head: 29f4102779abe19972271fe6b412cf409e0bf61b
+gsd_state_version: '1.0'
+milestone: v2.0
+milestone_name: 通用声明式插件授权协议与底座 v1.3.0
+status: planning
+stopped_at: Milestone v2.0 initialized; Phase 4 ready to plan
+last_updated: "2026-12-17T04:15:00+08:00"
+last_activity: 2026-12-17
 progress:
-  total_phases: 3
-  completed_phases: 3
-  total_plans: 6
-  completed_plans: 6
-  percent: 100
-current_phase: 3
+  total_phases: 2
+  completed_phases: 0
+  total_plans: 3
+  completed_plans: 0
+  percent: 0
+current_phase: 4
 ---
 
 # Project State
 
 ## Project Reference
 
-See: `.planning/PROJECT.md` (updated 2026-11-04)
+See: `.planning/PROJECT.md` (updated 2026-12-17)
 
-**Core value:** 真实 B 站直播事件必须稳定、无凭据泄露地送达插件，并能够驱动锁链效果。
-**Current focus:** 规划下一里程碑
+**Core value:** 真实 B 站直播事件必须稳定、可辨识、无凭据泄露地送达插件，并通过通用声明式宿主协议驱动各类独立插件安全运行。
+**Current focus:** Phase 4 — 通用声明式授权契约、清单门禁与宿主 IPC 转发
 
 ## Current Position
 
-Phase: Milestone v1 complete and archived
-Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-11-04 — Milestone v1 completed and archived
+Phase: 4 of 5 (通用声明式授权契约、清单门禁与宿主 IPC 转发)
+Plan: 0 of 2 in current phase
+Status: Ready to plan
+Last activity: 2026-12-17 — Milestone v2.0 initialized (Phases 4-5)
+
+Progress: [░░░░░░░░░░] 0%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 6
-- Average duration: not measured
-- Total execution time: not measured
+- Total plans completed (v1): 6
+- Total plans completed (v2.0): 0
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| 1 | 1 | - | - |
-| 2 | 1 | - | - |
-| 3 | 4 | - | - |
-**Per-Plan Metrics:**
-
-| Plan | Duration | Tasks | Files |
-|------|----------|-------|-------|
-| Phase 03 P02 | unmeasured | 3 tasks | 22 files |
-| Phase 03 P03 | unmeasured | 3 tasks | 20 files |
+| 4 | 0/2 | - | - |
+| 5 | 0/1 | - | - |
 
 ## Accumulated Context
 
 ### Decisions
 
-- Phase 1: B 站会话和连接属于底座，插件只接收归一化事件。
-- Phase 2: GUI 使用 Wails/React，插件业务配置只在插件启动后的子页出现。
-- Phase 3: 登录使用二维码，Cookie 使用 Windows DPAPI 按当前用户加密。
-- Phase 3: 插件永远不接触 Cookie、二维码轮询凭证或 WSS 认证 token。
-- [Phase 03]: 平台提供的发送者统一映射为 user.uid 和 user.uname，事件业务字段不再重复携带用户身份。
-- [Phase 03]: 只要事件包含 user 对象，标准 JSON 契约就同时包含 uid 与 uname；无发送者的 system 事件不带 user。
-- [Phase 03]: SEND_GIFT 批次只转发一次并携带 data.quantity 与单价 data.unitPrice；COMBO_SEND、COMBO_END 和派生汇总包被丢弃。
-- [Phase 03]: 当前房间使用 SEND_GIFT_V2，礼物运行数据位于 data.pb base64 protobuf；V2 与旧 SEND_GIFT 归一化为同一 gift 契约。
-- [Phase 03]: SEND_GIFT_V2 字段 7 作为总价，字段 6 仅作兼容兜底；插件收到的是按数量换算后的单件人民币价格。
-- [Phase 03]: 真实事件历史只保留业务事件；相同原始包在 2 分钟窗口内按稳定哈希去重，系统包不覆盖最近业务事件。
-- [Phase 03]: 当前互动主命令为 INTERACT_WORD_V2，pb 字段 5 为类型（3=分享）；旧 INTERACT_WORD 保留兼容并按 UID+类型+时间合并。
-- [Phase 03]: USER_TOAST_MSG / V2 与 GUARD_BUY 都归为上舰；同一 UID、等级、月份和开始时间在底座按语义身份去重。
-- [Phase 03]: DANMU_MSG、SUPER_CHAT_MESSAGE、LIKE_INFO_V3_CLICK 仍使用 JSON；SC 使用消息 ID 作为稳定身份。
-- [Phase 03]: SEND_GIFT_V2 盲盒字段 9 提供 blindGiftName，字段 10 的每个 gift_items 结果单独分发；规则 giftName 可匹配盲盒名或爆出礼物名。
-- [Phase 03]: 插件只接收执行业务所需的最小归一化字段；完整 raw 包、头像和认证材料保留在底座。
-- [Phase 03]: 插件事件冻结为 schemaVersion=1；顶层只放信封字段和 user，所有业务字段位于 data，旧字段别名不再发送。
+- [v1]: B 站会话和连接属于底座，插件只接收归一化事件，严禁泄露 Cookie/Token。
+- [v1]: 底座与插件彻底解耦，禁止在底座硬编码任何具体插件 ID。
+- [v2.0]: 底座仅通过通用声明式 `license` 清单字段与 `license-*` IPC 转发提供统一激活 UI，绝不参与授权真伪判断。
 
 ### Pending Todos
 
@@ -79,7 +60,7 @@ None yet.
 
 ### Blockers/Concerns
 
-- B 站直播接口来自第三方逆向资料，协议变化需要在新里程碑中通过回归测试和真实连接持续核验。
+- B 站直播接口来自第三方逆向资料，协议变化需持续通过回归测试核验。
 
 ## Deferred Items
 
@@ -90,10 +71,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-11-04
-Stopped at: Milestone v1 archived; awaiting next milestone definition
+Last session: 2026-12-17 04:15
+Stopped at: Milestone v2.0 initialized; ready for `$gsd-plan-phase 4`
 Resume file: None
-
-## Operator Next Steps
-
-- Start the next milestone with $gsd-new-milestone
