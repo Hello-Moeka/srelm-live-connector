@@ -142,3 +142,54 @@ func TestRuntimeStateRestoresSeenEventIDs(t *testing.T) {
 		t.Fatalf("flush restored event IDs: %v", err)
 	}
 }
+
+func TestConfigureRuntimeStateBacksUpCorruptAndUnknownSchema(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{name: "corrupt json", raw: `{"schemaVersion":1,"count":`},
+		{name: "unknown schema", raw: `{"schemaVersion":99,"count":12,"seenEventIDs":["evt-1"]}`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := runtimeStateTestDir(t)
+			path := filepath.Join(dir, "runtime-state.json")
+			if err := os.WriteFile(path, []byte(tc.raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				runtimeStore.configure("")
+				resetSeenEventIDs()
+				st.EndRound()
+			})
+
+			count, err := configureRuntimeState(path)
+			if err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+			if count != 0 {
+				t.Fatalf("count = %d, want 0", count)
+			}
+			if c, l, h := st.Snapshot(); c != 0 || l || h {
+				t.Fatalf("state after corrupt fallback = %d/%v/%v, want 0/false/false", c, l, h)
+			}
+			if seenEventID("evt-1") {
+				t.Fatal("seen event window should be reset after corrupt state")
+			}
+
+			backups, gerr := filepath.Glob(filepath.Join(dir, "runtime-state.json.corrupt-*.bak"))
+			if gerr != nil || len(backups) != 1 {
+				t.Fatalf("expected 1 backup file, got %v (err=%v)", backups, gerr)
+			}
+			gotBackup, rerr := os.ReadFile(backups[0])
+			if rerr != nil {
+				t.Fatalf("read backup: %v", rerr)
+			}
+			if string(gotBackup) != tc.raw {
+				t.Fatalf("backup content = %q, want %q", string(gotBackup), tc.raw)
+			}
+		})
+	}
+}

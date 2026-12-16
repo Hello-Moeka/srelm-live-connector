@@ -178,6 +178,8 @@ export interface GameState {
   logs: ActivityLogItem[];
   lastRoll: RollAnimationEvent | null;
   updatedAt: number;
+  configRevision?: number;
+  sessionRevision?: number;
 }
 
 /** 模拟 Srelm v1 礼物事件载荷 */

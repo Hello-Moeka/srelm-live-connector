@@ -139,6 +139,8 @@ func (s *monopolyServer) Listen(startPort int) (net.Listener, int, error) {
 func (s *monopolyServer) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/state", s.handleState)
+	mux.HandleFunc("/api/config", s.handleConfig)
+	mux.HandleFunc("/api/session", s.handleSession)
 	mux.HandleFunc("/api/roll", s.handleRoll)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	mux.HandleFunc("/api/font", s.handleFont)
@@ -203,16 +205,30 @@ func (s *monopolyServer) handleState(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var body struct {
-			SenderID string          `json:"senderId"`
-			State    json.RawMessage `json:"state"`
+			SenderID           string          `json:"senderId"`
+			BaseConfigRevision uint64          `json:"baseConfigRevision"`
+			BaseSessionRev     uint64          `json:"baseSessionRevision"`
+			Force              bool            `json:"force"`
+			State              json.RawMessage `json:"state"`
 		}
 		if err := json.Unmarshal(raw, &body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
 		if len(body.State) > 0 && string(body.State) != "null" {
-			saved, err := s.store.SetStateRaw(body.State)
+			force := body.Force || (body.BaseConfigRevision == 0 && body.BaseSessionRev == 0)
+			saved, err := s.store.SetStateRawChecked(body.State, body.BaseConfigRevision, body.BaseSessionRev, force)
 			if err != nil {
+				if errors.Is(err, ErrRevisionConflict) {
+					writeJSON(w, http.StatusConflict, map[string]any{
+						"ok":       false,
+						"conflict": true,
+						"error":    err.Error(),
+						"state":    saved,
+						"clients":  s.hub.ClientCount(),
+					})
+					return
+				}
 				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 				return
 			}
@@ -224,11 +240,112 @@ func (s *monopolyServer) handleState(w http.ResponseWriter, r *http.Request) {
 			if s.onStatePush != nil {
 				s.onStatePush()
 			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": saved, "clients": s.hub.ClientCount()})
+			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "clients": s.hub.ClientCount()})
+		current, _ := s.store.Snapshot()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": current, "clients": s.hub.ClientCount()})
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (s *monopolyServer) handleConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	var body struct {
+		SenderID           string          `json:"senderId"`
+		BaseConfigRevision uint64          `json:"baseConfigRevision"`
+		Config             *MonopolyConfig `json:"config"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if body.Config == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing config"})
+		return
+	}
+	saved, err := s.store.UpdateConfig(*body.Config, body.BaseConfigRevision)
+	if err != nil {
+		if errors.Is(err, ErrRevisionConflict) {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"ok":       false,
+				"conflict": true,
+				"error":    err.Error(),
+				"state":    saved,
+				"clients":  s.hub.ClientCount(),
+			})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	sender := body.SenderID
+	if sender == "" {
+		sender = "server"
+	}
+	s.BroadcastStateSync(sender, saved)
+	if s.onStatePush != nil {
+		s.onStatePush()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": saved, "clients": s.hub.ClientCount()})
+}
+
+func (s *monopolyServer) handleSession(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	var body struct {
+		SenderID           string           `json:"senderId"`
+		BaseSessionRev     uint64           `json:"baseSessionRevision"`
+		Session            *MonopolySession `json:"session"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if body.Session == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing session"})
+		return
+	}
+	saved, err := s.store.UpdateSession(*body.Session, body.BaseSessionRev)
+	if err != nil {
+		if errors.Is(err, ErrRevisionConflict) {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"ok":       false,
+				"conflict": true,
+				"error":    err.Error(),
+				"state":    saved,
+				"clients":  s.hub.ClientCount(),
+			})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	sender := body.SenderID
+	if sender == "" {
+		sender = "server"
+	}
+	s.BroadcastStateSync(sender, saved)
+	if s.onStatePush != nil {
+		s.onStatePush()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": saved, "clients": s.hub.ClientCount()})
 }
 
 func (s *monopolyServer) handleRoll(w http.ResponseWriter, r *http.Request) {
@@ -242,19 +359,52 @@ func (s *monopolyServer) handleRoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		SenderID  string          `json:"senderId"`
-		State     json.RawMessage `json:"state"`
-		RollEvent json.RawMessage `json:"rollEvent"`
+		SenderID       string           `json:"senderId"`
+		BaseSessionRev uint64           `json:"baseSessionRevision"`
+		Session        *MonopolySession `json:"session"`
+		State          json.RawMessage  `json:"state"`
+		RollEvent      json.RawMessage  `json:"rollEvent"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
 	var saved GameState
-	if len(body.State) > 0 && string(body.State) != "null" {
-		saved, err = s.store.SetStateRaw(body.State)
+	if body.Session != nil {
+		saved, err = s.store.UpdateSession(*body.Session, body.BaseSessionRev)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			if errors.Is(err, ErrRevisionConflict) {
+				writeJSON(w, http.StatusConflict, map[string]any{
+					"ok":       false,
+					"conflict": true,
+					"error":    err.Error(),
+					"state":    saved,
+					"clients":  s.hub.ClientCount(),
+				})
+				return
+			}
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+	} else if len(body.State) > 0 && string(body.State) != "null" {
+		var legacySess MonopolySession
+		if uerr := json.Unmarshal(body.State, &legacySess); uerr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": uerr.Error()})
+			return
+		}
+		saved, err = s.store.UpdateSession(legacySess, body.BaseSessionRev)
+		if err != nil {
+			if errors.Is(err, ErrRevisionConflict) {
+				writeJSON(w, http.StatusConflict, map[string]any{
+					"ok":       false,
+					"conflict": true,
+					"error":    err.Error(),
+					"state":    saved,
+					"clients":  s.hub.ClientCount(),
+				})
+				return
+			}
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
 	} else {
@@ -274,7 +424,7 @@ func (s *monopolyServer) handleRoll(w http.ResponseWriter, r *http.Request) {
 	if s.onStatePush != nil {
 		s.onStatePush()
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "clients": s.hub.ClientCount()})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": saved, "clients": s.hub.ClientCount()})
 }
 
 func (s *monopolyServer) handleEvents(w http.ResponseWriter, r *http.Request) {
@@ -406,15 +556,19 @@ func (s *monopolyServer) handleFont(w http.ResponseWriter, r *http.Request) {
 			fileName = "custom-font.ttf"
 		}
 		mimeType := inferFontMime(fileName)
-		_ = os.MkdirAll(s.dataDir, 0700)
-		tmp := fontFile + ".tmp"
-		if err := os.WriteFile(tmp, bin, 0600); err != nil {
+		if err := writeFileAtomic(fontFile, bin, 0600); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		_ = os.Rename(tmp, fontFile)
-		metaRaw, _ := json.Marshal(map[string]string{"fileName": fileName, "mime": mimeType})
-		_ = os.WriteFile(metaFile, metaRaw, 0600)
+		metaRaw, err := json.Marshal(map[string]string{"fileName": fileName, "mime": mimeType})
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		if err := writeFileAtomic(metaFile, metaRaw, 0600); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
 
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":       true,

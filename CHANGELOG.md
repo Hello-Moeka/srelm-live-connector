@@ -1,5 +1,18 @@
 # Changelog
 
+## 官方插件持久化加固（Srelm锁链整蛊 v1.1.10 / 直播间大富翁 v1.0.3）- 2026-12-16
+
+> 底座版本保持 `v1.2.13` 不变，仅迭代 `Srelm锁链整蛊` 与 `直播间大富翁` 两个官方插件。
+
+- **Srelm锁链整蛊 `v1.1.10`**：
+  - `main()` 增加 `defer flushRuntimeState()` 兜底刷新，避免底座异常崩溃或 `stdin` EOF 提前退出时丢失最后 1.5s 防抖窗口内的运行状态；
+  - `runtime-state.json` 解析失败或 `schemaVersion` 不兼容时自动备份为同目录 `.corrupt-*.bak` 并上报日志，再回退到空状态；
+  - `rules.Save` 改用 `fsutil.WriteFileAtomic` 原子写入默认规则文件。
+- **直播间大富翁 `v1.0.3`**：
+  - **配置与对局状态拆分为双文件**：将原 `monopoly-state.json` 拆分为 `monopoly-config.json`（棋盘格子、礼物规则、外观，带 `schemaVersion` 与 `revision`）和 `monopoly-session.json`（玩家、进度、日志、摇骰记录及持久化 `seenEventIDs` 去重窗口），支持旧版 `monopoly-state.json` 自动拆分迁移并备份 `.migrated.bak`；
+  - **分段更新与乐观锁防覆盖**：新增 `POST /api/config` 与 `POST /api/session` 接口，改造 `/api/roll`、`/api/state` 与前端 `CrossWindowSync`，彻底消除控制台调外观或改格子时冲掉并发直播礼物次数的竞态；
+  - **原子落盘、损坏隔离与自动初始化**：全部持久化（含 `POST /api/font` 上传字体）统一采用 `Write` + `Sync` + `Rename` 原子写入；单文件损坏时自动备份 `.corrupt-*.bak` 并仅重置损坏部分；全新目录由后端直接初始化并落盘默认值，不再依赖前端冷启动回填。
+
 ## v1.2.13 & 底座/插件彻底解耦与四层文档体系重构 - 2026-12-15
 
 ### 底座 `v1.2.13`

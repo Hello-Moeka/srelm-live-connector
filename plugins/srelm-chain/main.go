@@ -938,8 +938,9 @@ func main() {
 		protocolLog("error", "Srelm锁链整蛊默认配置写入失败（已在内存中生效），请检查数据目录权限："+cfgErr.Error())
 	}
 	restoredCount, restoreErr := configureRuntimeState(pluginDataPath("runtime-state.json"))
+	defer flushRuntimeState()
 	if restoreErr != nil {
-		protocolLog("warn", "读取运行状态失败，将从空状态启动："+restoreErr.Error())
+		protocolLog("warn", "运行状态文件已损坏，原文件已备份为同目录 .corrupt-*.bak，将从空状态启动："+restoreErr.Error())
 	} else if restoredCount > 0 {
 		protocolLog("info", fmt.Sprintf("已恢复剩余次数 %d，启动时保持隐藏，点击“继续本轮”开始 10 秒倒计时", restoredCount))
 	}
@@ -1004,7 +1005,7 @@ func main() {
 	_ = emit(ipc.Message{
 		Type:    "ready",
 		ID:      "r1",
-		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.9"}),
+		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.10"}),
 	})
 	go emitStateChanges()
 

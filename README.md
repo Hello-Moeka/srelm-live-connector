@@ -47,7 +47,7 @@
 
 | 发布产物 | 适合场景 | 内容 |
 | --- | --- | --- |
-| `Setup` | 桌面一键安装与覆盖升级 | 安装向导，可选预装 `Srelm锁链整蛊 v1.1.9`、`直播间大富翁 v1.0.2`、`捡叶子模拟器 v1.0.2` |
+| `Setup` | 桌面一键安装与覆盖升级 | 安装向导，可选预装 `Srelm锁链整蛊 v1.1.10`、`直播间大富翁 v1.0.3`、`捡叶子模拟器 v1.0.2` |
 | `bundle` | 绿色便携、开箱即用 | 底座 `v1.2.13` + 上述三个官方插件全部预装启用 |
 | `base` | 只使用底座或自研插件 | 底座 `v1.2.13`，不含官方插件 |
 | `plugin` | 已有底座，单独安装或更新 | 分别对应三个官方插件的独立 ZIP 包 |
@@ -95,7 +95,7 @@
 
 使用 `bundle` 时，插件已经预装并启用。进入“插件”页启动 `Srelm锁链整蛊`，再点击“进入插件”调整锁定形态、按键、窗口目标和事件规则。
 
-使用 `base` 时，在“插件 → 导入 ZIP”选择 `srelm-chain-prank-v1.1.9-plugin.zip`。新导入插件默认停用，需要手动启用和启动。
+使用 `base` 时，在“插件 → 导入 ZIP”选择 `srelm-chain-prank-v1.1.10-plugin.zip`。新导入插件默认停用，需要手动启用和启动。
 
 已有底座更新插件时，先在插件列表中选中已安装的 `Srelm锁链整蛊`，再点击“更新 ZIP”。更新包必须使用相同 `name`，且版本必须是更高的 `x.y.z`；同版本和降级会被拒绝。更新会停止插件，保留现有启用状态和 `plugin-data/<name>` 数据，完成后需要手动重新启动。
 
@@ -107,8 +107,8 @@
 
 | 插件 | 版本 | 说明 | 文档 |
 | --- | --- | --- | --- |
-| `Srelm锁链整蛊` | `v1.1.9` | 直播事件换算为锁链计数，支持全屏覆盖、窗口跟随与 OBS 浏览器源 | [插件 README](./plugins/srelm-chain/README.md) |
-| `直播间大富翁` (`srelm-monopoly`) | `v1.0.2` | 双窗口大富翁棋盘互动玩法，支持 5 套造型、自定义配色、头像代理与 OBS 透明源 | [插件 README](./plugins/srelm-monopoly/README.md) |
+| `Srelm锁链整蛊` | `v1.1.10` | 直播事件换算为锁链计数，支持全屏覆盖、窗口跟随与 OBS 浏览器源 | [插件 README](./plugins/srelm-chain/README.md) |
+| `直播间大富翁` (`srelm-monopoly`) | `v1.0.3` | 双窗口大富翁棋盘互动玩法，支持 5 套造型、自定义配色、头像代理与 OBS 透明源 | [插件 README](./plugins/srelm-monopoly/README.md) |
 | `捡叶子模拟器` (`srelm-leaf`) | `v1.0.2` | 直播事件驱动的捡叶子互动游戏，包含 25 节点技能树、特殊叶连锁与调试面板 | [插件 README](./plugins/srelm-leaf/README.md) |
 
 ### Srelm锁链整蛊要点
@@ -168,8 +168,8 @@ powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1 -Version 1.
 ```text
 dist/srelm-live-connector-v1.2.13-base.zip
 dist/srelm-live-connector-v1.2.13-bundle.zip
-dist/srelm-chain-prank-v1.1.9-plugin.zip
-dist/srelm-monopoly-v1.0.2-plugin.zip
+dist/srelm-chain-prank-v1.1.10-plugin.zip
+dist/srelm-monopoly-v1.0.3-plugin.zip
 dist/srelm-leaf-simulator-v1.0.2-plugin.zip
 dist/SrelmB站玩法连接器-Setup-v1.2.13.exe
 dist/SHA256SUMS.txt

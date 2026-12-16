@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,16 @@ import (
 	"sync"
 	"time"
 )
+
+const (
+	monopolySchemaVersion = 1
+	maxSeenEventIDs       = 1024
+	configFileName        = "monopoly-config.json"
+	sessionFileName       = "monopoly-session.json"
+	legacyStateFileName   = "monopoly-state.json"
+)
+
+var ErrRevisionConflict = errors.New("state revision conflict")
 
 var playerAccentPalette = []string{
 	"#ff4d8d",
@@ -72,6 +83,26 @@ type ActivityLogItem struct {
 	TS      int64  `json:"ts"`
 }
 
+type MonopolyConfig struct {
+	SchemaVersion int            `json:"schemaVersion"`
+	Revision      uint64         `json:"revision"`
+	Tiles         []BoardTile    `json:"tiles"`
+	GiftRules     []GiftRule     `json:"giftRules"`
+	Appearance    map[string]any `json:"appearance"`
+	UpdatedAt     int64          `json:"updatedAt"`
+}
+
+type MonopolySession struct {
+	SchemaVersion    int               `json:"schemaVersion"`
+	Revision         uint64            `json:"revision"`
+	Players          []Player          `json:"players"`
+	SelectedPlayerId *string           `json:"selectedPlayerId"`
+	Logs             []ActivityLogItem `json:"logs"`
+	LastRoll         json.RawMessage   `json:"lastRoll"`
+	SeenEventIDs     []string          `json:"seenEventIDs,omitempty"`
+	UpdatedAt        int64             `json:"updatedAt"`
+}
+
 type GameState struct {
 	Tiles            []BoardTile       `json:"tiles"`
 	Players          []Player          `json:"players"`
@@ -81,6 +112,8 @@ type GameState struct {
 	Logs             []ActivityLogItem `json:"logs"`
 	LastRoll         json.RawMessage   `json:"lastRoll"`
 	UpdatedAt        int64             `json:"updatedAt"`
+	ConfigRevision   uint64            `json:"configRevision,omitempty"`
+	SessionRevision  uint64            `json:"sessionRevision,omitempty"`
 }
 
 func defaultAppearance() map[string]any {
@@ -115,17 +148,74 @@ func defaultAppearance() map[string]any {
 	}
 }
 
-func newEmptyGameState() GameState {
-	return GameState{
-		Tiles:            []BoardTile{},
+func newEmptyConfig() MonopolyConfig {
+	return MonopolyConfig{
+		SchemaVersion: monopolySchemaVersion,
+		Revision:      1,
+		Tiles:         []BoardTile{},
+		GiftRules:     []GiftRule{},
+		Appearance:    defaultAppearance(),
+		UpdatedAt:     time.Now().UnixMilli(),
+	}
+}
+
+func newEmptySession() MonopolySession {
+	return MonopolySession{
+		SchemaVersion:    monopolySchemaVersion,
+		Revision:         1,
 		Players:          []Player{},
 		SelectedPlayerId: nil,
-		GiftRules:        []GiftRule{},
-		Appearance:       defaultAppearance(),
 		Logs:             []ActivityLogItem{},
 		LastRoll:         json.RawMessage("null"),
+		SeenEventIDs:     nil,
 		UpdatedAt:        time.Now().UnixMilli(),
 	}
+}
+
+func normalizeConfig(cfg MonopolyConfig) MonopolyConfig {
+	cfg.SchemaVersion = monopolySchemaVersion
+	if cfg.Revision == 0 {
+		cfg.Revision = 1
+	}
+	if cfg.Tiles == nil {
+		cfg.Tiles = []BoardTile{}
+	}
+	if len(cfg.Tiles) > 60 {
+		cfg.Tiles = cfg.Tiles[:60]
+	}
+	if cfg.GiftRules == nil {
+		cfg.GiftRules = []GiftRule{}
+	}
+	if cfg.Appearance == nil {
+		cfg.Appearance = defaultAppearance()
+	}
+	if cfg.UpdatedAt <= 0 {
+		cfg.UpdatedAt = time.Now().UnixMilli()
+	}
+	return cfg
+}
+
+func normalizeSession(sess MonopolySession) MonopolySession {
+	sess.SchemaVersion = monopolySchemaVersion
+	if sess.Revision == 0 {
+		sess.Revision = 1
+	}
+	if sess.Players == nil {
+		sess.Players = []Player{}
+	}
+	if sess.Logs == nil {
+		sess.Logs = []ActivityLogItem{}
+	}
+	if len(sess.Logs) > 40 {
+		sess.Logs = sess.Logs[:40]
+	}
+	if len(sess.LastRoll) == 0 {
+		sess.LastRoll = json.RawMessage("null")
+	}
+	if sess.UpdatedAt <= 0 {
+		sess.UpdatedAt = time.Now().UnixMilli()
+	}
+	return sess
 }
 
 func normalizeGameState(st GameState) GameState {
@@ -157,71 +247,375 @@ func normalizeGameState(st GameState) GameState {
 }
 
 type stateStore struct {
-	mu       sync.RWMutex
-	filePath string
-	hasSaved bool
-	state    GameState
+	mu          sync.RWMutex
+	configPath  string
+	sessionPath string
+	legacyPath  string
+	hasSaved    bool
+	config      MonopolyConfig
+	session     MonopolySession
+	deduper     *eventDeduper
+	seenDirty   bool
+	logFn       func(level, msg string)
 }
 
 func newStateStore(dataDir string) *stateStore {
-	filePath := filepath.Join(dataDir, "monopoly-state.json")
-	store := &stateStore{
-		filePath: filePath,
-		state:    newEmptyGameState(),
+	return newStateStoreWithLogger(dataDir, nil)
+}
+
+func newStateStoreWithLogger(dataDir string, logFn func(level, msg string)) *stateStore {
+	if logFn == nil {
+		logFn = func(string, string) {}
 	}
-	if raw, err := os.ReadFile(filePath); err == nil && len(raw) > 0 {
-		var loaded GameState
-		if json.Unmarshal(raw, &loaded) == nil {
-			store.state = normalizeGameState(loaded)
-			store.hasSaved = true
+	store := &stateStore{
+		configPath:  filepath.Join(dataDir, configFileName),
+		sessionPath: filepath.Join(dataDir, sessionFileName),
+		legacyPath:  filepath.Join(dataDir, legacyStateFileName),
+		config:      newEmptyConfig(),
+		session:     newEmptySession(),
+		deduper:     newEventDeduper(),
+		logFn:       logFn,
+	}
+	store.loadOrInit()
+	return store
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+func readMonopolyConfigFile(path string) (MonopolyConfig, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return MonopolyConfig{}, err
+	}
+	var cfg MonopolyConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return MonopolyConfig{}, err
+	}
+	if cfg.SchemaVersion != monopolySchemaVersion {
+		return MonopolyConfig{}, fmt.Errorf("unsupported config schemaVersion %d", cfg.SchemaVersion)
+	}
+	return normalizeConfig(cfg), nil
+}
+
+func readMonopolySessionFile(path string) (MonopolySession, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return MonopolySession{}, err
+	}
+	var sess MonopolySession
+	if err := json.Unmarshal(raw, &sess); err != nil {
+		return MonopolySession{}, err
+	}
+	if sess.SchemaVersion != monopolySchemaVersion {
+		return MonopolySession{}, fmt.Errorf("unsupported session schemaVersion %d", sess.SchemaVersion)
+	}
+	return normalizeSession(sess), nil
+}
+
+func (s *stateStore) loadOrInit() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	hasConfig := fileExists(s.configPath)
+	hasSession := fileExists(s.sessionPath)
+	hasLegacy := fileExists(s.legacyPath)
+
+	// 旧版单文件自动迁移：仅在两个新文件都尚不存在且旧版 monopoly-state.json 存在时触发
+	if !hasConfig && !hasSession && hasLegacy {
+		raw, err := os.ReadFile(s.legacyPath)
+		if err == nil && len(raw) > 0 {
+			var legacy GameState
+			if uerr := json.Unmarshal(raw, &legacy); uerr == nil {
+				norm := normalizeGameState(legacy)
+				s.config = normalizeConfig(MonopolyConfig{
+					SchemaVersion: monopolySchemaVersion,
+					Revision:      1,
+					Tiles:         norm.Tiles,
+					GiftRules:     norm.GiftRules,
+					Appearance:    norm.Appearance,
+					UpdatedAt:     norm.UpdatedAt,
+				})
+				s.session = normalizeSession(MonopolySession{
+					SchemaVersion:    monopolySchemaVersion,
+					Revision:         1,
+					Players:          norm.Players,
+					SelectedPlayerId: norm.SelectedPlayerId,
+					Logs:             norm.Logs,
+					LastRoll:         norm.LastRoll,
+					UpdatedAt:        norm.UpdatedAt,
+				})
+				s.deduper.Restore(nil)
+				if werr := s.persistConfigLocked(); werr != nil {
+					s.logFn("error", "迁移大富翁配置失败："+werr.Error())
+				} else if serr := s.persistSessionLocked(); serr != nil {
+					s.logFn("error", "迁移大富翁对局状态失败："+serr.Error())
+				} else {
+					migratedPath := s.legacyPath + ".migrated.bak"
+					if rerr := os.Rename(s.legacyPath, migratedPath); rerr != nil {
+						s.logFn("warn", "重命名旧版状态文件失败："+rerr.Error())
+					} else {
+						s.logFn("info", "已自动将旧版 monopoly-state.json 拆分为配置与对局文件")
+					}
+				}
+				s.hasSaved = true
+				return
+			}
+			// 旧文件无法解析：备份并报错，再走默认初始化
+			if bak, berr := backupCorruptFile(s.legacyPath); berr != nil {
+				s.logFn("error", fmt.Sprintf("旧版状态文件 %s 已损坏且备份失败：%v", legacyStateFileName, berr))
+			} else {
+				s.logFn("error", fmt.Sprintf("旧版状态文件 %s 已损坏，已备份至 %s，将使用默认配置启动", legacyStateFileName, filepath.Base(bak)))
+			}
+		} else if err != nil {
+			s.logFn("error", fmt.Sprintf("读取旧版状态文件 %s 失败：%v", legacyStateFileName, err))
+		} else {
+			if bak, berr := backupCorruptFile(s.legacyPath); berr == nil {
+				s.logFn("error", fmt.Sprintf("旧版状态文件 %s 为空，已备份至 %s，将使用默认配置启动", legacyStateFileName, filepath.Base(bak)))
+			}
 		}
 	}
-	return store
+
+	// 加载配置文件（缺失初始化默认；损坏备份后仅重置配置部分）
+	if hasConfig {
+		cfg, err := readMonopolyConfigFile(s.configPath)
+		if err != nil {
+			if bak, berr := backupCorruptFile(s.configPath); berr != nil {
+				s.logFn("error", fmt.Sprintf("配置文件 %s 已损坏且备份失败：%v，已恢复默认配置", configFileName, berr))
+			} else {
+				s.logFn("error", fmt.Sprintf("配置文件 %s 已损坏（%v），原文件已备份为 %s，已恢复默认配置", configFileName, err, filepath.Base(bak)))
+			}
+			s.config = newEmptyConfig()
+			if werr := s.persistConfigLocked(); werr != nil {
+				s.logFn("error", "写入默认配置文件失败："+werr.Error())
+			}
+		} else {
+			s.config = cfg
+		}
+	} else {
+		s.config = newEmptyConfig()
+		if werr := s.persistConfigLocked(); werr != nil {
+			s.logFn("error", "初始化默认配置文件失败："+werr.Error())
+		}
+	}
+
+	// 加载对局状态文件（缺失初始化默认；损坏备份后仅重置对局状态，不影响配置）
+	if hasSession {
+		sess, err := readMonopolySessionFile(s.sessionPath)
+		if err != nil {
+			if bak, berr := backupCorruptFile(s.sessionPath); berr != nil {
+				s.logFn("error", fmt.Sprintf("对局状态文件 %s 已损坏且备份失败：%v，已重置对局进度", sessionFileName, berr))
+			} else {
+				s.logFn("error", fmt.Sprintf("对局状态文件 %s 已损坏（%v），原文件已备份为 %s，已重置对局进度（棋盘与礼物规则已保留）", sessionFileName, err, filepath.Base(bak)))
+			}
+			s.session = newEmptySession()
+			s.deduper.Restore(nil)
+			if werr := s.persistSessionLocked(); werr != nil {
+				s.logFn("error", "写入默认对局状态文件失败："+werr.Error())
+			}
+		} else {
+			s.session = sess
+			s.deduper.Restore(sess.SeenEventIDs)
+		}
+	} else {
+		s.session = newEmptySession()
+		s.deduper.Restore(nil)
+		if werr := s.persistSessionLocked(); werr != nil {
+			s.logFn("error", "初始化默认对局状态文件失败："+werr.Error())
+		}
+	}
+
+	s.hasSaved = true
+}
+
+func (s *stateStore) snapshotLocked() GameState {
+	updatedAt := s.config.UpdatedAt
+	if s.session.UpdatedAt > updatedAt {
+		updatedAt = s.session.UpdatedAt
+	}
+	merged := GameState{
+		Tiles:            s.config.Tiles,
+		Players:          s.session.Players,
+		SelectedPlayerId: s.session.SelectedPlayerId,
+		GiftRules:        s.config.GiftRules,
+		Appearance:       s.config.Appearance,
+		Logs:             s.session.Logs,
+		LastRoll:         s.session.LastRoll,
+		UpdatedAt:        updatedAt,
+		ConfigRevision:   s.config.Revision,
+		SessionRevision:  s.session.Revision,
+	}
+	return cloneGameState(merged)
 }
 
 func (s *stateStore) Snapshot() (GameState, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return cloneGameState(s.state), s.hasSaved
+	return s.snapshotLocked(), s.hasSaved
 }
 
-func (s *stateStore) SetStateRaw(raw json.RawMessage) (GameState, error) {
+// AcceptEvent checks whether an incoming event ID is fresh and records it in
+// the bounded deduplication window. Seen IDs are persisted with the session
+// state and flushed cleanly on shutdown.
+func (s *stateStore) AcceptEvent(id string) bool {
+	if !s.deduper.Accept(id) {
+		return false
+	}
+	if strings.TrimSpace(id) != "" {
+		s.mu.Lock()
+		s.seenDirty = true
+		s.mu.Unlock()
+	}
+	return true
+}
+
+// Flush persists dirty seen-event IDs without bumping session revision.
+func (s *stateStore) Flush() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.seenDirty {
+		return nil
+	}
+	return s.persistSessionLocked()
+}
+
+func (s *stateStore) UpdateConfig(nextCfg MonopolyConfig, baseRevision uint64) (GameState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if baseRevision > 0 && baseRevision != s.config.Revision {
+		return s.snapshotLocked(), ErrRevisionConflict
+	}
+
+	nowMs := time.Now().UnixMilli()
+	nextCfg.Revision = s.config.Revision + 1
+	nextCfg.UpdatedAt = nowMs
+	nextCfg = normalizeConfig(nextCfg)
+
+	s.config = nextCfg
+	s.hasSaved = true
+	if err := s.persistConfigLocked(); err != nil {
+		return s.snapshotLocked(), err
+	}
+
+	// 若新棋盘格数缩小导致现有玩家位置越界，仅钳制玩家坐标并更新 session，不丢失玩家与次数
+	maxPos := len(s.config.Tiles) - 1
+	if maxPos < 0 {
+		maxPos = 0
+	}
+	clamped := false
+	for i := range s.session.Players {
+		if s.session.Players[i].Position < 0 {
+			s.session.Players[i].Position = 0
+			clamped = true
+		} else if s.session.Players[i].Position > maxPos {
+			s.session.Players[i].Position = maxPos
+			clamped = true
+		}
+	}
+	if clamped {
+		s.session.Revision++
+		s.session.UpdatedAt = nowMs
+		if err := s.persistSessionLocked(); err != nil {
+			return s.snapshotLocked(), err
+		}
+	}
+
+	return s.snapshotLocked(), nil
+}
+
+func (s *stateStore) UpdateSession(nextSess MonopolySession, baseRevision uint64) (GameState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if baseRevision > 0 && baseRevision != s.session.Revision {
+		return s.snapshotLocked(), ErrRevisionConflict
+	}
+
+	nowMs := time.Now().UnixMilli()
+	nextSess.Revision = s.session.Revision + 1
+	nextSess.UpdatedAt = nowMs
+	nextSess = normalizeSession(nextSess)
+
+	s.session = nextSess
+	s.hasSaved = true
+	err := s.persistSessionLocked()
+	return s.snapshotLocked(), err
+}
+
+func (s *stateStore) SetStateRawChecked(raw json.RawMessage, baseConfigRev, baseSessionRev uint64, force bool) (GameState, error) {
 	var parsed GameState
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return GameState{}, err
 	}
 	normalized := normalizeGameState(parsed)
-	normalized.UpdatedAt = time.Now().UnixMilli()
+	nowMs := time.Now().UnixMilli()
 
 	s.mu.Lock()
-	s.state = normalized
+	defer s.mu.Unlock()
+
+	if !force {
+		if (baseConfigRev > 0 && baseConfigRev != s.config.Revision) ||
+			(baseSessionRev > 0 && baseSessionRev != s.session.Revision) {
+			return s.snapshotLocked(), ErrRevisionConflict
+		}
+	}
+
+	s.config = normalizeConfig(MonopolyConfig{
+		SchemaVersion: monopolySchemaVersion,
+		Revision:      s.config.Revision + 1,
+		Tiles:         normalized.Tiles,
+		GiftRules:     normalized.GiftRules,
+		Appearance:    normalized.Appearance,
+		UpdatedAt:     nowMs,
+	})
+	s.session = normalizeSession(MonopolySession{
+		SchemaVersion:    monopolySchemaVersion,
+		Revision:         s.session.Revision + 1,
+		Players:          normalized.Players,
+		SelectedPlayerId: normalized.SelectedPlayerId,
+		Logs:             normalized.Logs,
+		LastRoll:         normalized.LastRoll,
+		UpdatedAt:        nowMs,
+	})
 	s.hasSaved = true
-	snapshot := cloneGameState(s.state)
-	err := s.persistLocked()
-	s.mu.Unlock()
-	return snapshot, err
+
+	if err := s.persistConfigLocked(); err != nil {
+		return s.snapshotLocked(), err
+	}
+	if err := s.persistSessionLocked(); err != nil {
+		return s.snapshotLocked(), err
+	}
+	return s.snapshotLocked(), nil
+}
+
+func (s *stateStore) SetStateRaw(raw json.RawMessage) (GameState, error) {
+	return s.SetStateRawChecked(raw, 0, 0, true)
 }
 
 func (s *stateStore) ResetProgress() (GameState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next := cloneGameState(s.state)
-	next.Players = []Player{}
-	next.SelectedPlayerId = nil
-	next.LastRoll = json.RawMessage("null")
-	next.Logs = []ActivityLogItem{
+
+	nowMs := time.Now().UnixMilli()
+	s.session.Players = []Player{}
+	s.session.SelectedPlayerId = nil
+	s.session.LastRoll = json.RawMessage("null")
+	s.session.Logs = []ActivityLogItem{
 		{
 			ID:      fmt.Sprintf("log-reset-%d", time.Now().UnixNano()),
 			Type:    "system",
 			Message: "已在底座重置本局玩家位置与剩余次数",
-			TS:      time.Now().UnixMilli(),
+			TS:      nowMs,
 		},
 	}
-	next.UpdatedAt = time.Now().UnixMilli()
-	s.state = next
+	s.session.Revision++
+	s.session.UpdatedAt = nowMs
 	s.hasSaved = true
-	err := s.persistLocked()
-	return cloneGameState(s.state), err
+	err := s.persistSessionLocked()
+	return s.snapshotLocked(), err
 }
 
 // ApplyGiftEvent 将来自 Srelm 底座的礼物事件匹配玩家与规则并更新头像和次数。
@@ -245,7 +639,7 @@ func (s *stateStore) ApplyGiftEvent(uid int64, uname, face, giftName, blindGiftN
 	defer s.mu.Unlock()
 
 	addedPerUnit := 0
-	for _, rule := range s.state.GiftRules {
+	for _, rule := range s.config.GiftRules {
 		if !rule.Enabled || rule.RollsPerUnit <= 0 {
 			continue
 		}
@@ -269,8 +663,8 @@ func (s *stateStore) ApplyGiftEvent(uid int64, uname, face, giftName, blindGiftN
 
 	addedRolls := addedPerUnit * int(quantity)
 	playerIdx := -1
-	for i := range s.state.Players {
-		if s.state.Players[i].UID == uid {
+	for i := range s.session.Players {
+		if s.session.Players[i].UID == uid {
 			playerIdx = i
 			break
 		}
@@ -290,7 +684,7 @@ func (s *stateStore) ApplyGiftEvent(uid int64, uname, face, giftName, blindGiftN
 	if addedRolls > 0 {
 		changed = true
 		if playerIdx >= 0 {
-			p := &s.state.Players[playerIdx]
+			p := &s.session.Players[playerIdx]
 			p.Name = uname
 			if proxyFace != "" {
 				p.AvatarUrl = proxyFace
@@ -312,10 +706,10 @@ func (s *stateStore) ApplyGiftEvent(uid int64, uname, face, giftName, blindGiftN
 				LastGiftText: giftDisplay,
 				JoinedAt:     nowMs,
 			}
-			s.state.Players = append(s.state.Players, newPlayer)
-			if s.state.SelectedPlayerId == nil || *s.state.SelectedPlayerId == "" {
+			s.session.Players = append(s.session.Players, newPlayer)
+			if s.session.SelectedPlayerId == nil || *s.session.SelectedPlayerId == "" {
 				selected := pid
-				s.state.SelectedPlayerId = &selected
+				s.session.SelectedPlayerId = &selected
 			}
 		}
 
@@ -328,7 +722,7 @@ func (s *stateStore) ApplyGiftEvent(uid int64, uname, face, giftName, blindGiftN
 		s.prependLogLocked(logEntry)
 	} else if playerIdx >= 0 {
 		// 即使未命中加次规则，若已有玩家更换了头像或昵称也顺便更新
-		p := &s.state.Players[playerIdx]
+		p := &s.session.Players[playerIdx]
 		if p.Name != uname {
 			p.Name = uname
 			changed = true
@@ -340,13 +734,14 @@ func (s *stateStore) ApplyGiftEvent(uid int64, uname, face, giftName, blindGiftN
 	}
 
 	if !changed {
-		return cloneGameState(s.state), false, 0, nil
+		return s.snapshotLocked(), false, 0, nil
 	}
 
-	s.state.UpdatedAt = nowMs
+	s.session.Revision++
+	s.session.UpdatedAt = nowMs
 	s.hasSaved = true
-	err := s.persistLocked()
-	return cloneGameState(s.state), true, addedRolls, err
+	err := s.persistSessionLocked()
+	return s.snapshotLocked(), true, addedRolls, err
 }
 
 // RefreshPlayerIdentity 从弹幕/其他互动事件中为已在棋盘内的玩家刷新昵称与透传头像。
@@ -364,60 +759,69 @@ func (s *stateStore) RefreshPlayerIdentity(uid int64, uname, face string) (GameS
 	defer s.mu.Unlock()
 
 	changed := false
-	for i := range s.state.Players {
-		if s.state.Players[i].UID != uid {
+	for i := range s.session.Players {
+		if s.session.Players[i].UID != uid {
 			continue
 		}
-		if uname != "" && s.state.Players[i].Name != uname {
-			s.state.Players[i].Name = uname
+		if uname != "" && s.session.Players[i].Name != uname {
+			s.session.Players[i].Name = uname
 			changed = true
 		}
-		if proxyFace != "" && s.state.Players[i].AvatarUrl != proxyFace {
-			s.state.Players[i].AvatarUrl = proxyFace
+		if proxyFace != "" && s.session.Players[i].AvatarUrl != proxyFace {
+			s.session.Players[i].AvatarUrl = proxyFace
 			changed = true
 		}
 	}
 	if !changed {
 		return GameState{}, false, nil
 	}
-	s.state.UpdatedAt = time.Now().UnixMilli()
+	s.session.Revision++
+	s.session.UpdatedAt = time.Now().UnixMilli()
 	s.hasSaved = true
-	err := s.persistLocked()
-	return cloneGameState(s.state), true, err
+	err := s.persistSessionLocked()
+	return s.snapshotLocked(), true, err
 }
 
 func (s *stateStore) StatsSnapshot() (tiles, players, totalRollsLeft int) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	tiles = len(s.state.Tiles)
-	players = len(s.state.Players)
-	for _, p := range s.state.Players {
+	tiles = len(s.config.Tiles)
+	players = len(s.session.Players)
+	for _, p := range s.session.Players {
 		totalRollsLeft += p.RollsLeft
 	}
 	return tiles, players, totalRollsLeft
 }
 
 func (s *stateStore) prependLogLocked(entry ActivityLogItem) {
-	s.state.Logs = append([]ActivityLogItem{entry}, s.state.Logs...)
-	if len(s.state.Logs) > 40 {
-		s.state.Logs = s.state.Logs[:40]
+	s.session.Logs = append([]ActivityLogItem{entry}, s.session.Logs...)
+	if len(s.session.Logs) > 40 {
+		s.session.Logs = s.session.Logs[:40]
 	}
 }
 
-func (s *stateStore) persistLocked() error {
-	data, err := json.Marshal(s.state)
+func (s *stateStore) persistConfigLocked() error {
+	cfg := normalizeConfig(s.config)
+	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(s.filePath)
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	return writeFileAtomic(s.configPath, append(data, '\n'), 0600)
+}
+
+func (s *stateStore) persistSessionLocked() error {
+	sess := normalizeSession(s.session)
+	sess.SeenEventIDs = s.deduper.Snapshot()
+	data, err := json.MarshalIndent(sess, "", "  ")
+	if err != nil {
 		return err
 	}
-	tmp := s.filePath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
+	if err := writeFileAtomic(s.sessionPath, append(data, '\n'), 0600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.filePath)
+	s.session.SeenEventIDs = sess.SeenEventIDs
+	s.seenDirty = false
+	return nil
 }
 
 func cloneGameState(src GameState) GameState {
@@ -454,7 +858,7 @@ func (d *eventDeduper) Accept(id string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	now := time.Now()
-	cutoff := now.Add(-2 * time.Minute)
+	cutoff := now.Add(-24 * time.Hour)
 	for len(d.order) > 0 && d.order[0].at.Before(cutoff) {
 		delete(d.seen, d.order[0].id)
 		d.order = d.order[1:]
@@ -464,9 +868,44 @@ func (d *eventDeduper) Accept(id string) bool {
 	}
 	d.seen[id] = now
 	d.order = append(d.order, seenEventRecord{id: id, at: now})
-	for len(d.order) > 1024 {
+	for len(d.order) > maxSeenEventIDs {
 		delete(d.seen, d.order[0].id)
 		d.order = d.order[1:]
 	}
 	return true
+}
+
+func (d *eventDeduper) Snapshot() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.order) == 0 {
+		return nil
+	}
+	out := make([]string, len(d.order))
+	for i, rec := range d.order {
+		out[i] = rec.id
+	}
+	return out
+}
+
+func (d *eventDeduper) Restore(ids []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.seen = make(map[string]time.Time, maxSeenEventIDs)
+	d.order = d.order[:0]
+	now := time.Now()
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, exists := d.seen[id]; exists {
+			continue
+		}
+		d.seen[id] = now
+		d.order = append(d.order, seenEventRecord{id: id, at: now})
+		for len(d.order) > maxSeenEventIDs {
+			delete(d.seen, d.order[0].id)
+			d.order = d.order[1:]
+		}
+	}
 }

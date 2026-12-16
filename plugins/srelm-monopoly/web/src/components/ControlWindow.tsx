@@ -181,6 +181,23 @@ function exportTilesToBulkText(tiles: BoardTile[]): string {
     .join("\n");
 }
 
+function mergeIncomingState(
+  prev: GameState,
+  incoming: GameState,
+  keepLocalConfig: boolean,
+): GameState {
+  if (!keepLocalConfig) {
+    return incoming;
+  }
+  return {
+    ...incoming,
+    tiles: prev.tiles,
+    giftRules: prev.giftRules,
+    appearance: prev.appearance,
+    configRevision: incoming.configRevision ?? prev.configRevision,
+  };
+}
+
 export function ControlWindow() {
   const [state, setState] = useState<GameState>(() => loadPersistedState());
   const [activeTab, setActiveTab] = useState<ControlTab>("play");
@@ -213,6 +230,7 @@ export function ControlWindow() {
 
   const fontFileInputRef = useRef<HTMLInputElement | null>(null);
   const syncRef = useRef<CrossWindowSync | null>(null);
+  const rollSubmittingRef = useRef(false);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -225,9 +243,16 @@ export function ControlWindow() {
       "control",
       (msg) => {
         if (msg.type === "REQUEST_SYNC") {
-          sync.broadcastState(stateRef.current);
+          sync.replyLocalSync(stateRef.current);
         } else if (msg.type === "STATE_SYNC") {
-          setState(msg.state);
+          const keepLocalConfig =
+            Boolean(sync.hasPendingConfigSync()) && !msg.conflict;
+          setState((prev) =>
+            mergeIncomingState(prev, msg.state, keepLocalConfig),
+          );
+          if (msg.conflict) {
+            setStatusBanner("检测到新的直播间状态，已同步最新数据");
+          }
           if (typeof msg.clients === "number") {
             setConnectedClients(msg.clients);
           }
@@ -311,13 +336,46 @@ export function ControlWindow() {
     [bulkTilesText],
   );
 
-  const updateAndSync = useCallback((updater: (prev: GameState) => GameState) => {
-    setState((prev) => {
-      const next = updater(prev);
-      syncRef.current?.broadcastState(next);
-      return next;
-    });
-  }, []);
+  const updateAndSync = useCallback(
+    (
+      updater: (prev: GameState) => GameState,
+      scope: "auto" | "config" | "session" | "all" = "auto",
+    ) => {
+      setState((prev) => {
+        const next = updater(prev);
+        const configChanged =
+          next.tiles !== prev.tiles ||
+          next.giftRules !== prev.giftRules ||
+          next.appearance !== prev.appearance;
+        const sessionChanged =
+          next.players !== prev.players ||
+          next.selectedPlayerId !== prev.selectedPlayerId ||
+          next.logs !== prev.logs ||
+          next.lastRoll !== prev.lastRoll;
+
+        const targetScope =
+          scope !== "auto"
+            ? scope
+            : configChanged && sessionChanged
+              ? "all"
+              : configChanged
+                ? "config"
+                : sessionChanged
+                  ? "session"
+                  : "all";
+
+        if (targetScope === "config") {
+          syncRef.current?.broadcastConfig(next);
+        } else if (targetScope === "session") {
+          syncRef.current?.broadcastSession(next);
+        } else {
+          syncRef.current?.broadcastFullState(next, false);
+        }
+        return next;
+      });
+    },
+    [],
+  );
 
   const flashBanner = useCallback((msg: string) => {
     setStatusBanner(msg);
@@ -338,14 +396,17 @@ export function ControlWindow() {
       .join("\n");
     const nextTiles = parseBulkLinesToTiles(trimmedRaw, { markStartFinish: true });
 
-    updateAndSync((prev) => ({
-      ...prev,
-      tiles: nextTiles,
-      players: prev.players.map((p) => ({
-        ...p,
-        position: Math.min(p.position, nextTiles.length - 1),
-      })),
-    }));
+    updateAndSync(
+      (prev) => ({
+        ...prev,
+        tiles: nextTiles,
+        players: prev.players.map((p) => ({
+          ...p,
+          position: Math.min(p.position, nextTiles.length - 1),
+        })),
+      }),
+      "config",
+    );
     flashBanner(
       `已快速生成 ${nextTiles.length} 个格子并同步 OBS${
         truncated ? "（已自动截取前 60 格）" : ""
@@ -414,11 +475,11 @@ export function ControlWindow() {
   };
 
   const triggerRollForPlayer = useCallback(
-    (
+    async (
       playerId: string,
       opts?: { forcedDice?: number; commandSource?: string; ignoreRemaining?: boolean },
     ) => {
-      if (activeRoll) {
+      if (activeRoll || rollSubmittingRef.current) {
         flashBanner("骰子正在旋转动画中，请稍候…");
         return;
       }
@@ -432,12 +493,42 @@ export function ControlWindow() {
         return;
       }
       const { nextState, rollEvent } = res.result;
-      setState(nextState);
-      setActiveRoll(rollEvent);
-      syncRef.current?.broadcastRoll(nextState, rollEvent);
-      flashBanner(
-        `已触发 ${rollEvent.playerName} 摇骰子 → ${rollEvent.diceValue} 点`,
-      );
+      rollSubmittingRef.current = true;
+      try {
+        const syncRes = syncRef.current
+          ? await syncRef.current.broadcastRoll(nextState, rollEvent)
+          : { ok: true, state: nextState };
+        if (syncRes.conflict && syncRes.state) {
+          const latest = syncRes.state;
+          setState((prev) =>
+            mergeIncomingState(
+              prev,
+              latest,
+              Boolean(syncRef.current?.hasPendingConfigSync()),
+            ),
+          );
+          flashBanner("检测到新的直播间礼物状态，已自动同步最新次数，请重试摇骰");
+          return;
+        }
+        if (!syncRes.ok) {
+          flashBanner("摇骰同步失败，请稍后重试");
+          return;
+        }
+        const committed = syncRes.state ?? nextState;
+        setState((prev) =>
+          mergeIncomingState(
+            prev,
+            committed,
+            Boolean(syncRef.current?.hasPendingConfigSync()),
+          ),
+        );
+        setActiveRoll(rollEvent);
+        flashBanner(
+          `已触发 ${rollEvent.playerName} 摇骰子 → ${rollEvent.diceValue} 点`,
+        );
+      } finally {
+        rollSubmittingRef.current = false;
+      }
     },
     [activeRoll, flashBanner],
   );
@@ -898,14 +989,17 @@ export function ControlWindow() {
                             }
                             onClick={() => {
                               const preset = BOARD_PRESETS[key];
-                              updateAndSync((prev) => ({
-                                ...prev,
-                                tiles: preset.tiles.map((t) => ({ ...t })),
-                                players: prev.players.map((p) => ({
-                                  ...p,
-                                  position: Math.min(p.position, preset.tiles.length - 1),
-                                })),
-                              }));
+                              updateAndSync(
+                                (prev) => ({
+                                  ...prev,
+                                  tiles: preset.tiles.map((t) => ({ ...t })),
+                                  players: prev.players.map((p) => ({
+                                    ...p,
+                                    position: Math.min(p.position, preset.tiles.length - 1),
+                                  })),
+                                }),
+                                "config",
+                              );
                               flashBanner(`已切换至「${preset.label}」`);
                             }}
                           >
@@ -1845,7 +1939,7 @@ export function ControlWindow() {
                 position: Math.min(p.position, Math.max(0, nextTiles.length - 1)),
               })),
             };
-          });
+          }, "config");
           flashBanner(`已删除第 #${idx + 1} 格`);
         }}
       />
@@ -1937,7 +2031,7 @@ export function ControlWindow() {
               onClick={() => {
                 const fresh = createInitialGameState();
                 setState(fresh);
-                syncRef.current?.broadcastState(fresh);
+                syncRef.current?.broadcastFullState(fresh, true);
                 setResetDialogOpen(false);
                 flashBanner("已重置全部棋盘与玩家状态");
               }}

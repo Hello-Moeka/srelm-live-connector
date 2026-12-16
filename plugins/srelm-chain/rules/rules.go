@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"srelm-chain/internal/eventrules"
+	"srelm-chain/internal/fsutil"
 )
 
 // Default returns an empty current-format rule document. Release builds do not
@@ -56,11 +57,11 @@ func Load(path string) (eventrules.Document, error) {
 	return doc, nil
 }
 
-// Save persists doc as indented JSON.
+// Save persists doc as indented JSON atomically.
 func Save(path string, doc eventrules.Document) error {
 	b, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0644)
+	return fsutil.WriteFileAtomic(path, append(b, '\n'), 0600)
 }

@@ -1,7 +1,7 @@
 {
   "name": "Srelm锁链整蛊",
   "displayName": "Srelm锁链整蛊",
-  "version": "1.1.9",
+  "version": "1.1.10",
   "pluginApiVersion": 1,
   "eventSchemaVersion": 1,
   "entry": {"command": ["Srelm锁链整蛊.exe"]},

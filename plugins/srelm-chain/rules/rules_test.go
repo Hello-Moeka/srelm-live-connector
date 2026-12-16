@@ -73,7 +73,7 @@ func TestLoadMissingFileReturnsDefault(t *testing.T) {
 }
 
 func TestSaveLoadRoundTrip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "rules.json")
+	path := filepath.Join(t.TempDir(), "nested", "rules.json")
 	want := Default()
 	if err := Save(path, want); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -84,6 +84,10 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("round trip mismatch:\ngot %+v\nwant %+v", got, want)
+	}
+	temps, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".rules.json.tmp-*"))
+	if len(temps) != 0 {
+		t.Fatalf("atomic Save left temporary files: %v", temps)
 	}
 }
 

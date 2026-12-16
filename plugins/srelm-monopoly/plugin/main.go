@@ -19,7 +19,7 @@ import (
 
 const (
 	pluginName    = "srelm-monopoly"
-	pluginVersion = "1.0.2"
+	pluginVersion = "1.0.3"
 )
 
 type pluginConfig struct {
@@ -135,8 +135,12 @@ func main() {
 	configPath := filepath.Join(dataDir, "config.json")
 	cfg := loadPluginConfig(configPath)
 
-	store := newStateStore(dataDir)
-	deduper := newEventDeduper()
+	store := newStateStoreWithLogger(dataDir, emitLog)
+	defer func() {
+		if err := store.Flush(); err != nil {
+			emitLog("warn", "保存已见事件去重状态失败: "+err.Error())
+		}
+	}()
 	metrics := &runtimeMetrics{}
 
 	var srvRef *monopolyServer
@@ -196,7 +200,7 @@ func main() {
 				emitLog("warn", "收到不合法事件包: "+err.Error())
 				return nil
 			}
-			if !deduper.Accept(ev.ID) {
+			if !store.AcceptEvent(ev.ID) {
 				return nil
 			}
 			metrics.RecordEvent(ev.Kind)
@@ -267,6 +271,9 @@ func main() {
 			pushStatus(msg.ID)
 		case "shutdown":
 			closing.Store(true)
+			if err := store.Flush(); err != nil {
+				emitLog("warn", "退出保存去重状态失败: "+err.Error())
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			_ = httpServer.Shutdown(ctx)
 			cancel()

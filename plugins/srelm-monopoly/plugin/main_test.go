@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -162,5 +165,378 @@ func TestValidatePluginEventToleratesFutureFieldsAndRejectsInvalid(t *testing.T)
 		if err := validatePluginEvent(bad); err == nil {
 			t.Fatalf("expected validatePluginEvent error for %s", raw)
 		}
+	}
+}
+
+func TestFreshDirInitializesSplitFilesAndReadyState(t *testing.T) {
+	dir := t.TempDir()
+	store := newStateStore(dir)
+	srv := newMonopolyServer(dir, store, nil)
+
+	for _, name := range []string{configFileName, sessionFileName} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("expected %s to be initialized: %v", name, err)
+		}
+	}
+
+	cfg, err := readMonopolyConfigFile(filepath.Join(dir, configFileName))
+	if err != nil {
+		t.Fatalf("readMonopolyConfigFile() error = %v", err)
+	}
+	if cfg.SchemaVersion != monopolySchemaVersion || cfg.Revision != 1 {
+		t.Fatalf("config schema/rev = %d/%d, want 1/1", cfg.SchemaVersion, cfg.Revision)
+	}
+
+	sess, err := readMonopolySessionFile(filepath.Join(dir, sessionFileName))
+	if err != nil {
+		t.Fatalf("readMonopolySessionFile() error = %v", err)
+	}
+	if sess.SchemaVersion != monopolySchemaVersion || sess.Revision != 1 {
+		t.Fatalf("session schema/rev = %d/%d, want 1/1", sess.SchemaVersion, sess.Revision)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/state status = %d, want 200", rec.Code)
+	}
+	var body struct {
+		Initialized bool      `json:"initialized"`
+		State       GameState `json:"state"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode /api/state: %v", err)
+	}
+	if !body.Initialized {
+		t.Fatal("GET /api/state initialized = false, want true")
+	}
+	if body.State.ConfigRevision != 1 || body.State.SessionRevision != 1 {
+		t.Fatalf("revisions = %d/%d, want 1/1", body.State.ConfigRevision, body.State.SessionRevision)
+	}
+	temps, _ := filepath.Glob(filepath.Join(dir, "*.tmp-*"))
+	if len(temps) != 0 {
+		t.Fatalf("unexpected temp files left: %v", temps)
+	}
+}
+
+func TestLegacyMonopolyStateMigratesIntoSplitFiles(t *testing.T) {
+	dir := t.TempDir()
+	legacy := map[string]any{
+		"tiles": []map[string]any{
+			{"id": "t1", "title": "起点", "actionType": "none", "isStart": true},
+			{"id": "t2", "title": "唱歌", "actionType": "none"},
+		},
+		"players": []map[string]any{
+			{"id": "p-100", "uid": 100, "name": "桃桃", "accentColor": "#ff4d8d", "position": 1, "rollsLeft": 3},
+		},
+		"selectedPlayerId": "p-100",
+		"giftRules": []map[string]any{
+			{"id": "r1", "matchType": "giftName", "giftName": "小花花", "rollsPerUnit": 2, "enabled": true},
+		},
+		"appearance": defaultAppearance(),
+	}
+	raw, _ := json.Marshal(legacy)
+	if err := os.WriteFile(filepath.Join(dir, legacyStateFileName), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var logs []string
+	store := newStateStoreWithLogger(dir, func(level, msg string) {
+		logs = append(logs, level+":"+msg)
+	})
+	st, ok := store.Snapshot()
+	if !ok {
+		t.Fatal("expected hasSaved = true after migration")
+	}
+	if len(st.Tiles) != 2 || len(st.Players) != 1 || st.Players[0].RollsLeft != 3 || len(st.GiftRules) != 1 {
+		t.Fatalf("migrated state mismatch: %+v", st)
+	}
+	if _, err := os.Stat(filepath.Join(dir, legacyStateFileName+".migrated.bak")); err != nil {
+		t.Fatalf("expected legacy backup file: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, legacyStateFileName)); !os.IsNotExist(err) {
+		t.Fatalf("expected original legacy file to be moved, stat err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, configFileName)); err != nil {
+		t.Fatalf("expected migrated config file: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, sessionFileName)); err != nil {
+		t.Fatalf("expected migrated session file: %v", err)
+	}
+	if len(logs) == 0 || !strings.Contains(logs[0], "info:") {
+		t.Fatalf("expected info log for migration, got %v", logs)
+	}
+}
+
+func TestSingleFileCorruptionIsolationAndBackup(t *testing.T) {
+	t.Run("corrupt config preserves session", func(t *testing.T) {
+		dir := t.TempDir()
+		store := newStateStore(dir)
+		_, err := store.UpdateConfig(MonopolyConfig{
+			Tiles:     []BoardTile{{ID: "t1", Title: "起点", ActionType: "none", IsStart: true}},
+			GiftRules: []GiftRule{{ID: "r1", MatchType: "giftName", GiftName: "小花花", RollsPerUnit: 2, Enabled: true}},
+		}, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := store.ApplyGiftEvent(888, "观众A", "", "小花花", "", 3); err != nil {
+			t.Fatal(err)
+		}
+
+		corruptRaw := `{"schemaVersion":1,"tiles":[`
+		if err := os.WriteFile(filepath.Join(dir, configFileName), []byte(corruptRaw), 0600); err != nil {
+			t.Fatal(err)
+		}
+
+		var logs []string
+		reloaded := newStateStoreWithLogger(dir, func(level, msg string) {
+			logs = append(logs, level+":"+msg)
+		})
+		st, _ := reloaded.Snapshot()
+		if len(st.Tiles) != 0 {
+			t.Fatalf("expected corrupt config reset to empty tiles, got %d", len(st.Tiles))
+		}
+		if len(st.Players) != 1 || st.Players[0].RollsLeft != 6 {
+			t.Fatalf("expected session players preserved, got %+v", st.Players)
+		}
+		backups, _ := filepath.Glob(filepath.Join(dir, configFileName+".corrupt-*.bak"))
+		if len(backups) != 1 {
+			t.Fatalf("expected 1 config backup, got %v", backups)
+		}
+		bakData, _ := os.ReadFile(backups[0])
+		if string(bakData) != corruptRaw {
+			t.Fatalf("backup content mismatch: %q", string(bakData))
+		}
+		if len(logs) == 0 || !strings.HasPrefix(logs[0], "error:") {
+			t.Fatalf("expected error log, got %v", logs)
+		}
+	})
+
+	t.Run("corrupt session preserves config", func(t *testing.T) {
+		dir := t.TempDir()
+		store := newStateStore(dir)
+		_, err := store.UpdateConfig(MonopolyConfig{
+			Tiles: []BoardTile{
+				{ID: "t1", Title: "起点", ActionType: "none", IsStart: true},
+				{ID: "t2", Title: "唱歌", ActionType: "none"},
+			},
+			GiftRules: []GiftRule{{ID: "r1", MatchType: "giftName", GiftName: "小花花", RollsPerUnit: 2, Enabled: true}},
+		}, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := store.ApplyGiftEvent(888, "观众A", "", "小花花", "", 1); err != nil {
+			t.Fatal(err)
+		}
+
+		corruptRaw := `{"schemaVersion":99,"players":[]}`
+		if err := os.WriteFile(filepath.Join(dir, sessionFileName), []byte(corruptRaw), 0600); err != nil {
+			t.Fatal(err)
+		}
+
+		var logs []string
+		reloaded := newStateStoreWithLogger(dir, func(level, msg string) {
+			logs = append(logs, level+":"+msg)
+		})
+		st, _ := reloaded.Snapshot()
+		if len(st.Tiles) != 2 || len(st.GiftRules) != 1 {
+			t.Fatalf("expected config preserved, got tiles=%d rules=%d", len(st.Tiles), len(st.GiftRules))
+		}
+		if len(st.Players) != 0 {
+			t.Fatalf("expected corrupt session reset to 0 players, got %d", len(st.Players))
+		}
+		backups, _ := filepath.Glob(filepath.Join(dir, sessionFileName+".corrupt-*.bak"))
+		if len(backups) != 1 {
+			t.Fatalf("expected 1 session backup, got %v", backups)
+		}
+		if len(logs) == 0 || !strings.HasPrefix(logs[0], "error:") {
+			t.Fatalf("expected error log, got %v", logs)
+		}
+	})
+}
+
+func TestConfigUpdateDoesNotOverwriteConcurrentGiftAndOptimisticLockRejectsStaleSession(t *testing.T) {
+	dir := t.TempDir()
+	store := newStateStore(dir)
+	srv := newMonopolyServer(dir, store, nil)
+
+	// 初始化 4 格棋盘与礼物规则
+	initCfg := map[string]any{
+		"senderId":           "control-1",
+		"baseConfigRevision": 1,
+		"config": map[string]any{
+			"tiles": []map[string]any{
+				{"id": "t1", "title": "起点", "actionType": "none"},
+				{"id": "t2", "title": "格2", "actionType": "none"},
+				{"id": "t3", "title": "格3", "actionType": "none"},
+				{"id": "t4", "title": "格4", "actionType": "none"},
+			},
+			"giftRules": []map[string]any{
+				{"id": "r1", "matchType": "giftName", "giftName": "小花花", "rollsPerUnit": 1, "enabled": true},
+			},
+			"appearance": defaultAppearance(),
+		},
+	}
+	rawCfg, _ := json.Marshal(initCfg)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/config", bytes.NewReader(rawCfg)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/config status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 在配置更新后，观众送礼入场，且位置设在第 3 格（index 3）
+	afterGift, changed, added, err := store.ApplyGiftEvent(9001, "老板", "", "小花花", "", 3)
+	if err != nil || !changed || added != 3 {
+		t.Fatalf("ApplyGiftEvent failed: changed=%v added=%d err=%v", changed, added, err)
+	}
+	staleSessionRev := afterGift.SessionRevision // 记录此时版本号
+
+	// 手动将玩家位置移到最后一格（index 3）
+	movedSess := MonopolySession{
+		Players: []Player{
+			{ID: "p-9001", UID: 9001, Name: "老板", AccentColor: "#ff4d8d", Position: 3, RollsLeft: 3},
+		},
+		SelectedPlayerId: afterGift.SelectedPlayerId,
+	}
+	latestAfterMove, err := store.UpdateSession(movedSess, staleSessionRev)
+	if err != nil {
+		t.Fatalf("UpdateSession() error = %v", err)
+	}
+
+	// 1) 前端用新 configRevision=2 更新配置为只有 2 格：不得丢掉玩家次数，且自动把位置钳制到 index 1
+	shrinkCfg := map[string]any{
+		"senderId":           "control-1",
+		"baseConfigRevision": 2,
+		"config": map[string]any{
+			"tiles": []map[string]any{
+				{"id": "t1", "title": "起点", "actionType": "none"},
+				{"id": "t2", "title": "格2", "actionType": "none"},
+			},
+			"giftRules": []map[string]any{
+				{"id": "r1", "matchType": "giftName", "giftName": "小花花", "rollsPerUnit": 1, "enabled": true},
+			},
+			"appearance": defaultAppearance(),
+		},
+	}
+	rawShrink, _ := json.Marshal(shrinkCfg)
+	recShrink := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recShrink, httptest.NewRequest(http.MethodPost, "/api/config", bytes.NewReader(rawShrink)))
+	if recShrink.Code != http.StatusOK {
+		t.Fatalf("POST /api/config shrink status = %d body=%s", recShrink.Code, recShrink.Body.String())
+	}
+	var shrinkResp struct {
+		OK    bool      `json:"ok"`
+		State GameState `json:"state"`
+	}
+	_ = json.Unmarshal(recShrink.Body.Bytes(), &shrinkResp)
+	if len(shrinkResp.State.Players) != 1 || shrinkResp.State.Players[0].RollsLeft != 3 {
+		t.Fatalf("config update lost player/rolls: %+v", shrinkResp.State.Players)
+	}
+	if shrinkResp.State.Players[0].Position != 1 {
+		t.Fatalf("expected clamped player position 1, got %d", shrinkResp.State.Players[0].Position)
+	}
+
+	// 2) 使用过期的 baseSessionRevision 提交 /api/session 必须返回 409 Conflict
+	staleSessBody, _ := json.Marshal(map[string]any{
+		"senderId":            "control-1",
+		"baseSessionRevision": staleSessionRev,
+		"session": map[string]any{
+			"players": []any{},
+		},
+	})
+	recSessConflict := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recSessConflict, httptest.NewRequest(http.MethodPost, "/api/session", bytes.NewReader(staleSessBody)))
+	if recSessConflict.Code != http.StatusConflict {
+		t.Fatalf("stale /api/session status = %d, want 409", recSessConflict.Code)
+	}
+
+	// 3) 使用过期的 baseSessionRevision 提交 /api/roll 必须返回 409 Conflict
+	staleRollBody, _ := json.Marshal(map[string]any{
+		"senderId":            "control-1",
+		"baseSessionRevision": staleSessionRev,
+		"session": map[string]any{
+			"players": []any{},
+		},
+		"rollEvent": map[string]any{"rollId": "r1"},
+	})
+	recRollConflict := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recRollConflict, httptest.NewRequest(http.MethodPost, "/api/roll", bytes.NewReader(staleRollBody)))
+	if recRollConflict.Code != http.StatusConflict {
+		t.Fatalf("stale /api/roll status = %d, want 409", recRollConflict.Code)
+	}
+
+	// 4) 使用最新 sessionRevision 提交 /api/roll 应成功
+	currentSnapshot, _ := store.Snapshot()
+	if currentSnapshot.SessionRevision <= latestAfterMove.SessionRevision {
+		t.Fatalf("expected sessionRevision bumped after clamp")
+	}
+	validRollBody, _ := json.Marshal(map[string]any{
+		"senderId":            "control-1",
+		"baseSessionRevision": currentSnapshot.SessionRevision,
+		"session": map[string]any{
+			"players": []map[string]any{
+				{"id": "p-9001", "uid": 9001, "name": "老板", "accentColor": "#ff4d8d", "position": 0, "rollsLeft": 2, "totalRolls": 1},
+			},
+		},
+		"rollEvent": map[string]any{"rollId": "r2"},
+	})
+	recRollOK := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recRollOK, httptest.NewRequest(http.MethodPost, "/api/roll", bytes.NewReader(validRollBody)))
+	if recRollOK.Code != http.StatusOK {
+		t.Fatalf("valid /api/roll status = %d body=%s", recRollOK.Code, recRollOK.Body.String())
+	}
+}
+
+func TestDeduplicationPersistsAcrossReload(t *testing.T) {
+	dir := t.TempDir()
+	store := newStateStore(dir)
+	if !store.AcceptEvent("evt-persist-1") {
+		t.Fatal("first AcceptEvent should succeed")
+	}
+	if store.AcceptEvent("evt-persist-1") {
+		t.Fatal("duplicate AcceptEvent in same process should fail")
+	}
+	if err := store.Flush(); err != nil {
+		t.Fatalf("Flush() error = %v", err)
+	}
+
+	reloaded := newStateStore(dir)
+	if reloaded.AcceptEvent("evt-persist-1") {
+		t.Fatal("duplicate AcceptEvent after reload should fail")
+	}
+	if !reloaded.AcceptEvent("evt-persist-2") {
+		t.Fatal("new event id after reload should succeed")
+	}
+}
+
+func TestFontUploadUsesAtomicWriteAndServesBytes(t *testing.T) {
+	dir := t.TempDir()
+	store := newStateStore(dir)
+	srv := newMonopolyServer(dir, store, nil)
+
+	fontBytes := []byte("FAKE-TTF-FONT-BINARY")
+	req := httptest.NewRequest(http.MethodPost, "/api/font?name=myfont.woff2", bytes.NewReader(fontBytes))
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/font status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	getReq := httptest.NewRequest(http.MethodGet, "/api/font", nil)
+	getRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/font status = %d", getRec.Code)
+	}
+	if getRec.Header().Get("Content-Type") != "font/woff2" {
+		t.Fatalf("Content-Type = %q, want font/woff2", getRec.Header().Get("Content-Type"))
+	}
+	if !bytes.Equal(getRec.Body.Bytes(), fontBytes) {
+		t.Fatalf("served font bytes mismatch")
+	}
+	temps, _ := filepath.Glob(filepath.Join(dir, ".*tmp-*"))
+	if len(temps) != 0 {
+		t.Fatalf("unexpected temp files left: %v", temps)
 	}
 }
