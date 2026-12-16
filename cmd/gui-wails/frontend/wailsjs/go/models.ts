@@ -374,8 +374,8 @@ export namespace main {
 	        this.changelog = source["changelog"];
 	        this.size = source["size"];
 	        this.assetId = source["assetId"];
-	        this.licenseRequired = Boolean(source["licenseRequired"]);
-	        this.purchaseUrl = source["purchaseUrl"] || "";
+	        this.licenseRequired = source["licenseRequired"];
+	        this.purchaseUrl = source["purchaseUrl"];
 	    }
 	}
 	export class LiveEventView {
@@ -699,6 +699,7 @@ export namespace main {
 	}
 	
 	
+	
 	export class PluginUpdateView {
 	    name: string;
 	    displayName: string;
@@ -733,8 +734,8 @@ export namespace main {
 	        this.changelog = source["changelog"];
 	        this.size = source["size"];
 	        this.assetId = source["assetId"];
-	        this.licenseRequired = Boolean(source["licenseRequired"]);
-	        this.purchaseUrl = source["purchaseUrl"] || "";
+	        this.licenseRequired = source["licenseRequired"];
+	        this.purchaseUrl = source["purchaseUrl"];
 	    }
 	}
 	
@@ -957,22 +958,6 @@ export namespace plugin {
 		}
 	}
 	
-	export class LicenseConfig {
-	    required: boolean;
-	    purchaseUrl?: string;
-	    consoleUrl?: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new LicenseConfig(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.required = Boolean(source["required"]);
-	        this.purchaseUrl = source["purchaseUrl"];
-	        this.consoleUrl = source["consoleUrl"];
-	    }
-	}
 	export class EditableFile {
 	    path: string;
 	    label: string;
@@ -989,6 +974,22 @@ export namespace plugin {
 	        this.label = source["label"];
 	        this.description = source["description"];
 	        this.reloadCommand = source["reloadCommand"];
+	    }
+	}
+	export class LicenseConfig {
+	    required: boolean;
+	    purchaseUrl?: string;
+	    consoleUrl?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LicenseConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.required = source["required"];
+	        this.purchaseUrl = source["purchaseUrl"];
+	        this.consoleUrl = source["consoleUrl"];
 	    }
 	}
 	export class OnboardingStep {
