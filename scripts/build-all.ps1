@@ -55,14 +55,6 @@ if ($LASTEXITCODE -ne 0) {
     throw "Srelm锁链整蛊 构建失败，退出码：$LASTEXITCODE"
 }
 
-$monopolyWeb = Join-Path $root "plugins\srelm-monopoly\web"
-Ensure-NodeDeps -WebDir $monopolyWeb
-Write-Host "==> 构建插件：直播间大富翁 (srelm-monopoly)"
-& (Join-Path $root "plugins\srelm-monopoly\scripts\build-plugin.ps1")
-if ($LASTEXITCODE -ne 0) {
-    throw "srelm-monopoly 构建失败，退出码：$LASTEXITCODE"
-}
-
 $leafWeb = Join-Path $root "plugins\srelm-leaf\web"
 Ensure-NodeDeps -WebDir $leafWeb
 Write-Host "==> 构建插件：捡叶子模拟器 (srelm-leaf)"

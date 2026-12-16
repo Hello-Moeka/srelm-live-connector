@@ -74,38 +74,6 @@ Invoke-Step -Name "最小示例插件 Go 静态检查 (go vet)" -WorkDir $minima
     go vet ./...
 }
 
-$monopolyGoDir = Join-Path $root "plugins\srelm-monopoly\plugin"
-$monopolyEmbedDir = Join-Path $monopolyGoDir "webdist"
-$createdMonopolyPlaceholder = $false
-if (-not (Test-Path -LiteralPath $monopolyEmbedDir)) {
-    New-Item -ItemType Directory -Path $monopolyEmbedDir -Force | Out-Null
-    [System.IO.File]::WriteAllText((Join-Path $monopolyEmbedDir "index.html"), "<!doctype html><html><body></body></html>`n", (New-Object System.Text.UTF8Encoding($false)))
-    $createdMonopolyPlaceholder = $true
-}
-try {
-    Invoke-Step -Name "直播间大富翁 Go 测试 (go test)" -WorkDir $monopolyGoDir -Action {
-        go test -count=1 ./...
-    }
-    Invoke-Step -Name "直播间大富翁 Go 静态检查 (go vet)" -WorkDir $monopolyGoDir -Action {
-        go vet ./...
-    }
-}
-finally {
-    if ($createdMonopolyPlaceholder -and (Test-Path -LiteralPath $monopolyEmbedDir)) {
-        Remove-Item -LiteralPath $monopolyEmbedDir -Recurse -Force -ErrorAction SilentlyContinue
-    }
-}
-
-if (-not $SkipFrontend) {
-    $monopolyWebDir = Join-Path $root "plugins\srelm-monopoly\web"
-    Invoke-Step -Name "直播间大富翁前端类型检查 (typecheck)" -WorkDir $monopolyWebDir -Action {
-        npm run typecheck
-    }
-    Invoke-Step -Name "直播间大富翁前端单元测试 (test)" -WorkDir $monopolyWebDir -Action {
-        npm test
-    }
-}
-
 $leafDir = Join-Path $root "plugins\srelm-leaf"
 $leafEmbedDir = Join-Path $leafDir "internal\server\dist"
 $createdLeafPlaceholder = $false

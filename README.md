@@ -92,7 +92,6 @@
 | 插件 | `name`（稳定 ID） | 版本 | 订阅事件 | 核心能力 | 打包归属 | 文档 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `把你电脑锁起来` | `Srelm锁链整蛊` | `v1.1.12` | `danmu` / `gift` / `guard` / `superchat` / `interact` | 直播事件换算为锁链计数，支持全屏覆盖、窗口跟随与 OBS 浏览器源，接入 `eventRules` 与 9 步引导 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-chain/README.md) |
-| `直播活动大富翁` | `srelm-monopoly` | `v1.0.6` | `gift` / `danmu` | 双窗口大富翁棋盘玩法（最高 60 格），支持 5 套造型、6 套配色、头像代理、乐观锁双文件存档与端口顺延回写 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-monopoly/README.md) |
 | `我爱捡叶子` | `捡叶子模拟器` | `v1.0.7` | `gift` / `guard` / `superchat` | Vue 3 + PixiJS v8 互动挂机游戏，含 25 节点技能树、特殊叶合批渲染、SSE `Last-Event-ID` 补发与端口顺延回写 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-leaf/README.md) |
 
 ---
@@ -105,8 +104,8 @@
 
 | 发布产物 | 适合场景 | 包含内容 |
 | --- | --- | --- |
-| `Setup` | Windows 一键安装与覆盖升级 | 安装向导，可选预装 `把你电脑锁起来 v1.1.12`、`直播活动大富翁 v1.0.6`、`我爱捡叶子 v1.0.7` |
-| `bundle` | 绿色便携、开箱即用 | 底座 `v1.3.1` + 上述 3 个官方插件全部预装启用 |
+| `Setup` | Windows 一键安装与覆盖升级 | 安装向导，可选预装 `把你电脑锁起来 v1.1.12`、`我爱捡叶子 v1.0.7` |
+| `bundle` | 绿色便携、开箱即用 | 底座 `v1.3.1` + 上述 2 个官方插件全部预装启用 |
 | `base` | 仅用底座或开发第三方插件 | 底座 `v1.3.1` 核心程序，不含预装插件 |
 | `plugin` | 已有底座单独安装或更新 | 各官方插件的独立 ZIP 包 |
 
@@ -136,7 +135,7 @@
 | --- | --- |
 | **桌面底座 (`cmd/gui-wails`)** | Go `1.26.5` · Wails `v2.10.1` · React `18.2.0` · TypeScript `4.6.4` · Vite `3.0.7` · Vitest `0.34.6` |
 | **网络与 Windows 集成 (`internal/`)** | `gorilla/websocket` · `andybalholm/brotli` · `skip2/go-qrcode` · `golang.org/x/sys`（Job Object / DPAPI / 重解析点防护） |
-| **官方插件生态 (`plugins/`)** | `把你电脑锁起来`（纯 Go + Win32）· `直播活动大富翁`（Go `1.24` + React `19`）· `我爱捡叶子`（Go `1.26` + Vue `3.5` + PixiJS `8.9`） |
+| **官方插件生态 (`plugins/`)** | `把你电脑锁起来`（纯 Go + Win32）· `我爱捡叶子`（Go `1.26` + Vue `3.5` + PixiJS `8.9`） |
 
 <details>
 <summary><strong>查看协议与运行时硬性数值上限表（核实自源码）</strong></summary>
@@ -171,7 +170,7 @@
 - **Layer 3 · 插件开发层**：
   - [插件开发总览](./docs/PLUGINS.md) · [插件开发规范](./docs/PLUGIN-DEVELOPMENT-SPEC.md) · [插件开发指南](./docs/PLUGIN-DEVELOPMENT-GUIDE.md) · [插件验收清单](./docs/PLUGIN-ACCEPTANCE-CHECKLIST.md) · [最小可运行示例](./docs/examples/minimal-plugin/README.md)
 - **Layer 4 · 独立插件文档**：
-  - [把你电脑锁起来](./plugins/srelm-chain/README.md) · [直播活动大富翁](./plugins/srelm-monopoly/README.md) · [我爱捡叶子](./plugins/srelm-leaf/README.md)
+  - [把你电脑锁起来](./plugins/srelm-chain/README.md) · [我爱捡叶子](./plugins/srelm-leaf/README.md)
 
 ---
 
@@ -180,10 +179,10 @@
 工作区级一键测试与全量打包（Windows PowerShell 5.1，**在仓库根目录执行**）：
 
 ```powershell
-# 1. 运行底座、前端、三个统一打包插件与最小示例的全量检查
+# 1. 运行底座、前端、两个统一打包插件与最小示例的全量检查
 powershell -ExecutionPolicy Bypass -File .\scripts\test-all.ps1
 
-# 2. 一键构建底座、三个统一打包插件并生成发布 ZIP 与 Setup 安装程序
+# 2. 一键构建底座、两个统一打包插件并生成发布 ZIP 与 Setup 安装程序
 powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1 -Version 1.3.1 -Package
 ```
 
@@ -200,10 +199,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-app.ps1 -Version 1.3.1
 
 # 单独构建各官方插件
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-chain\scripts\build.ps1
-powershell -ExecutionPolicy Bypass -File .\plugins\srelm-monopoly\scripts\build-plugin.ps1
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-leaf\scripts\build.ps1
 
-# 单独执行统一发布打包（生成 base / bundle / 三个已合入插件 ZIP / Setup / SHA256SUMS.txt）
+# 单独执行统一发布打包（生成 base / bundle / 两个已合入插件 ZIP / Setup / SHA256SUMS.txt）
 powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version 1.3.1
 ```
 
@@ -213,7 +211,6 @@ powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version 
 dist/srelm-live-connector-v1.3.1-base.zip
 dist/srelm-live-connector-v1.3.1-bundle.zip
 dist/srelm-chain-prank-v1.1.12-plugin.zip
-dist/srelm-monopoly-v1.0.6-plugin.zip
 dist/srelm-leaf-simulator-v1.0.7-plugin.zip
 dist/SrelmB站玩法连接器-Setup-v1.3.1.exe
 dist/SHA256SUMS.txt

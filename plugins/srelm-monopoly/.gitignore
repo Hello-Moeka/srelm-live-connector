@@ -1,9 +1,0 @@
-node_modules/
-dist/
-web/dist/
-web/.monopoly-state.json
-plugin/webdist/
-*.exe
-*.zip
-*.log
-.DS_Store

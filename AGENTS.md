@@ -22,8 +22,7 @@
 | CLI 底座 | `cmd/base/` | `1.3.1` | 本地协议演练（`-sim`）与离线导入（`import`） |
 | 传输与契约 | `contracts/` | `protocol=1` / `pluginApiVersion=1` / `eventSchemaVersion=1` | `eventRules.schemaVersion=1`，`onboarding.version=1` |
 | 官方插件 1 | `把你电脑锁起来`（`plugins/srelm-chain/`） | `1.1.12` | 独立 `go.mod`，键鼠钩子 + 原生覆盖层 + OBS 浏览器源 |
-| 官方插件 2 | `直播活动大富翁`（`plugins/srelm-monopoly/`） | `1.0.6` | 双窗口大富翁 + 头像代理 + OBS 透明源 + 端口顺延持久化 |
-| 官方插件 3 | `我爱捡叶子`（`plugins/srelm-leaf/`） | `1.0.7` | Go 后端 + Vue/PixiJS 前端 + SSE 补发 + 合批渲染 + 端口顺延持久化 |
+| 官方插件 2 | `我爱捡叶子`（`plugins/srelm-leaf/`） | `1.0.7` | Go 后端 + Vue/PixiJS 前端 + SSE 补发 + 合批渲染 + 端口顺延持久化 |
 
 ---
 
@@ -54,7 +53,7 @@ scripts/                test-all.ps1、build-app.ps1、build-all.ps1、package-r
 | 从零开发或改造插件（人类开发者） | [插件开发总览](./docs/PLUGINS.md) → [插件开发指南](./docs/PLUGIN-DEVELOPMENT-GUIDE.md) → [插件验收清单](./docs/PLUGIN-ACCEPTANCE-CHECKLIST.md) |
 | 修改底座能力、连接、进程托管或更新器 | [底座架构与独立更新规范](./docs/BASE-ARCHITECTURE.md) → [B 站事件映射与数据契约](./docs/EVENT-MAPPING.md) |
 | 接入或调试可视化事件规则编辑器 | [可视化事件规则手册](./docs/EVENT-RULES.md) |
-| 参考最小示例或官方插件实现 | [minimal-plugin](./docs/examples/minimal-plugin/README.md)、[把你电脑锁起来](./plugins/srelm-chain/README.md)、[直播活动大富翁](./plugins/srelm-monopoly/README.md)、[我爱捡叶子](./plugins/srelm-leaf/README.md) |
+| 参考最小示例或官方插件实现 | [minimal-plugin](./docs/examples/minimal-plugin/README.md)、[把你电脑锁起来](./plugins/srelm-chain/README.md)、[我爱捡叶子](./plugins/srelm-leaf/README.md) |
 
 ---
 

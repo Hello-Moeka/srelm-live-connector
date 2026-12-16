@@ -116,10 +116,9 @@ func TestDiscoverAllRejectsFilesystemRoot(t *testing.T) {
 
 func TestDiscoverSkipsDisabled(t *testing.T) {
 	mans, _ := Discover("../../plugins", map[string]bool{
-		"_echo-go":       false,
-		"Srelm锁链整蛊":      false,
-		"srelm-monopoly": false,
-		"捡叶子模拟器":         false,
+		"_echo-go":  false,
+		"Srelm锁链整蛊": false,
+		"捡叶子模拟器":    false,
 	})
 	if len(mans) != 0 {
 		t.Fatalf("want 0, got %d", len(mans))

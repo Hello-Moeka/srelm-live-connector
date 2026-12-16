@@ -1,5 +1,5 @@
 ﻿; Srelm B站玩法连接器覆盖式安装脚本（Inno Setup 6）
-; 默认打包底座 + 全部 3 个内置插件，并在覆盖升级时严格保留用户登录态、配置与插件数据。
+; 默认打包底座 + 全部 2 个内置插件，并在覆盖升级时严格保留用户登录态、配置与插件数据。
 
 #ifndef AppVersion
   #define AppVersion "1.3.1"
@@ -9,9 +9,6 @@
 #endif
 #ifndef LeafPluginVersion
   #define LeafPluginVersion "1.0.1"
-#endif
-#ifndef MonopolyPluginVersion
-  #define MonopolyPluginVersion "1.0.1"
 #endif
 #ifndef StageDir
   #define StageDir "..\..\dist\.installer-staging"
@@ -63,7 +60,7 @@ AllowNoIcons=yes
 Name: "chinesesimplified"; MessagesFile: "{#ChineseIslFile}"
 
 [Types]
-Name: "full"; Description: "完整安装（底座 + 全部 3 个内置插件，推荐）"
+Name: "full"; Description: "完整安装（底座 + 全部 2 个内置插件，推荐）"
 Name: "baseonly"; Description: "仅安装/更新底座（保留现有插件不变）"
 Name: "custom"; Description: "自定义安装"; Flags: iscustom
 
@@ -72,7 +69,6 @@ Name: "core"; Description: "Srelm 直播底座主程序 (v{#AppVersion})"; Types
 Name: "plugins"; Description: "内置玩法插件"; Types: full
 Name: "plugins\chain"; Description: "把你电脑锁起来 (v{#ChainPluginVersion})"; Types: full
 Name: "plugins\leaf"; Description: "我爱捡叶子 (v{#LeafPluginVersion})"; Types: full
-Name: "plugins\monopoly"; Description: "直播活动大富翁 (v{#MonopolyPluginVersion})"; Types: full
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -88,13 +84,12 @@ Source: "{#StageDir}\docs\*"; DestDir: "{app}\docs"; Components: core; Flags: ig
 Source: "{#StageDir}\assets\*"; DestDir: "{app}\assets"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\plugins\README.txt"; DestDir: "{app}\plugins"; Components: core; Flags: onlyifdoesntexist uninsneveruninstall
 
-; 首次安装默认开启全部 3 个插件；覆盖升级绝不覆盖用户已有 config.json
+; 首次安装默认开启全部 2 个插件；覆盖升级绝不覆盖用户已有 config.json
 Source: "{#StageDir}\config.json"; DestDir: "{app}"; Components: core; Flags: onlyifdoesntexist uninsneveruninstall
 
-; 3 个内置插件（按组件安装或升级，绝不触碰 plugin-data、logs、session.dat 与第三方插件，且不降级线上已热更新的高版本）
+; 2 个内置插件（按组件安装或升级，绝不触碰 plugin-data、logs、session.dat 与第三方插件，且不降级线上已热更新的高版本）
 Source: "{#StageDir}\plugins\Srelm锁链整蛊\*"; DestDir: "{app}\plugins\Srelm锁链整蛊"; Components: plugins\chain; Flags: ignoreversion recursesubdirs createallsubdirs; Check: ShouldInstallPlugin('Srelm锁链整蛊', '{#ChainPluginVersion}')
 Source: "{#StageDir}\plugins\捡叶子模拟器\*"; DestDir: "{app}\plugins\捡叶子模拟器"; Components: plugins\leaf; Flags: ignoreversion recursesubdirs createallsubdirs; Check: ShouldInstallPlugin('捡叶子模拟器', '{#LeafPluginVersion}')
-Source: "{#StageDir}\plugins\srelm-monopoly\*"; DestDir: "{app}\plugins\srelm-monopoly"; Components: plugins\monopoly; Flags: ignoreversion recursesubdirs createallsubdirs; Check: ShouldInstallPlugin('srelm-monopoly', '{#MonopolyPluginVersion}')
 
 [Icons]
 Name: "{autoprograms}\Srelm B站玩法连接器"; Filename: "{app}\SrelmB站玩法连接器.exe"
@@ -127,8 +122,7 @@ begin
   Result :=
     IsImageRunning('SrelmB站玩法连接器.exe') or
     IsImageRunning('Srelm锁链整蛊.exe') or
-    IsImageRunning('捡叶子模拟器.exe') or
-    IsImageRunning('srelm-monopoly.exe');
+    IsImageRunning('捡叶子模拟器.exe');
 end;
 
 procedure KillTargetProcess(const ImageName: string);
@@ -230,7 +224,6 @@ begin
   KillTargetProcess('SrelmB站玩法连接器.exe');
   KillTargetProcess('Srelm锁链整蛊.exe');
   KillTargetProcess('捡叶子模拟器.exe');
-  KillTargetProcess('srelm-monopoly.exe');
 end;
 
 function InitializeUninstall(): Boolean;
