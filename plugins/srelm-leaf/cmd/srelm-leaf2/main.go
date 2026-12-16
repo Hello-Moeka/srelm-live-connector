@@ -23,7 +23,7 @@ import (
 
 const (
 	pluginName    = "捡叶子模拟器"
-	pluginVersion = "1.0.3"
+	pluginVersion = "1.0.4"
 )
 
 type pluginStatus struct {
@@ -293,7 +293,15 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 	activePort := srv.ActualPort()
 	if activePort != cfg.BrowserPort {
 		status.setBrowserPort(activePort)
-		_ = writer.Log("log-port-fallback", "warn", fmt.Sprintf("浏览器源端口 %d 已占用，自动顺延至 %d", cfg.BrowserPort, activePort))
+		if portOverride == 0 {
+			if saveErr := pluginconfig.SaveBrowserPort(dataDir, activePort); saveErr != nil {
+				_ = writer.Log("log-port-fallback", "warn", fmt.Sprintf("浏览器源端口 %d 已占用，自动顺延至 %d（写入配置失败：%v）", cfg.BrowserPort, activePort, saveErr))
+			} else {
+				_ = writer.Log("log-port-fallback", "warn", fmt.Sprintf("浏览器源端口 %d 已占用，已自动顺延并保存为 %d", cfg.BrowserPort, activePort))
+			}
+		} else {
+			_ = writer.Log("log-port-fallback", "warn", fmt.Sprintf("浏览器源端口 %d 已占用，自动顺延至 %d", cfg.BrowserPort, activePort))
+		}
 	}
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)

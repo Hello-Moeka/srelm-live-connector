@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -83,4 +84,83 @@ func ValidatePort(port int) (int, error) {
 		return 0, fmt.Errorf("pluginconfig: browserPort %d outside %d-%d", port, MinBrowserPort, MaxBrowserPort)
 	}
 	return port, nil
+}
+
+// SaveBrowserPort updates browserPort in config.json atomically while preserving
+// unrelated fields. Corrupt config files return an error rather than being overwritten.
+func SaveBrowserPort(dir string, port int) error {
+	validPort, err := ValidatePort(port)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(dir) == "" {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("pluginconfig: create dir: %w", err)
+	}
+
+	target := filepath.Join(dir, FileName)
+	values := make(map[string]any)
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("pluginconfig: read %s: %w", FileName, err)
+		}
+	} else {
+		trimmed := bytes.TrimSpace(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}))
+		if len(trimmed) > 0 {
+			if err := json.Unmarshal(trimmed, &values); err != nil {
+				return fmt.Errorf("pluginconfig: decode %s before save: %w", FileName, err)
+			}
+			if values == nil {
+				return fmt.Errorf("pluginconfig: decode %s before save: expected object", FileName)
+			}
+		}
+	}
+
+	values["browserPort"] = strconv.Itoa(validPort)
+	encoded, err := json.MarshalIndent(values, "", "  ")
+	if err != nil {
+		return fmt.Errorf("pluginconfig: encode %s: %w", FileName, err)
+	}
+	encoded = append(encoded, '\n')
+
+	tmp, err := os.CreateTemp(dir, "."+FileName+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("pluginconfig: temp %s: %w", FileName, err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := tmp.Write(encoded); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	var renameErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		renameErr = os.Rename(tmpPath, target)
+		if renameErr == nil {
+			return nil
+		}
+		if attempt < 4 {
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
+	_ = os.Remove(tmpPath)
+	return fmt.Errorf("pluginconfig: replace %s: %w", FileName, renameErr)
 }

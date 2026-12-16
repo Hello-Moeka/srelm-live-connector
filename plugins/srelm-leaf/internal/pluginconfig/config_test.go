@@ -1,6 +1,7 @@
 package pluginconfig
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -36,5 +37,56 @@ func TestLoadDefaultsAndPortParsing(t *testing.T) {
 	}
 	if _, err := Load(dir); err == nil {
 		t.Fatalf("expected range error for port 80")
+	}
+}
+
+func TestSaveBrowserPortPreservesFieldsAndGuardsCorrupt(t *testing.T) {
+	dir := t.TempDir()
+
+	// Invalid port rejected
+	if err := SaveBrowserPort(dir, 80); err == nil {
+		t.Fatal("expected SaveBrowserPort(80) error")
+	}
+
+	// Creates new config cleanly
+	if err := SaveBrowserPort(dir, 17883); err != nil {
+		t.Fatalf("SaveBrowserPort create error = %v", err)
+	}
+	cfg, err := Load(dir)
+	if err != nil || cfg.BrowserPort != 17883 {
+		t.Fatalf("Load after create = %+v, err=%v", cfg, err)
+	}
+
+	// Preserves existing unrelated fields
+	customRaw := []byte(`{"browserPort":"17882","customFlag":true,"nested":{"k":"v"}}`)
+	if err := os.WriteFile(filepath.Join(dir, FileName), customRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveBrowserPort(dir, 17901); err != nil {
+		t.Fatalf("SaveBrowserPort update error = %v", err)
+	}
+	updatedBytes, err := os.ReadFile(filepath.Join(dir, FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(updatedBytes, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded["browserPort"] != "17901" || decoded["customFlag"] != true {
+		t.Fatalf("unexpected preserved fields: %+v", decoded)
+	}
+
+	// Refuses to overwrite corrupt config.json
+	corruptRaw := []byte(`{"browserPort":`)
+	if err := os.WriteFile(filepath.Join(dir, FileName), corruptRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveBrowserPort(dir, 17902); err == nil {
+		t.Fatal("expected SaveBrowserPort to refuse overwriting corrupt config")
+	}
+	afterCorrupt, _ := os.ReadFile(filepath.Join(dir, FileName))
+	if string(afterCorrupt) != string(corruptRaw) {
+		t.Fatalf("corrupt config was overwritten: %q", string(afterCorrupt))
 	}
 }

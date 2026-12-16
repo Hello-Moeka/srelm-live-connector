@@ -760,3 +760,52 @@ func TestSSECloseAllTerminatesActiveClientsFast(t *testing.T) {
 		t.Fatal("SSE client did not terminate promptly after CloseAll()")
 	}
 }
+
+func TestSavePluginBrowserPortPreservesFieldsAndGuardsCorrupt(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+
+	if err := savePluginBrowserPort(cfgPath, 80); err == nil {
+		t.Fatal("expected error for invalid port 80")
+	}
+
+	if err := savePluginBrowserPort(cfgPath, 17891); err != nil {
+		t.Fatalf("create config failed: %v", err)
+	}
+	loaded := loadPluginConfig(cfgPath)
+	if loaded.parsedPort() != 17891 || !loaded.shouldAutoOpen() {
+		t.Fatalf("unexpected loaded config: %+v", loaded)
+	}
+
+	// Preserve autoOpenControl=false and unrelated keys
+	if err := os.WriteFile(cfgPath, []byte(`{"browserPort":"17890","autoOpenControl":false,"extra":"keep"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := savePluginBrowserPort(cfgPath, 17895); err != nil {
+		t.Fatalf("update config failed: %v", err)
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		t.Fatal(err)
+	}
+	if obj["browserPort"] != "17895" || obj["autoOpenControl"] != false || obj["extra"] != "keep" {
+		t.Fatalf("fields mismatch after save: %+v", obj)
+	}
+
+	// Do not overwrite corrupt JSON
+	corrupt := []byte(`{"browserPort":`)
+	if err := os.WriteFile(cfgPath, corrupt, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := savePluginBrowserPort(cfgPath, 17896); err == nil {
+		t.Fatal("expected error on corrupt config")
+	}
+	after, _ := os.ReadFile(cfgPath)
+	if string(after) != string(corrupt) {
+		t.Fatalf("corrupt config overwritten: %q", string(after))
+	}
+}

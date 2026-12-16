@@ -19,7 +19,7 @@ import (
 
 const (
 	pluginName    = "srelm-monopoly"
-	pluginVersion = "1.0.4"
+	pluginVersion = "1.0.5"
 )
 
 type pluginConfig struct {
@@ -79,6 +79,41 @@ func loadPluginConfig(path string) pluginConfig {
 		cfg.AutoOpenControl = parsed.AutoOpenControl
 	}
 	return cfg
+}
+
+// savePluginBrowserPort 将自动顺延后的可用端口原子写回 config.json，保留其它字段。
+// 若原配置文件已损坏，拒绝覆盖以保护用户原文件。
+func savePluginBrowserPort(path string, port int) error {
+	if port < 1024 || port > 65535 {
+		return fmt.Errorf("browserPort %d 超出 1024~65535 范围", port)
+	}
+	if strings.TrimSpace(path) == "" {
+		return nil
+	}
+	values := make(map[string]any)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return err
+		}
+		values["autoOpenControl"] = true
+	} else {
+		trimmed := strings.TrimSpace(strings.TrimPrefix(string(raw), "\xef\xbb\xbf"))
+		if trimmed != "" {
+			if uerr := json.Unmarshal([]byte(trimmed), &values); uerr != nil {
+				return uerr
+			}
+			if values == nil {
+				return errors.New("config.json root must be object")
+			}
+		}
+	}
+	values["browserPort"] = strconv.Itoa(port)
+	encoded, err := json.MarshalIndent(values, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, append(encoded, '\n'), 0600)
 }
 
 func openBrowserURL(targetURL string) {
@@ -169,12 +204,20 @@ func main() {
 		pushStatus("")
 	})
 
-	listener, actualPort, err := srvRef.Listen(cfg.parsedPortWithWarn(emitLog))
+	desiredPort := cfg.parsedPortWithWarn(emitLog)
+	listener, actualPort, err := srvRef.Listen(desiredPort)
 	if err != nil {
 		emitLog("error", "大富翁本地服务启动失败: "+err.Error())
 		os.Exit(1)
 	}
 	metrics.actualPort = actualPort
+	if actualPort != desiredPort {
+		if saveErr := savePluginBrowserPort(configPath, actualPort); saveErr != nil {
+			emitLog("warn", fmt.Sprintf("浏览器源端口 %d 已占用，自动改用 %d（保存配置失败: %v）", desiredPort, actualPort, saveErr))
+		} else {
+			emitLog("warn", fmt.Sprintf("浏览器源端口 %d 已占用，已自动顺延并保存为 %d", desiredPort, actualPort))
+		}
+	}
 
 	httpServer := &http.Server{
 		Handler:           srvRef.Handler(),
