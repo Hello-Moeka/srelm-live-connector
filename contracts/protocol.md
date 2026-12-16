@@ -149,7 +149,7 @@ SRELM_PLUGIN_DATA_DIR=<程序目录>/plugin-data/<插件名>
 ### 4.1 就绪声明（`ready`）
 
 ```json
-{"v":1,"type":"ready","id":"r1","payload":{"plugin":"Srelm锁链整蛊","version":"1.1.11"}}
+{"v":1,"type":"ready","id":"r1","payload":{"plugin":"Srelm锁链整蛊","version":"1.1.12"}}
 ```
 
 ### 4.2 状态上报与命令响应（`action`）
