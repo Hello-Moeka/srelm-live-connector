@@ -1,8 +1,8 @@
-# 直播间大富翁 (`srelm-monopoly`)
+# 直播活动大富翁 (`srelm-monopoly`)
 
-`直播间大富翁` 是面向 `SrelmB站玩法连接器` 的双窗口棋盘互动插件，支持观众送礼/弹幕自动累加摇骰次数、5 套造型风格与 6 套配色预设、最高 60 格单/双圈螺旋棋盘自定义、观众头像三层本地代理缓存以及 OBS 透明浏览器源同步。
+`直播活动大富翁` 是面向 `SrelmB站玩法连接器` 的双窗口棋盘互动插件，支持观众送礼/弹幕自动累加摇骰次数、5 套造型风格与 6 套配色预设、最高 60 格单/双圈螺旋棋盘自定义、观众头像三层本地代理缓存以及 OBS 透明浏览器源同步。
 
-当前版本：`v1.0.5` · 稳定 ID (`name`)：`srelm-monopoly`
+当前版本：`v1.0.6` · 稳定 ID (`name`)：`srelm-monopoly`
 
 ---
 
@@ -21,7 +21,7 @@
 ## 安装与双窗口入口
 
 - **在线安装 / 热更新**：在底座「插件」页直接点击「在线安装」或「热更新」，支持不中断直播连接完成升级。
-- **离线导入 / 覆盖更新**：在底座「插件」页导入或更新 `srelm-monopoly-v1.0.5-plugin.zip`（与 `Setup` / `bundle` 预装同源）。
+- **离线导入 / 覆盖更新**：在底座「插件」页导入或更新 `srelm-monopoly-v1.0.6-plugin.zip`（与 `Setup` / `bundle` 预装同源）。
 - **双窗口访问地址**（默认端口 `17890`，仅监听 `127.0.0.1`）：
   - **主播操作控制台**：`http://127.0.0.1:<端口>/`（可在底座详情页点击「打开主播控制台」，或启用 `autoOpenControl` 自动弹出）；
   - **OBS 透明浏览器源**：`http://127.0.0.1:<端口>/?mode=overlay`（端口冲突时自动顺延，并将实际端口原子回写 `config.json` 同时在状态栏上报最新 `browserSourceUrl`）。
@@ -75,7 +75,7 @@ Set-Location ..\..\..
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-monopoly\scripts\build-plugin.ps1
 ```
 
-独立构建产物输出至 `plugins\srelm-monopoly\dist\srelm-monopoly\` 与 `plugins\srelm-monopoly\dist\srelm-monopoly-v1.0.5-plugin.zip`，并已纳入仓库根 `.\scripts\test-all.ps1`、`.\scripts\build-all.ps1` 与 `.\scripts\package-release.ps1`。
+独立构建产物输出至 `plugins\srelm-monopoly\dist\srelm-monopoly\` 与 `plugins\srelm-monopoly\dist\srelm-monopoly-v1.0.6-plugin.zip`，并已纳入仓库根 `.\scripts\test-all.ps1`、`.\scripts\build-all.ps1` 与 `.\scripts\package-release.ps1`。
 
 ---
 

@@ -70,9 +70,9 @@ Name: "custom"; Description: "自定义安装"; Flags: iscustom
 [Components]
 Name: "core"; Description: "Srelm 直播底座主程序 (v{#AppVersion})"; Types: full baseonly custom; Flags: fixed
 Name: "plugins"; Description: "内置玩法插件"; Types: full
-Name: "plugins\chain"; Description: "Srelm 锁链整蛊 (v{#ChainPluginVersion})"; Types: full
-Name: "plugins\leaf"; Description: "捡叶子模拟器 (v{#LeafPluginVersion})"; Types: full
-Name: "plugins\monopoly"; Description: "直播间大富翁 (v{#MonopolyPluginVersion})"; Types: full
+Name: "plugins\chain"; Description: "把你电脑锁起来 (v{#ChainPluginVersion})"; Types: full
+Name: "plugins\leaf"; Description: "我爱捡叶子 (v{#LeafPluginVersion})"; Types: full
+Name: "plugins\monopoly"; Description: "直播活动大富翁 (v{#MonopolyPluginVersion})"; Types: full
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"

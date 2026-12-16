@@ -19,7 +19,7 @@ export const ONBOARDING_STEPS: TourStep[] = [
     targetId: "board-stage",
     tab: "play",
     preferredSide: "right",
-    title: "欢迎来到直播间大富翁",
+    title: "欢迎来到直播活动大富翁",
     content:
       "当前展示的是示例预览（结束引导后可自由录入自己的玩法）。棋盘最多支持 60 格，超过 24 格会自动排成双圈，点击任意格子可直接修改内容。",
   },

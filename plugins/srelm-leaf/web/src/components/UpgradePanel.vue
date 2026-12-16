@@ -8,7 +8,7 @@
     <div class="hb-grid-surface hb-frame hb-panel-shell" role="dialog" aria-modal="true">
       <header class="hb-panel-header">
         <div class="hb-brand">
-          <span class="hb-brand-mark">捡叶子模拟器 · 植物标本馆</span>
+          <span class="hb-brand-mark">我爱捡叶子 · 植物标本馆</span>
           <span class="hb-stamp">v1.0</span>
         </div>
 

@@ -948,9 +948,9 @@ func emitStateChanges() {
 func main() {
 	c, usedFallback, cfgErr := loadPluginConfigOrFallback()
 	if usedFallback {
-		protocolLog("error", "Srelm锁链整蛊配置已损坏，原文件已备份为同目录 .corrupt-*.bak，已恢复默认并继续运行，请在底座中重新配置："+cfgErr.Error())
+		protocolLog("error", "把你电脑锁起来配置已损坏，原文件已备份为同目录 .corrupt-*.bak，已恢复默认并继续运行，请在底座中重新配置："+cfgErr.Error())
 	} else if cfgErr != nil {
-		protocolLog("error", "Srelm锁链整蛊默认配置写入失败（已在内存中生效），请检查数据目录权限："+cfgErr.Error())
+		protocolLog("error", "把你电脑锁起来默认配置写入失败（已在内存中生效），请检查数据目录权限："+cfgErr.Error())
 	}
 	restoredCount, restoreErr := configureRuntimeState(pluginDataPath("runtime-state.json"))
 	defer flushRuntimeState()
@@ -1014,14 +1014,14 @@ func main() {
 		startController()
 		if err := waitNativeReady(5 * time.Second); err != nil {
 			fmt.Fprintln(os.Stderr, "native init failed:", err)
-			protocolLog("error", "Srelm锁链整蛊原生层初始化失败，插件退出："+err.Error())
+			protocolLog("error", "把你电脑锁起来原生层初始化失败，插件退出："+err.Error())
 			os.Exit(4)
 		}
 	}
 	_ = emit(ipc.Message{
 		Type:    "ready",
 		ID:      "r1",
-		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.11"}),
+		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.12"}),
 	})
 	go emitStateChanges()
 
@@ -1165,7 +1165,7 @@ func main() {
 				}
 				applyPluginConfig(next)
 				syncHooks()
-				protocolLog("info", "Srelm锁链整蛊配置已重载")
+				protocolLog("info", "把你电脑锁起来配置已重载")
 				if restartRequired {
 					return emit(ipc.Message{
 						Type: "action",

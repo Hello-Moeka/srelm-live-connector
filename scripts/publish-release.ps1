@@ -114,15 +114,18 @@ if ($includePlugins) {
         "srelm-chain-prank"  = "srelm-chain-prank"
         "chain"              = "srelm-chain-prank"
         "Srelm锁链整蛊"       = "srelm-chain-prank"
+        "把你电脑锁起来"      = "srelm-chain-prank"
         "锁链"               = "srelm-chain-prank"
         "srelm-leaf"         = "srelm-leaf-simulator"
         "srelm-leaf-simulator" = "srelm-leaf-simulator"
         "leaf"               = "srelm-leaf-simulator"
         "捡叶子模拟器"        = "srelm-leaf-simulator"
+        "我爱捡叶子"          = "srelm-leaf-simulator"
         "扫树叶"             = "srelm-leaf-simulator"
         "srelm-monopoly"     = "srelm-monopoly"
         "monopoly"           = "srelm-monopoly"
         "直播间大富翁"        = "srelm-monopoly"
+        "直播活动大富翁"      = "srelm-monopoly"
         "大富翁"             = "srelm-monopoly"
     }
 

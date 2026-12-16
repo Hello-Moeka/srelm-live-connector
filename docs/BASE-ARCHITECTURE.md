@@ -136,4 +136,4 @@
 | Layer 1 · 契约层 | 机器可读 Schema 与进程协议（最高优先级） | [protocol.md](../contracts/protocol.md)、[plugin.schema.json](../contracts/plugin.schema.json)、[event.schema.json](../contracts/event.schema.json)、[onboarding.schema.json](../contracts/onboarding.schema.json) |
 | Layer 2 · 底座层 | 底座能力、架构规范、事件映射与规则引擎 | [README.md](../README.md)、本文档、[EVENT-MAPPING.md](./EVENT-MAPPING.md)、[EVENT-RULES.md](./EVENT-RULES.md) |
 | Layer 3 · 插件开发层 | 人类开发者指南、Agent 手册、硬规范、验收清单与示例 | [PLUGINS.md](./PLUGINS.md)、[PLUGIN-DEVELOPMENT-SPEC.md](./PLUGIN-DEVELOPMENT-SPEC.md)、[PLUGIN-DEVELOPMENT-GUIDE.md](./PLUGIN-DEVELOPMENT-GUIDE.md)、[PLUGIN-AGENT-PLAYBOOK.md](./PLUGIN-AGENT-PLAYBOOK.md)、[PLUGIN-ACCEPTANCE-CHECKLIST.md](./PLUGIN-ACCEPTANCE-CHECKLIST.md)、[minimal-plugin](./examples/minimal-plugin/README.md) |
-| Layer 4 · 独立插件层 | 各官方插件的独立设计、构建与运行说明 | [Srelm锁链整蛊](../plugins/srelm-chain/README.md)、[直播间大富翁](../plugins/srelm-monopoly/README.md)、[捡叶子模拟器](../plugins/srelm-leaf/README.md) |
+| Layer 4 · 独立插件层 | 各官方插件的独立设计、构建与运行说明 | [把你电脑锁起来](../plugins/srelm-chain/README.md)、[直播活动大富翁](../plugins/srelm-monopoly/README.md)、[我爱捡叶子](../plugins/srelm-leaf/README.md) |

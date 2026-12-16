@@ -19,7 +19,7 @@ import (
 
 const (
 	pluginName    = "srelm-monopoly"
-	pluginVersion = "1.0.5"
+	pluginVersion = "1.0.6"
 )
 
 type pluginConfig struct {
@@ -266,7 +266,7 @@ func main() {
 		os.Exit(1)
 	}
 	pushStatus("")
-	emitLog("info", fmt.Sprintf("直播间大富翁已就绪: http://127.0.0.1:%d/", actualPort))
+	emitLog("info", fmt.Sprintf("直播活动大富翁已就绪: http://127.0.0.1:%d/", actualPort))
 
 	if cfg.shouldAutoOpen() {
 		openBrowserURL(fmt.Sprintf("http://127.0.0.1:%d/", actualPort))

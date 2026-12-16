@@ -433,13 +433,13 @@ func hookThread() {
 
 	switch {
 	case keyboardHook != 0 && mouseHook != 0:
-		setInputDiag("Srelm锁链整蛊键鼠钩子已安装")
+		setInputDiag("把你电脑锁起来键鼠钩子已安装")
 		signalHookReady(nil)
 	case keyboardHook == 0:
-		setInputDiag("Srelm锁链整蛊键盘钩子安装失败：" + keyboardErr.Error())
+		setInputDiag("把你电脑锁起来键盘钩子安装失败：" + keyboardErr.Error())
 		signalHookReady(fmt.Errorf("keyboard hook: %w", keyboardErr))
 	default:
-		setInputDiag("Srelm锁链整蛊鼠标钩子安装失败：" + mouseErr.Error())
+		setInputDiag("把你电脑锁起来鼠标钩子安装失败：" + mouseErr.Error())
 		signalHookReady(fmt.Errorf("mouse hook: %w", mouseErr))
 	}
 	var msg [48]byte

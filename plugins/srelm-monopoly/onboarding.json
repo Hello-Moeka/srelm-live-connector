@@ -1,14 +1,14 @@
 {
   "version": 1,
   "badge": "大富翁引导",
-  "title": "直播间大富翁快速引导",
+  "title": "直播活动大富翁快速引导",
   "steps": [
     {
       "id": "monopoly-welcome",
       "targetId": "plugin-detail-tabs",
       "tab": "overview",
       "preferredSide": "bottom",
-      "title": "欢迎使用直播间大富翁",
+      "title": "欢迎使用直播活动大富翁",
       "content": "底座详情页负责查看棋盘运行状态、快速打开浏览器控制台以及配置服务端口与自启动选项。\n\n具体的棋盘格子内容、送礼加次数规则、外观配色与摇骰子操作都在浏览器里的「主播控制台」中完成。",
       "tip": "打开「主播控制台」后，页面内置了专门的棋盘操作引导，可带你快速熟悉双圈布局与礼物配置。"
     },
