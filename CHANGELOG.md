@@ -1,5 +1,30 @@
 # Changelog
 
+## 官方插件端口顺延持久化修复（直播间大富翁 v1.0.5 / 捡叶子模拟器 v1.0.4）- 2026-12-16
+
+> 底座版本保持 `v1.2.14` 不变，仅迭代 `直播间大富翁` 与 `捡叶子模拟器` 两个官方插件。
+
+- **直播间大富翁 `v1.0.5`** & **捡叶子模拟器 `v1.0.4`**：
+  - 当配置的 `browserPort` 被本机其他进程占用并触发自动顺延监听新端口时，插件自动将实际监听端口原子回写至 `SRELM_PLUGIN_DATA_DIR/config.json`（保留既有其余配置字段），确保底座配置表单、`x-copyUrlTemplate` 与下次重启时的端口保持一致；
+  - 补充端口顺延回写配置及并发/空配置场景单元测试。
+
+## v1.2.14 - 2026-12-16
+
+### 底座 `v1.2.14` 安全与稳定性加固
+
+- **入口收敛与 `cmd/base` 对齐**：移除已废弃的旧 `cmd/gui` 目录，桌面端统一收敛至 `cmd/gui-wails`；`cmd/base` 启动插件时对齐桌面端自动创建并注入 `SRELM_PLUGIN_DATA_DIR`，并在导入与启动扫描阶段补齐 `minBaseVersion` 门禁校验。
+- **Windows 静默子进程与重解析点防护**：
+  - 插件进程启动增加 `HideWindow` 与 `CREATE_NO_WINDOW`（`internal/plugin/process_windows.go`），消除 GUI 宿主启动控制台子系统插件时的黑框闪烁；
+  - 新增 Windows 重解析点与 NTFS 目录联接点检测（`internal/fsutil/reparse_windows.go`），在清单加载、ZIP/目录导入、配置及可编辑文件读写全链路拦截联接点逃逸，并加固原子写入。
+- **更新安全加固（生产环境防劫持）**：非 `dev` 生产构建（`internal/updater/keys_prod.go`）屏蔽 `SRELM_UPDATE_BASE_URL`、`SRELM_UPDATE_KEY_ID`、`SRELM_UPDATE_PUBKEY_B64` 环境变量覆盖，仅信任内置 `https://update.srelm.cn` 源与内置 Ed25519 公钥（调试覆盖需使用 `-tags dev`）。
+- **连接、事件与规则健壮性提升**：加固 WSS 粘连包递归解压预算控制（`internal/live/packet.go`）、头像缓存并发去重、规则求值防 `int64` 整数溢出（`internal/eventrules/evaluate.go`）、异步分发队列及桌面前端交互工具函数（`uiUtils.ts`）。
+
+### 随同发布的官方插件加固
+
+- **Srelm锁链整蛊 `v1.1.11`**：加固覆盖层位图缓存与渲染、热键状态及运行时持久化并发保护。
+- **捡叶子模拟器 `v1.0.3`**：加固本地 HTTP/SSE 服务、剪贴板操作、后端持久化存储、前端状态水合及单元测试覆盖。
+- **直播间大富翁 `v1.0.4`**：加固头像代理、双窗口状态同步通道（`syncChannel.ts`）、子进程隐藏及前后端测试套件。
+
 ## 官方插件持久化加固（Srelm锁链整蛊 v1.1.10 / 直播间大富翁 v1.0.3）- 2026-12-16
 
 > 底座版本保持 `v1.2.13` 不变，仅迭代 `Srelm锁链整蛊` 与 `直播间大富翁` 两个官方插件。

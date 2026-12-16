@@ -1,195 +1,161 @@
-<!-- generated-by: gsd-doc-writer -->
-# Srelm 插件开发指南
+# Srelm 插件开发指南（人类开发者实战手册）
 
-这份指南把插件从空目录带到可导入、可运行、可验收的安装包。规范中的硬约束以[插件开发规范](./PLUGIN-DEVELOPMENT-SPEC.md)为准。
+本指南带你在 Windows 10/11 x64 环境下，从最小示例出发完成一个生产级 Srelm 插件的开发、配置表单、事件规则、新手引导、本地 Web/OBS 服务集成、联调与打包发布。
 
-## 1. 准备环境
+所有硬性约束与边界以 [插件开发规范](./PLUGIN-DEVELOPMENT-SPEC.md) 和 [contracts/](../contracts/protocol.md) 为准。
 
-开发 Srelm 插件建议使用：
+---
 
-- Windows 10/11 x64。
-- Go `1.26.5` 或项目当前 `go.mod` 要求的版本。
-- 能运行 `go`、`go test` 和 `go vet` 的终端。
+## 1. 环境准备与技术路线选择
 
-如果只做插件联调，不需要构建桌面前端。如果需要使用本仓库的 `cmd/base` 做本地协议演练，直接在仓库根目录执行命令即可。
+### 1.1 推荐环境
+- Windows 10 或 Windows 11 x64
+- Go `1.26.5`（对应本仓库 `go.mod`）
+- 可运行 `go test` / `go vet` 的 PowerShell 终端（如需构建内嵌 Web 前端，额外需要 Node.js）
 
-## 2. 选择实现方式
+### 1.2 实现方案选型
+底座与插件完全通过 `stdin/stdout` JSON Lines 通信，**不提供也不允许反向引入底座内部包 `lockchain-base/internal/*`**。插件应建立自己独立的 `go.mod`：
 
-当前宿主没有独立的公开 SDK。`internal/ipc` 只供本仓库内部包使用，外部插件不应依赖它。
+- **纯后端交互插件（Go）**：如 `Srelm锁链整蛊`，单文件 `.exe` 交付，适合原生键鼠钩子、Win32 覆盖层、系统自动化。
+- **Go + 内嵌前端（OBS 浏览器源 / 控制台网页）**：如 `直播间大富翁`、`捡叶子模拟器`，使用 Go `embed.FS` 将 Vue/React 编译产物打进单个 `.exe`，通过 `http://127.0.0.1:<port>` 提供浏览器源与交互界面。
+- **其他语言（Rust/C#/C++/Python/Node）**：需编译为原生可执行文件，或将自包含运行时与启动器一并打包在插件目录内。
 
-可选方案：
+---
 
-- **Go**：推荐，能直接编译为 Windows 单文件，示例和现有 `_echo-go` 都可用。
-- **C/C++、Rust、C# 等**：同样只需实现 stdio JSON Lines 协议。
-- **解释型语言**：必须先提供插件目录内的本机启动器或打包运行时。`entry.command[0]` 不会从 `PATH` 查找 `python`、`node` 或其他系统命令。
+## 2. 从最小可运行示例快速起步
 
-## 3. 从最小示例开始
+工作区提供了零第三方依赖的 [minimal-plugin](./examples/minimal-plugin/README.md)，包含完整的 `plugin.json`、`go.mod`、`main.go` 和单元测试 `main_test.go`。
 
-复制[最小可运行示例](./examples/minimal-plugin/README.md)到临时工作目录：
-
+### 2.1 复制到独立测试目录并构建
 ```powershell
+$repo = (Get-Location).Path
 $work = Join-Path $env:TEMP "srelm-plugin-work"
 $plugin = Join-Path $work "plugins\minimal-plugin"
 
 New-Item -ItemType Directory -Force $plugin | Out-Null
 Copy-Item -Recurse -Force ".\docs\examples\minimal-plugin\*" $plugin
-```
 
-示例目录包含：
-
-```text
-minimal-plugin/
-  plugin.json
-  go.mod
-  main.go
-  README.md
-```
-
-示例的 `plugin.json` 说明了四个最容易出错的地方：
-
-1. `name` 与目录名一致。
-2. 两个契约版本都显式写为 `1`。
-3. 入口程序是插件目录内的 `minimal-plugin.exe`。
-4. 只订阅 `danmu` 和 `gift`。
-
-5. **可选 `minBaseVersion` 与 `onboarding.json`**：如果插件依赖某个底座新增能力（例如 `v1.2.9+` 的 `user.face` 头像透传或 `v1.2.10+` 的 `onboarding.json` 新手引导），可在 `plugin.json` 中声明 `"minBaseVersion": "x.y.z"`；若省略则兼容所有 `pluginApiVersion=1` / `eventSchemaVersion=1` 的底座。若提供 `onboarding.json`，请对照 `contracts/onboarding.schema.json` 校验字段。
-
-## 4. 实现最小协议循环
-
-一个插件至少需要完成以下动作（**解析底座消息与事件时务必使用宽容读取，禁止 `DisallowUnknownFields()`**）：
-
-```text
-启动
-  -> 发送 ready
-  -> 读取 stdin
-      -> event: 处理并上报状态
-      -> ping: 返回相同 id 的 pong
-      -> command: 执行命令并返回 action
-      -> shutdown: 退出
-```
-
-伪代码：
-
-```go
-sendReady()
-for scanner.Scan() {
-    msg := decodeJSONLine(scanner.Bytes())
-    switch msg.Type {
-    case "hello":
-        // 不需要回复；现在可以接收事件
-    case "event":
-        handleEvent(msg)
-    case "command":
-        handleCommand(msg)
-    case "ping":
-        sendPong(msg.ID)
-    case "shutdown":
-        return
-    }
-}
-```
-
-示例代码使用标准库实现协议，不依赖仓库内部包：
-
-- [main.go](./examples/minimal-plugin/main.go)
-- [plugin.json](./examples/minimal-plugin/plugin.json)
-
-## 5. 构建和本地联调
-
-在示例目录中构建：
-
-```powershell
 Set-Location $plugin
-
-go mod tidy
+go test -count=1 ./...
 go vet ./...
 go build -trimpath -ldflags="-s -w" -o ".\minimal-plugin.exe" .
 ```
 
-构建完成后，入口文件应当存在：
-
+### 2.2 使用 CLI 底座本地协议演练（`cmd/base -sim`）
 ```powershell
-Get-Item .\minimal-plugin.exe
-```
-
-使用 `cmd/base -sim` 发送 10 条混合事件：
-
-```powershell
-$repo = (Get-Location).Path # run this from the repository root
 Set-Location $repo
 go run .\cmd\base -dir $work -sim
 ```
-
-预期至少看到：
-
+预期输出：
 ```text
 发现插件 1 个
 插件 minimal-plugin 已就绪
 模拟触发：发送 10 条混合事件
 ```
 
-说明：
+> **提示**：`cmd/base` 自 `v1.2.14` 起会与桌面端一致创建 `$work\plugin-data\minimal-plugin` 并注入 `SRELM_PLUGIN_DATA_DIR`，同时执行 `pluginApiVersion`、`eventSchemaVersion` 与 `minBaseVersion` 门禁校验。只有在完全脱离 `cmd/base` 和桌面端直接运行 `.exe` 时 `SRELM_PLUGIN_DATA_DIR` 才可能为空，插件代码应优雅回退到当前工作目录或内存默认值。
 
-- `cmd/base` 使用 `$work\plugins` 作为插件目录。
-- 没有 `$work\config.json` 时使用默认配置，示例插件会按 `enabled` 缺省逻辑启动。
-- `cmd/base` 不会注入 `SRELM_PLUGIN_DATA_DIR`，因此示例在空值时使用内存默认配置。
-- `cmd/base` 的演练只验证协议和事件处理，不验证桌面端配置页、规则页和导入流程。
+---
 
-## 6. 用桌面端验证完整流程
+## 3. 核心协议骨架（Go 单写者 + Tolerant Reader）
 
-1. 在插件目录外准备 ZIP。
-2. 打开桌面端的“插件”页。
-3. 使用“导入 ZIP”或“导入文件夹”。
-4. 导入后插件默认停用。
-5. 启用并启动插件。
-6. 点击“进入插件”，检查概览、配置、操作和文件页。
-7. 使用“模拟触发”发送插件订阅的事件。
-8. 停止插件，再启动一次，确认状态重建正常。
-9. 选中已安装插件后使用“更新 ZIP”，确认包内 `name` 相同且目标版本是更高的 `x.y.z`；更新后保持停止，手动重新启动。
-10. 在测试目录中执行卸载，确认插件目录和 `plugin-data/<name>` 都被清理。
+一个健壮的插件主循环必须满足四个要点：
+1. **单写者线程安全发送**：使用 `sync.Mutex` 或专用发送 channel 串行写入 `os.Stdout`，每次写完 `\n` 立即刷新；
+2. **禁止在 `stdout` 打印杂项文本**：任何诊断信息走 `{"v":1,"type":"log",...}`；
+3. **快速响应 `ping`**：收到 `ping` 立即回同 `id` 的 `pong`，绝不阻塞在业务处理之后；
+4. **宽容读取（Tolerant Reader）**：解析 `event` / `user` / `data` 时**严禁调用 `DisallowUnknownFields()`**，确保底座新增可选字段（如 `user.face` 或未来扩展字段）时业务零丢弃。
 
-打包示例：
+最小核心循环示例：
 
-```powershell
-$packageRoot = Join-Path $env:TEMP "srelm-plugin-package\minimal-plugin"
-New-Item -ItemType Directory -Force $packageRoot | Out-Null
+```go
+type ipcMessage struct {
+	V       int             `json:"v"`
+	Type    string          `json:"type"`
+	ID      string          `json:"id,omitempty"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
 
-Copy-Item ".\docs\examples\minimal-plugin\plugin.json" $packageRoot
-Copy-Item $plugin\minimal-plugin.exe $packageRoot
-
-Compress-Archive `
-  -Path (Join-Path $env:TEMP "srelm-plugin-package\minimal-plugin") `
-  -DestinationPath (Join-Path $env:TEMP "minimal-plugin-v0.1.0-plugin.zip") `
-  -Force
+func runLoop(r io.Reader) {
+	sendReady("r1")
+	reader := bufio.NewReaderSize(r, 64*1024)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if len(bytes.TrimSpace(line)) > 0 {
+			var msg ipcMessage
+			if uerr := json.Unmarshal(line, &msg); uerr == nil && msg.V == 1 {
+				switch msg.Type {
+				case "hello":
+					// 可记录 base 版本用于诊断，不要拒载高版本底座
+				case "ping":
+					sendPong(msg.ID)
+				case "event":
+					handleEvent(msg.Payload) // 忽略未知字段，幂等处理
+				case "command":
+					handleCommand(msg.ID, msg.Payload) // 务必复用 msg.ID 回复 action
+				case "shutdown":
+					flushAllState() // 在 2s 宽限内落盘并退出
+					return
+				}
+			}
+		}
+		if err != nil {
+			flushAllState()
+			return
+		}
+	}
+}
 ```
 
-ZIP 必须只包含一个插件根目录；所有文件都位于该根目录内，可以继续使用 `bin/`、`assets/` 等子目录。也可以让 `plugin.json` 直接位于 ZIP 根目录，但同样只能存在一个插件根目录。不要同时放入两个插件根目录。
+---
 
-## 7. 添加配置表单
+## 4. 按需接入宿主通用 UI 能力
 
-配置放在清单的 `configSchema` 中，不要把自定义字段加到清单顶层。
-
-示例：
+### 4.1 声明配置表单与 8 种 UI 扩展（`configSchema`）
+宿主根据 `plugin.json` 的 `configSchema` 自动渲染表单并原子写入 `<SRELM_PLUGIN_DATA_DIR>/config.json`，随后下发 `configReloadCommand`：
 
 ```json
 {
   "configSchema": {
     "type": "object",
-    "required": ["step"],
+    "required": ["mode", "browserPort"],
     "properties": {
-      "step": {
-        "type": "integer",
-        "title": "每次增加",
-        "default": 1,
-        "minimum": 1,
-        "maximum": 100,
-        "x-order": 10
+      "mode": {
+        "type": "string",
+        "title": "展示模式",
+        "x-order": 10,
+        "enum": ["overlay", "window"],
+        "x-enumLabels": { "overlay": "仅浏览器源", "window": "窗口跟随" },
+        "default": "overlay"
       },
-      "announce": {
-        "type": "boolean",
-        "title": "输出事件日志",
-        "default": true,
-        "x-order": 20
+      "targetTitle": {
+        "type": "string",
+        "title": "目标窗口",
+        "x-order": 20,
+        "x-showWhen": { "mode": ["window"] },
+        "x-optionsCommand": "scan-windows"
+      },
+      "hotKey": {
+        "type": "string",
+        "title": "快捷键",
+        "x-order": 30,
+        "x-keyCapture": true,
+        "default": "F12"
+      },
+      "browserPort": {
+        "type": "string",
+        "title": "浏览器源端口",
+        "x-order": 40,
+        "default": "17900",
+        "pattern": "^[0-9]{1,5}$",
+        "x-copyTitle": "OBS 透明画布地址",
+        "x-copyUrlTemplate": "http://127.0.0.1:{browserPort}/?token={apiToken}"
+      },
+      "apiToken": {
+        "type": "string",
+        "title": "本地访问密钥",
+        "x-order": 50,
+        "x-secret": true,
+        "default": ""
       }
     }
   },
@@ -197,214 +163,139 @@ ZIP 必须只包含一个插件根目录；所有文件都位于该根目录内�
 }
 ```
 
-插件启动时应读取：
-
-```text
-<SRELM_PLUGIN_DATA_DIR>/config.json
-```
-
-如果文件不存在，使用默认值。收到 `reload-config` 后重新读取，并校验新配置：
-
-```go
-case "reload-config":
-    if err := loadConfig(); err != nil {
-        sendLog("error", err.Error())
-        return sendAction(msg.ID, map[string]any{"applied": false})
-    }
-    return sendAction(msg.ID, map[string]any{"applied": true})
-```
-
-配置保存是宿主的写文件动作，`configReloadCommand` 是通知插件的动作。没有声明重载命令时，插件必须自行决定是否监听文件变化，或明确要求用户重启。
-
-### 7.1 常用 UI 扩展
-
-| 需求 | Schema 扩展 |
-|---|---|
-| 调整字段顺序 | `x-order` |
-| 显示枚举值中文名 | `x-enumLabels` |
-| 密钥输入框 | `x-secret` |
-| 录制单个按键 | `x-keyCapture` |
-| 扫描窗口或设备 | `x-optionsCommand` |
-| 条件显示字段 | `x-showWhen` |
-| 展示浏览器源链接 | `x-copyUrlTemplate` |
-
-`x-secret` 只是读取时掩码。配置文件仍是当前用户可访问的明文 JSON，不能替代 Windows DPAPI 或专用凭据存储。
-
-### 7.2 扫描动态选项
-
-清单：
-
-```json
-{
-  "target": {
-    "type": "string",
-    "title": "目标窗口",
-    "x-optionsCommand": "scan-targets"
-  }
-}
-```
-
-插件收到 `scan-targets` 后返回：
-
+### 4.2 响应动态选项扫描（`x-optionsCommand`）
+用户在界面点击“扫描”时，宿主发送 `{"v":1,"type":"command","id":"options:...","payload":{"cmd":"scan-windows"}}` 并等待 `8s`。插件必须用相同 `id` 回复：
 ```json
 {
   "v": 1,
   "type": "action",
-  "id": "options:example:target:...",
+  "id": "options:...",
   "payload": {
     "options": {
-      "target": ["窗口 A", "窗口 B"]
+      "targetTitle": ["记事本", "Minecraft 1.21"]
     }
   }
 }
 ```
 
-`id` 必须复用宿主请求的 `id`，否则配置页会等待到 `8s` 超时。
-
-## 8. 添加操作和状态
-
-清单：
-
+### 4.3 快捷操作按钮与状态节流上报（`actions` + `status.fields`）
 ```json
 {
   "actions": [
+    { "id": "open-panel", "label": "打开控制台" },
     {
-      "id": "reset",
-      "label": "清零",
-      "description": "把当前计数恢复为 0",
-      "confirm": true
-    }
+      "id": "set-score",
+      "label": "设置积分",
+      "input": { "type": "integer", "label": "目标积分", "min": 0, "max": 999999 }
+    },
+    { "id": "reset", "label": "清空进度", "confirm": true }
   ],
   "status": {
     "fields": [
-      {"key": "count", "label": "当前计数"}
+      { "key": "score", "label": "当前积分" },
+      { "key": "browserSourceUrl", "label": "OBS 地址" },
+      { "key": "state", "label": "运行态", "values": { "ready": "运行中", "paused": "已暂停" } }
     ]
   }
 }
 ```
+- 高频事件期间，建议参考 `捡叶子模拟器` 使用 **200ms Leading + Trailing 状态节流**合并上报，避免状态回包挤占通道；
+- 单插件状态总计不超过 **64 个键 / 64 KiB**。
 
-无参数动作的请求消息 ID 通常与动作 ID 相同：
+### 4.4 接入可视化事件规则（`eventRules`）
+只需在 `plugin.json` 声明 `eventRules`（见 [EVENT-RULES.md](./EVENT-RULES.md)），并处理 `reload-rules`（读取 `rules.json` 返回 `{"eventRules":{"ok":true}}`）和 `test-rules`（纯内存调用求值逻辑、返回 `{"result": ...}`，**严禁改动真实状态**）。
 
-```json
-{"v":1,"type":"command","id":"reset","payload":{"cmd":"reset"}}
-```
-
-处理后返回：
-
-```json
-{"v":1,"type":"action","id":"reset","payload":{"count":0}}
-```
-
-带参数动作使用 `action:<插件名>:<动作ID>:<UnixNano>` 形式的请求 ID；需要响应时，插件必须原样复用该请求 ID。
-
-状态 payload 会被桌面端合并。不要发送持续增长、嵌套过深或包含敏感信息的对象。当前桌面端限制最多 `64` 个键和 `64 KiB` 状态数据。
-
-## 9. 添加可编辑文件
-
-如果插件需要让用户在桌面端编辑规则、映射或文本配置，应使用 `editableFiles`：
-
+### 4.5 接入可编辑文件（`editableFiles`）
+用于暴露数据目录内的纯文本或 JSON 词库/配置（限制 `<= 2 MiB`）：
 ```json
 {
   "editableFiles": [
     {
-      "path": "mapping.json",
-      "label": "映射表",
-      "description": "保存后重新加载事件映射",
-      "reloadCommand": "reload-mapping"
+      "path": "words.json",
+      "label": "自定义词库",
+      "description": "保存后热重载词库",
+      "reloadCommand": "reload-words"
     }
   ]
 }
 ```
 
-文件路径相对于插件数据目录。不要指向安装目录、系统目录、符号链接或插件目录外的位置。保存 `.json` 文件时，宿主会先检查 JSON 语法。
-
-插件收到 `reload-mapping` 后应重新读取文件。保存成功但重载失败时，必须通过日志或状态让用户看到差异，不得静默使用不完整数据。
-
-## 10. 接入事件规则
-
-如果需要规则编辑器，按规范声明 `eventRules`，并实现两个命令：
-
-- `reload-rules`：重新读取 `<data>/rules.json`。
-- `test-rules`：只计算结果，不改变真实状态。
-
-成功响应示例：
-
+### 4.6 编写新手引导（`onboarding.json`）
+在插件根目录放置 `onboarding.json`，`targetId` 使用底座预置锚点（详情见 [PLUGIN-DEVELOPMENT-SPEC.md](./PLUGIN-DEVELOPMENT-SPEC.md#3-新手引导侧车onboardingjson)）：
 ```json
 {
-  "v": 1,
-  "type": "action",
-  "id": "event-rules:example:123",
-  "payload": {
-    "eventRules": {"ok": true}
-  }
-}
-```
-
-测试响应示例：
-
-```json
-{
-  "v": 1,
-  "type": "action",
-  "id": "event-rules:example:456",
-  "payload": {
-    "result": {
-      "matched": true,
-      "conditions": [],
-      "valueBefore": 10,
-      "valueAfter": 13,
-      "delta": 3,
-      "multiplier": 3
+  "version": 1,
+  "badge": "快速上手",
+  "title": "3 步开始使用",
+  "steps": [
+    {
+      "id": "status",
+      "tab": "overview",
+      "targetId": "plugin-status-panel",
+      "title": "查看实时状态与地址",
+      "content": "在这里确认插件已连接并复制浏览器源地址。",
+      "preferredSide": "bottom"
+    },
+    {
+      "id": "port",
+      "tab": "config",
+      "targetId": "config-field-browserPort",
+      "title": "配置监听端口",
+      "content": "修改端口后点击保存并重启插件生效。",
+      "preferredSide": "top"
     }
-  }
+  ]
 }
 ```
 
-完整规则语义见 [EVENT-RULES.md](./EVENT-RULES.md)。事件规则测试不能调用真实计分、覆盖层或键鼠操作，否则模拟会影响直播状态。
+---
 
-## 11. 日志与排错
+## 5. 本地 Web / OBS 浏览器源与持久化最佳实践
 
-推荐日志：
+如果插件包含内置 Web 服务或复杂状态持久化，请遵循官方插件沉淀的四条工程模式：
 
-```json
-{"v":1,"type":"log","id":"log-1","payload":{"level":"info","msg":"config reloaded"}}
-```
+1. **回环监听与端口顺延自动回写**：
+   - 仅监听 `127.0.0.1:<port>`；
+   - 若端口被占用自动顺延到下一个可用端口，**顺延后立即把新端口原子回写至 `SRELM_PLUGIN_DATA_DIR/config.json`**，同时通过 `action` 状态上报 `browserSourceUrl`（底座的 `x-copyUrlTemplate` 卡片会优先展示状态中的 `browserSourceUrl`）。
+2. **SSE 断线补发**：
+   - 若前端/OBS 通过 SSE 消费直播事件，建议参考 `srelm-leaf` 携带 `id: <seq>` 并维护短时间环形事件缓冲（如 5 分钟 / 256 条），支持 `Last-Event-ID` 断线重连补发，防止 OBS 刷新丢事件。
+3. **原子落盘与损坏隔离**：
+   - 使用“写同目录 `.tmp` → `Sync` → `os.Rename`”原子写文件；
+   - 主函数增加 `defer flushState()`，防止通道异常关闭丢失防抖窗口内的数据；
+   - 解析持久化 JSON 失败或遇到未知主版本时，先重命名为 `<file>.corrupt-<时间戳>.bak` 并通过 `log` 通知用户，再回退干净默认状态。
+4. **配置与对局会话分离**：
+   - 长期静态配置（棋盘/样式/规则）与高频实时状态（积分/玩家队列/事件去重 ID 窗口）拆分成独立文件，避免控制台保存外观时覆盖直播事件产生的计数并发写入。
 
-日志级别建议使用 `debug`、`info`、`warn`、`error`。不要直接向标准输出打印普通文本，否则会被当成坏协议行。
+---
 
-### 常见问题
+## 6. 桌面端验证与打包发布
 
-| 现象 | 优先检查 |
-|---|---|
-| 插件不出现 | 目录名是否等于 `name`；是否有 `plugin.json`；是否被停用 |
-| 清单加载失败 | 是否有未知字段；两个契约版本是否显式为 `1` |
-| 入口可执行文件不存在 | `entry.command[0]` 是否指向插件目录内实际存在的文件 |
-| `python`/`node` 无法启动 | 是否错误依赖 `PATH`；应打包本地启动器 |
-| 启动握手超时 | 是否在 `5s` 内发送 `ready`；标准输出是否被日志污染 |
-| 心跳失联 | 是否对每次 `ping` 返回相同 `id` 的 `pong` |
-| 队列增长或事件丢失 | 是否在事件处理函数中执行了慢 IO、网络或人工等待 |
-| 配置保存但没有生效 | 是否声明并正确处理 `configReloadCommand` |
-| 动态扫描超时 | `action.id` 是否与命令请求一致；是否在 `8s` 内返回 |
-| 规则应用失败 | 是否返回相同 `id`；是否检查 `eventRules.ok` 和错误信息 |
-| 卸载后数据丢失 | 是否理解卸载会删除插件目录和插件数据目录；是否先导出 |
+### 6.1 桌面端全流程检查
+1. **打包 ZIP**：将 `plugin.json`、`onboarding.json`（如有）、`<name>.exe` 及必要资源放入单个根目录打包：
+   ```powershell
+   $pkgRoot = Join-Path $env:TEMP "srelm-pkg\my-plugin"
+   New-Item -ItemType Directory -Force $pkgRoot | Out-Null
+   Copy-Item ".\plugin.json", ".\onboarding.json", ".\my-plugin.exe", ".\README.md" $pkgRoot
+   Compress-Archive -Path $pkgRoot -DestinationPath (Join-Path $env:TEMP "my-plugin-v1.0.0-plugin.zip") -Force
+   ```
+2. 打开 `SrelmB站玩法连接器.exe` → **插件** → **导入 ZIP**，确认：
+   - 若 `plugin.json` 声明了 `minBaseVersion` 且高于当前底座，应明确拒绝导入；
+   - 导入成功默认停用，启用并启动后无黑框弹出；
+   - 首次进入详情页自动展示 `onboarding.json` 聚光灯引导；
+   - 修改配置并保存、点击操作按钮、使用**模拟触发**发送 5 类事件并确认状态实时更新；
+   - 准备更高版本号（如 `1.0.1`）包执行**更新 ZIP**，确认 `plugin-data/<name>` 数据完整保留；
+   - 测试卸载功能，确认插件目录与数据目录被安全清理。
 
-## 12. 发布前验证
+---
 
-至少执行：
+## 7. 高频排错对照表
 
-```powershell
-go test -count=1 ./...
-go vet ./...
-```
-
-对于仓库示例或插件子模块，在插件自己的模块目录执行对应测试。然后完成：
-
-1. `cmd/base -sim` 协议演练。
-2. 编写“未来底座夹具”单元测试（顶层、`user` 含 `face` 及额外键、`data` 含额外键时，事件必须正常触发业务且零丢弃）。
-3. 桌面端导入、启用、启动、配置、操作和模拟触发（若声明了 `minBaseVersion`，额外验证低版本底座拒绝加载/引导升级）。
-4. `ready` 超时、缺失 `pong`、坏 JSON、队列满和写入超时等故障注入。
-5. ZIP 结构、大小、更新和卸载验证。
-6. 对清单、配置、日志、状态和 ZIP 做秘密扫描。
-7. 使用[插件验收清单](./PLUGIN-ACCEPTANCE-CHECKLIST.md)记录结果。
-
-模拟环境、本地测试、桌面端联调和真实直播环境是不同证据等级，发布说明不得互相替代。
+| 现象 | 优先排查项 |
+| --- | --- |
+| 底座插件列表未显示或报错 | 目录名是否与 `plugin.json` 的 `name` 完全一致；是否含未知顶层字段或 `minBaseVersion` 格式非 `x.y.z`；目录或文件是否为 NTFS 联接点/符号链接 |
+| 启动报“找不到入口文件” | `entry.command[0]` 是否指向插件目录内存在的常规相对路径文件（严禁写 `python` / `node` / 绝对路径） |
+| 启动 5s 超时 | 是否在收到 `hello` 前阻塞等待网络/人工操作；`stdout` 是否被普通 `fmt.Println` 污染 |
+| 运行约 30s 后失联被杀 | 主循环是否在事件/IO 上阻塞导致未能及时回复 `ping` 同 `id` 的 `pong` |
+| 真实直播间收不到某类事件 | `subscribe` 是否声明了该事件；插件入站反序列化是否误开了 `DisallowUnknownFields()` 导致遇到 `user.face` 丢包 |
+| 扫描选项 / 规则保存超时（8s） | `action` 响应是否原样复用了请求信封的 `id` |
+| 端口冲突重启后浏览器源地址失效 | 端口顺延后是否将新端口回写到 `config.json` 并上报 `browserSourceUrl` |

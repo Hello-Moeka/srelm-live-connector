@@ -1,47 +1,128 @@
-# Srelm 直播底座架构与更新运维规范
+# Srelm 直播底座架构、能力全景与更新运维规范
 
-本文档面向底座维护者与插件架构审查者，说明 `SrelmB站玩法连接器`（当前底座 `v1.2.13`）的宿主边界、解耦原则、独立更新与版本门禁机制。
+本文档面向底座维护者、插件开发者及 AI Coding Agent，系统说明 `SrelmB站玩法连接器`（当前底座 **`v1.2.14`**）的全部宿主能力、提供给插件的数据边界、单向兼容策略、独立更新机制及工程目录结构。
 
-## 1. 核心设计目标
+---
 
-1. **底座与插件彻底解耦**：
-   - 底座只负责 B 站登录态管理（DPAPI 加密 `session.dat`）、WSS 弹幕/礼物连接、事件归一化、插件生命周期与进程树回收（Windows Job Object）、宿主配置/规则编辑器渲染及在线更新调度。
-   - 插件是独立的原生子进程（支持各自独立的 `go.mod` 或其他语言自包含运行目录），不得反向依赖底座 `internal/*` 包；底座代码、UI 交互与打包脚本不得硬编码具体插件 ID 或掺杂插件专属业务。
-2. **底座与插件可独立发布与热更新**：
-   - 底座升级不绑定插件同发；插件修复或迭代不要求重发底座。
-   - **底座原地热重启**：桌面端下载校验底座 ZIP 并暂存后，记录运行中插件列表，停止直播与插件并通过 `.exe.old` 替换与 `--wait-pid` 绕过单实例锁完成秒级重启，新进程自动恢复此前运行的插件。
-   - **插件不断播热更新**：在保持 B 站 WSS 连接与其他插件持续运行的前提下，预解压与校验新版本 ZIP 后，仅短暂停止目标插件、原子交换目录并按原运行状态恢复启动。
+## 1. 核心定位与彻底解耦原则
 
-## 2. 单向向后兼容原则
+1. **宿主与插件严格解耦**：
+   - 底座只承担平台接入与运行托管职责：B 站扫码登录与会话保护、WSS 弹幕/礼物接入、事件清洗归一化、插件进程生命周期与进程树回收、通用宿主 UI（配置表单、快捷操作、状态看板、事件规则编辑器、可编辑文件、新手引导）渲染以及在线更新调度。
+   - 插件是独立的原生子进程（拥有各自独立的 `go.mod` 或自包含运行目录），**严禁反向依赖底座 `internal/*` 包**。
+   - 底座 Go 后端、React 前端与构建打包脚本**严禁硬编码具体插件 ID（`name`）或掺杂插件专属业务**。
+2. **独立发布与热更新**：
+   - 底座升级与插件发布相互解耦：修复或迭代任一插件无需重发底座，升级底座亦无需迫使旧插件同步发版。
 
-在 `protocol=1`、`pluginApiVersion=1`、`eventSchemaVersion=1` 生命周期内，底座与插件遵循**单向向后兼容（Unidirectional Backward Compatibility）**：
+---
 
-- **新版底座必须 100% 兼容旧版插件**：底座只做 Additive-Only 演进（只增可选字段与可选能力，不删改既有协议字段语义）。升级底座不得破坏旧版插件或逼迫旧插件同步发版。
-- **新插件不要求兼容旧版底座**：当新插件依赖某项底座新增能力时，可通过 `plugin.json` 的可选字段 `minBaseVersion` 显式声明最低底座版本要求；旧底座用户先升级底座即可使用新插件。
-- **不依赖新底座能力的插件应省略 `minBaseVersion`**：未声明 `minBaseVersion` 的插件默认兼容同一 `pluginApiVersion=1` / `eventSchemaVersion=1` 下的任意底座版本。
+## 2. 底座当前完整能力全景
 
-## 3. 生产端严校验 vs 消费端宽容解析（Tolerant Reader）
+### 2.1 B 站鉴权与会话托管（`internal/live/auth.go` / `session_store_windows.go`）
+- **客户端扫码登录**：生成登录二维码并轮询扫码确认状态。
+- **DPAPI 加密持久化**：使用 Windows 当前用户 DPAPI 加密保存 `session.dat` 于主程序目录；启动时自动校验恢复会话。
+- **健壮性保护**：临时网络抖动、超时或服务端 5xx 不会误删仍有效的本地会话（支持手动“重试会话校验”与“清除本地登录”）；通过 generation 与独立 CookieJar 门控防止已退出会话被旧轮询请求写回。
+
+### 2.2 WSS 弹幕连接与协议解包（`internal/live/client.go` / `supervisor.go` / `packet.go` / `wbi.go`）
+- **WBI 签名接入**：自动解析直播间真实 `realRoom` 与主播 `anchorUid`，通过 WBI 签名请求获取弹幕服务器列表与认证 Token。
+- **高可用监管（`Supervisor`）**：支持主备弹幕 Host 轮换、op=2 心跳维持与 op=3 人气值解析、静默超时检测、退避重连及状态机推送（`idle` / `connecting` / `authenticated` / `reconnecting` / `disconnected` / `error`）。
+- **有界防炸弹解压**：支持明文、zlib、Brotli 及多层嵌套压缩粘连包切分，强制预算控制：单次解压累计上限 `16 MiB`、最大递归深度 `4`、单帧子包上限 `512` 个，单包体上限 `1 MiB`。
+
+### 2.3 事件清洗、去重与头像补全（`internal/live/dispatch.go` / `avatar_cache.go` / `cmd/gui-wails/live_dispatch.go`）
+- **多版本包统一归一化**：同时支持 B 站传统 JSON 包与 `SEND_GIFT_V2` / `INTERACT_WORD_V2` Protobuf 包及 `USER_TOAST_MSG_V2` 嵌套包，映射为 `schemaVersion=1` 六类事件：`danmu`、`gift`、`guard`、`superchat`、`interact`、`system`（详情见 [EVENT-MAPPING.md](./EVENT-MAPPING.md)）。
+- **噪声包过滤与防重**：丢弃 `COMBO_SEND`、`COMBO_END`、`GIFT_STAR_PROCESS`、`LIKE_INFO_V3_UPDATE` 等派生汇总包；桌面分发器内置 2 分钟窗口按事件 `id` 去重（同时对每条出站事件执行严格 `events.Validate`）。
+- **头像提取与按需补全（`AvatarResolver`）**：
+  - 所有含头像的原始包自动提取 `user.face`（将 `*.hdslb.com` 升级为 `https://`）并写入内存缓存（上限 `2048` 条，正缓存 TTL `6h`，失败负缓存 TTL `60s`，并发 `inflight` 去重）。
+  - **当 `danmu`、`gift`、`guard`、`superchat` 四类事件缺失头像时**，在 `800ms` 超时内通过无 Cookie 公开名片接口（`api.bilibili.com/x/web-interface/card`）异步补全；`interact` 与 `system` 不触发远程补全（仅透传原始包自带头像）。
+
+### 2.4 插件子进程托管、隔离与安全防护（`internal/plugin/` / `internal/fsutil/`）
+- **进程树托管与无黑框启动**：
+  - 启动插件时在 Windows 下注入 `HideWindow` 与 `CREATE_NO_WINDOW`（`internal/plugin/process_windows.go`），防止控制台子系统插件弹出黑框；
+  - 将整棵插件进程树加入 Windows Job Object，停止、崩溃隔离或宿主退出时发送 `shutdown`（排空写队列并宽限 `2s`），超时后整棵进程树强杀清理，不残留子进程。
+- **独立异步队列与心跳健康检查**：
+  - 每插件独立有界写入队列（默认 `128` 条）与单写者 goroutine 串行写入 stdin，单个慢插件绝不阻塞其他插件接收事件；
+  - 直播高并发异步分发队列满时立即丢弃并计入统计；同步控制命令入队最多等待 `5s`；单次 stdin 写超时上限 `5s`；
+  - 启动后 `5s` 内未发送 `ready` 判启动失败；运行时每 `10s` 发送 `ping`，超过 `30s`（约连续 3 次）无匹配 `id` 的 `pong` 判失联并隔离；收集最近 `8 KiB` `stderr` 环形缓冲用于崩溃诊断；提供发送数、丢弃数、队列深度、平均写入延迟与心跳统计视图。
+- **安全边界与重解析点防御**：
+  - **环境变量白名单过滤**（`internal/plugin/env.go`）：仅继承定位系统/运行时/Go 工具链所需变量，显式剔除 `BILI_*`、`SRELM_*` 及含 `TOKEN`/`SECRET`/`PASSWORD`/`COOKIE` 的全部变量；仅显式注入 `SRELM_PLUGIN_DATA_DIR=<程序目录>/plugin-data/<插件名>`（桌面端与 `cmd/base` 均会创建并注入）。
+  - **NTFS 重解析点/联接点拦截**（`internal/fsutil/reparse_windows.go`）：在插件目录、清单、ZIP/目录导入、数据目录、配置文件与可编辑文件全路径阻止符号链接、目录联接点与路径穿越；导入 ZIP 限制文件数 `<= 2048`、解压体积 `<= 256 MiB`。
+  - **声明式权限门禁**（`internal/plugin/permissions.go`）：仅允许声明 `keyboardMouse`、`overlay`、`network`；未声明对应能力时拒绝启动（属于安装/启动声明门禁，**非 OS 内核沙箱**）。
+
+### 2.5 通用宿主 UI 能力（`cmd/gui-wails/`）
+插件只需在 `plugin.json`（和可选 `onboarding.json`）声明结构，即可零前端代码获得完整桌面管理界面：
+- **配置表单（`configSchema` + `configReloadCommand`）**：支持受限 JSON Schema 渲染与校验、8 种 `x-*` 交互扩展（排序、枚举中文、密钥掩码、按键捕获、动态扫描选项、条件显隐、可复制 URL 模板与自定义卡片标题），原子写入 `config.json` 并按需下发重载命令。
+- **快捷操作（`actions`）**：支持普通按钮、危险操作二次确认（`confirm`）及整数范围输入（`input`）。
+- **状态与日志看板（`status.fields` + `log`）**：合并展示插件状态字段（单插件最多 `64` 个键、合并 JSON `<= 64 KiB`），并汇聚结构化日志（单条最多保留 `4000` runes）。
+- **可编辑文件（`editableFiles`）**：安全读写数据目录内相对路径文本/JSON 文件（最大 `2 MiB`，`.json` 保存前校验语法），可选触发 `reloadCommand`。
+- **可视化事件规则（`eventRules`）**：自动渲染规则编辑器，支持 UID 过滤、5 类事件条件匹配、草稿自动保存（`event-rules.draft.json`）、覆盖备份回滚（`rules.json.bak`）、应用重载（`reloadCommand`）及无副作用单条试算（`testCommand`）。
+- **插件新手引导（`onboarding.json`）**：自动加载并在用户首次进入详情页时驱动聚光灯分步引导（支持跨标签页自动切换定位）。
+
+### 2.6 在线签名更新、离线包管理与桌面体验
+- **Ed25519 签名在线更新（`internal/updater/` / `updater_actions.go`）**：
+  - 对接统一更新服务（`https://update.srelm.cn`），内置 `srelm-ed25519-2026-01` 公钥 Fail-Closed 验签、SHA-256 校验、PoW 防刷票据及 GitHub Releases 回退镜像支持。
+  - **生产环境防劫持（`!dev`）**：正式发布构建屏蔽 `SRELM_UPDATE_BASE_URL`、`SRELM_UPDATE_KEY_ID`、`SRELM_UPDATE_PUBKEY_B64` 环境变量覆盖，仅调试构建（`-tags dev`）允许覆盖测试。
+  - **底座原地热重启**：下载校验并暂存后，记录运行中插件，停止服务并以 `.exe.old` 替换与 `--wait-pid` 绕过单实例互斥完成秒级重启，新实例启动后自动恢复原运行中插件。
+  - **插件不断播热更新 & 在线安装**：在保持 B 站 WSS 连接及其他插件正常运行的前提下，后台预检验并原子交换插件目录后按原运行状态拉起；`base` 版也可在线直接安装官方插件。
+- **桌面端运行保障**：按可执行文件目录隔离的 Windows 单实例互斥、系统托盘常驻、关闭前确认弹窗、最近真实业务事件流水列表及内置 5 类业务事件模拟触发器（`SendSimulator`）。
+
+---
+
+## 3. 底座不提供给插件的能力与数据边界
+
+为避免设计插件或由 AI 编写插件时产生接口幻觉，明确以下内容**当前底座不会下发或提供给插件**：
+
+1. **绝不提供**：B 站登录 Cookie（`SESSDATA`）、弹幕认证 Token、二维码登录会话、`session.dat` 解密内容。
+2. **绝不提供**：完整原始 WebSocket JSON / Protobuf 帧；因此**粉丝勋章/牌子等级、弹幕发送者是否为舰长/房管、礼物数字 ID、币种原始字段、回复/艾特目标 UID、表情包图片 URL** 等均未包含在归一化事件中。
+3. **不向插件推送**：直播间级状态（开播/下播状态、真实 `realRoom` / `anchorUid` 变更通知、op=3 实时人气值 `Popularity`）。插件只能从单条事件信封的可选 `room` 字段获知房间号。
+4. **不提供反向写操作 RPC**：底座不代理发送弹幕、禁言、设置房管、修改直播间信息等任何 B 站写接口。
+5. **非文件系统沙箱**：底座过滤环境变量并拦截符号链接/联接点，但插件与底座仍运行在同一 Windows 用户下；仅应安装来源可信的插件。
+
+---
+
+## 4. 单向向后兼容原则与 `minBaseVersion` 门禁
+
+在 `protocol=1`、`pluginApiVersion=1`、`eventSchemaVersion=1` 生命周期内：
+
+- **新版底座 100% 兼容旧版插件**：底座只做 Additive-Only 演进（只增可选字段与可选能力，不删改既有字段语义）。
+- **新插件不强制兼容旧版底座**：依赖新底座特性时，可在 `plugin.json` 声明 `"minBaseVersion": "x.y.z"`；未声明时兼容同契约版本下的任意底座版本。
+
+### 生产端严校验 vs 消费端宽容读取（Tolerant Reader）
 
 | 边界 | 负责方 | 校验策略 | 原因 |
 | --- | --- | --- | --- |
 | `plugin.json` / `onboarding.json` | 底座（加载/导入/打包） | **严格拒绝未知字段**（`DisallowUnknownFields`） | 防止插件清单拼写错误或误用已移除字段静默失效 |
-| `event.schema.json` 出站事件 | 底座（发送给插件前） | **严格校验**（`additionalProperties: false`） | 防止底座泄露未定义字段、Cookie 或凭据 |
-| 运行期 `ipc` / `event` / `command` 入站解析 | 插件（消费底座消息） | **宽容读取（Tolerant Reader）** | 忽略底座新增可选字段（如 `user.face`），只校验必需字段与合法数值范围，确保新版底座不打断旧插件 |
+| `event.schema.json` 出站事件 | 底座（发给插件前） | **严格校验**（`additionalProperties: false`） | 防止底座泄露未定义字段、Cookie 或凭据 |
+| 运行期 `ipc` / `event` / `command` 入站解析 | 插件（消费底座消息） | **宽容读取（Tolerant Reader）** | 忽略新增可选字段（如 `user.face` 或未来扩展键），只校验必需字段与合法范围，确保新版底座不破坏旧插件 |
 
-## 4. `minBaseVersion` 全链路门禁
+### `minBaseVersion` 全链路门禁位置
+1. **发布清单生成**：`srelm-release` / `scripts/publish-release.ps1` 自动读取插件 `plugin.json` 中的 `minBaseVersion`（可被 `--min-base-version` 覆盖，未声明则留空）。
+2. **在线更新与安装（`cmd/gui-wails/updater_actions.go`）**：本地底座低于 `minBaseVersion` 时标记 `RequiresBaseUpdate=true`，前端阻止热更新并引导先升级底座。
+3. **离线导入与覆盖更新（`cmd/gui-wails/plugin_actions.go` & `cmd/base/main.go`）**：解压/覆盖前直接拦截不满足版本要求的包。
+4. **启动扫描兜底（`cmd/gui-wails/app.go` & `cmd/base/main.go`）**：阻止手动拷贝入目录的超高要求插件启动。
 
-当插件在 `plugin.json` 声明 `"minBaseVersion": "x.y.z"` 时，底座与发布工具在全部链路执行统一语义检查：
+---
 
-1. **发布清单生成（`srelm-release`）**：优先使用显式 `--min-base-version`；否则自动读取插件 `plugin.json` 中的 `minBaseVersion`；均为空时保持空串（不再强行写入当前最新底座版本，避免误锁死旧底座用户）。
-2. **在线更新检查与引导（`updater_actions.go` + 前端 UI）**：当本地底座版本低于 `minBaseVersion` 时，返回 `RequiresBaseUpdate=true`，前端阻止盲目热更新并直接提供「先升级底座 / 重启升级底座」操作入口。
-3. **离线导入 / 覆盖更新（`plugin_actions.go`）**：`ImportPluginZip`、`ImportPluginFolder`、`UpdatePluginZip`、`UpdatePluginFolder` 在解压覆盖前拦截不满足 `minBaseVersion` 的安装包。
-4. **启动扫描兜底（`app.go`）**：`refreshPluginManifests` 校验 `ValidateContract` 与 `ValidateMinBaseVersion`，防止手动拷入目录绕过门禁。
+## 5. 底座源码地图与四层文档体系
 
-## 5. 四层标准化文档体系
+### 核心源码模块速查
+
+| 路径 | 职责 |
+| --- | --- |
+| `cmd/gui-wails/` | Wails v2 桌面端主程序、React 前端、托盘、Wails 绑定方法（`app.go` / `live_*.go` / `plugin_actions.go` / `updater_actions.go` / `event_rules.go` / `config_schema.go`） |
+| `cmd/base/` | CLI 调试与离线导入工具（`-sim` 自动创建数据目录并注入 `SRELM_PLUGIN_DATA_DIR`、`import` 执行契约与 `minBaseVersion` 校验） |
+| `internal/events/` | 归一化事件模型与严格出站校验（`schemaVersion=1`） |
+| `internal/ipc/` | stdio JSON Lines v1 编解码与有界可恢复行读取器（`MaxLineBytes = 1 MiB`） |
+| `internal/live/` | B 站扫码认证、DPAPI 存储、WBI、WSS 客户端、连接监管、粘连包解压、事件映射与头像缓存 |
+| `internal/plugin/` | 清单加载校验、权限门禁、环境变量过滤、进程托管、Job Object、生命周期事务与 ZIP 导入导出 |
+| `internal/eventrules/` | 可视化规则数据模型、合法性校验、冲突预警与防溢出求值器 |
+| `internal/fsutil/` | 原子写文件与 Windows 重解析点/联接点检测 |
+| `internal/updater/` | Ed25519 验签更新客户端、PoW 求解、偏好设置与原地热替换 |
+| `scripts/` | `test-all.ps1`、`build-app.ps1`、`build-all.ps1`、`package-release.ps1`、`publish-release.ps1` |
+
+### 四层标准化文档体系
 
 | 层级 | 定位 | 核心文件 |
 | --- | --- | --- |
-| Layer 1 · 契约层 | 机器可读 Schema 与进程传输协议（最高优先级） | [`contracts/protocol.md`](../contracts/protocol.md)、[`contracts/plugin.schema.json`](../contracts/plugin.schema.json)、[`contracts/event.schema.json`](../contracts/event.schema.json)、[`contracts/onboarding.schema.json`](../contracts/onboarding.schema.json) |
-| Layer 2 · 底座层 | 底座使用、架构边界、事件映射与发布运维 | [`README.md`](../README.md)、本文档、[`docs/EVENT-MAPPING.md`](./EVENT-MAPPING.md)、[`docs/EVENT-RULES.md`](./EVENT-RULES.md) |
-| Layer 3 · 插件开发层 | 插件开发总览、硬规范、开发指南、验收清单与最小示例 | [`docs/PLUGINS.md`](./PLUGINS.md)、[`docs/PLUGIN-DEVELOPMENT-SPEC.md`](./PLUGIN-DEVELOPMENT-SPEC.md)、[`docs/PLUGIN-DEVELOPMENT-GUIDE.md`](./PLUGIN-DEVELOPMENT-GUIDE.md)、[`docs/PLUGIN-ACCEPTANCE-CHECKLIST.md`](./PLUGIN-ACCEPTANCE-CHECKLIST.md)、[`docs/examples/minimal-plugin/`](./examples/minimal-plugin/README.md) |
-| Layer 4 · 独立插件层 | 各官方插件的独立说明、运行要求与数据目录说明 | [`plugins/srelm-chain/README.md`](../plugins/srelm-chain/README.md)、[`plugins/srelm-monopoly/README.md`](../plugins/srelm-monopoly/README.md)、[`plugins/srelm-leaf/README.md`](../plugins/srelm-leaf/README.md) |
+| Layer 1 · 契约层 | 机器可读 Schema 与进程协议（最高优先级） | [protocol.md](../contracts/protocol.md)、[plugin.schema.json](../contracts/plugin.schema.json)、[event.schema.json](../contracts/event.schema.json)、[onboarding.schema.json](../contracts/onboarding.schema.json) |
+| Layer 2 · 底座层 | 底座能力、架构规范、事件映射与规则引擎 | [README.md](../README.md)、本文档、[EVENT-MAPPING.md](./EVENT-MAPPING.md)、[EVENT-RULES.md](./EVENT-RULES.md) |
+| Layer 3 · 插件开发层 | 人类开发者指南、Agent 手册、硬规范、验收清单与示例 | [PLUGINS.md](./PLUGINS.md)、[PLUGIN-DEVELOPMENT-SPEC.md](./PLUGIN-DEVELOPMENT-SPEC.md)、[PLUGIN-DEVELOPMENT-GUIDE.md](./PLUGIN-DEVELOPMENT-GUIDE.md)、[PLUGIN-AGENT-PLAYBOOK.md](./PLUGIN-AGENT-PLAYBOOK.md)、[PLUGIN-ACCEPTANCE-CHECKLIST.md](./PLUGIN-ACCEPTANCE-CHECKLIST.md)、[minimal-plugin](./examples/minimal-plugin/README.md) |
+| Layer 4 · 独立插件层 | 各官方插件的独立设计、构建与运行说明 | [Srelm锁链整蛊](../plugins/srelm-chain/README.md)、[直播间大富翁](../plugins/srelm-monopoly/README.md)、[捡叶子模拟器](../plugins/srelm-leaf/README.md) |
