@@ -57,11 +57,13 @@ func (e *RevisionConflictError) Unwrap() error {
 }
 
 type StateDoc struct {
-	Revision    int64           `json:"revision,omitempty"`
-	Save        json.RawMessage `json:"save,omitempty"`
-	Settings    json.RawMessage `json:"settings,omitempty"`
-	CustomDrops json.RawMessage `json:"customDrops,omitempty"`
-	UpdatedAt   string          `json:"updatedAt,omitempty"`
+	Revision     int64           `json:"revision,omitempty"`
+	SaveRevision int64           `json:"saveRevision,omitempty"`
+	LastClientID string          `json:"clientId,omitempty"`
+	Save         json.RawMessage `json:"save,omitempty"`
+	Settings     json.RawMessage `json:"settings,omitempty"`
+	CustomDrops  json.RawMessage `json:"customDrops,omitempty"`
+	UpdatedAt    string          `json:"updatedAt,omitempty"`
 }
 
 func (d StateDoc) HasAny() bool {
@@ -201,6 +203,10 @@ func (s *Store) PatchState(patch StatePatch) (StateDoc, error) {
 		current.CustomDrops = patch.CustomDrops.Raw
 	}
 	current.Revision++
+	if patch.Save.Set {
+		current.SaveRevision = current.Revision
+	}
+	current.LastClientID = patch.ClientID
 	current.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 
 	encoded, err := json.Marshal(current)

@@ -39,7 +39,7 @@ async function bootstrap() {
     if (document.visibilityState === 'hidden') {
       if (isSaveSuppressedOnUnload() || !isSaveDirty()) return;
       saveToStorage();
-      void flushStateSync(true);
+      void flushStateSync(false);
     }
   });
 }

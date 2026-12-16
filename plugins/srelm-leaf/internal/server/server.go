@@ -339,9 +339,10 @@ func (s *Server) Close(ctx context.Context) error {
 
 func (s *Server) BroadcastStateSync(clientID string, doc storage.StateDoc) {
 	payload, err := json.Marshal(map[string]any{
-		"clientId":  clientID,
-		"revision":  doc.Revision,
-		"updatedAt": doc.UpdatedAt,
+		"clientId":     clientID,
+		"revision":     doc.Revision,
+		"saveRevision": doc.SaveRevision,
+		"updatedAt":    doc.UpdatedAt,
 	})
 	if err != nil {
 		return
@@ -523,6 +524,10 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func stateDocResponse(base map[string]any, doc storage.StateDoc) map[string]any {
 	base["revision"] = doc.Revision
+	base["saveRevision"] = doc.SaveRevision
+	if doc.LastClientID != "" {
+		base["clientId"] = doc.LastClientID
+	}
 	if len(doc.Save) > 0 {
 		base["save"] = doc.Save
 	}
@@ -628,10 +633,11 @@ func (s *Server) handlePutState(w http.ResponseWriter, r *http.Request) {
 	}
 	s.BroadcastStateSync(patch.ClientID, doc)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"enabled":   true,
-		"persisted": true,
-		"revision":  doc.Revision,
-		"updatedAt": doc.UpdatedAt,
+		"enabled":      true,
+		"persisted":    true,
+		"revision":     doc.Revision,
+		"saveRevision": doc.SaveRevision,
+		"updatedAt":    doc.UpdatedAt,
 	})
 }
 

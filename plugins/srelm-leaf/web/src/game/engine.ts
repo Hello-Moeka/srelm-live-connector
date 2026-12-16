@@ -27,6 +27,7 @@ import {
   setBagSnapshotProvider,
   setBoardSnapshotProvider,
   setLiveSaveSyncHandler,
+  syncSavedFingerprint,
 } from './save';
 import {
   getMasterVolume,
@@ -292,10 +293,9 @@ export class LeafEngine implements TutorialHost {
       if (savedBag.bagCount > 0) {
         this.leafBag.restoreCount(savedBag.bagCount);
       }
-      for (const cnt of savedBag.thrownBags) {
-        if (cnt > 0) {
-          this.spawnThrownBag(cnt);
-        }
+      const validBags = savedBag.thrownBags.filter((cnt) => cnt > 0);
+      for (let i = 0; i < validBags.length; i++) {
+        this.restoreThrownBag(validBags[i], i, validBags.length);
       }
     }
     this.boardProvider = () => this.captureBoardSnapshot();
@@ -305,6 +305,7 @@ export class LeafEngine implements TutorialHost {
       const thrownBags = this.thrownBags.filter((b) => !b.isSolved()).map((b) => b.leafCount);
       return bagCount > 0 || thrownBags.length > 0 ? { bagCount, thrownBags } : null;
     });
+    syncSavedFingerprint();
     setLiveSaveSyncHandler((cleared) => this.applyRemoteStateToLiveEngine(cleared));
 
     window.addEventListener('keydown', this.onKeyDown);
@@ -373,10 +374,9 @@ export class LeafEngine implements TutorialHost {
     const savedBag = consumePendingBagRestore();
     this.leafBag?.restoreCount(savedBag?.bagCount ?? 0);
     if (savedBag) {
-      for (const cnt of savedBag.thrownBags) {
-        if (cnt > 0) {
-          this.spawnThrownBag(cnt);
-        }
+      const validBags = savedBag.thrownBags.filter((cnt) => cnt > 0);
+      for (let i = 0; i < validBags.length; i++) {
+        this.restoreThrownBag(validBags[i], i, validBags.length);
       }
     }
     this.lastGold = progressState.gold;
@@ -818,7 +818,7 @@ export class LeafEngine implements TutorialHost {
     if (e.button === 2) {
       if (!this.tutorialAllows('rightClick')) return;
       const bag = this.leafBag;
-      if (bag?.isFull() && bag.containsPoint(e.global.x, e.global.y)) {
+      if (bag?.isFull() && !bag.isConsuming() && bag.containsPoint(e.global.x, e.global.y)) {
         this.uiSfx?.play('currency');
         bag.consume();
       }
@@ -1199,7 +1199,29 @@ export class LeafEngine implements TutorialHost {
     if (reward.gold.gt(0)) addGold(reward.gold);
     if (reward.pp.gt(0)) addPpProgress(reward.pp);
     this.refreshActiveBag();
+    if (this.tutorial?.running) {
+      markSaveDirty();
+    } else {
+      saveToStorage();
+    }
   };
+
+  private restoreThrownBag(leafCount: number, index: number, total: number): void {
+    const app = this.app;
+    const bag = this.leafBag;
+    if (!app || !bag || !this.dirIcons) return;
+    const thrown = new ThrownBag(bag.getTiedTexture(), this.dirIcons, leafCount, getSeqLength());
+    const screen = { width: app.screen.width, height: app.screen.height };
+    const minX = Math.min(Math.max(120, screen.width - 120), 260);
+    const maxX = Math.max(minX, screen.width - 120);
+    const ratio = total <= 1 ? 0.5 : index / (total - 1);
+    const x = minX + (maxX - minX) * ratio;
+    thrown.placeSettled(x, screen.height, screen);
+    thrown.zIndex = THROWN_Z;
+    app.stage.addChild(thrown);
+    this.thrownBags.push(thrown);
+    this.refreshActiveBag();
+  }
 
   private mapDirection(key: string): DirectionKey | null {
     switch (key) {
@@ -1409,7 +1431,11 @@ export class LeafEngine implements TutorialHost {
     app.stage.removeChild(bag);
     bag.destroy({ children: true });
     this.refreshActiveBag();
-    markSaveDirty();
+    if (this.tutorial?.running) {
+      markSaveDirty();
+    } else {
+      saveToStorage();
+    }
   }
 
   private startDrag(bag: ThrownBag, gx: number, gy: number): void {

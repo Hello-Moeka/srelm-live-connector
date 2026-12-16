@@ -182,7 +182,7 @@ function computeSaveFingerprint(): string {
     Object.keys(leafQueue.audience).length,
     tutorialDoneFlag ? 1 : 0,
     bagSnapshotProvider ? bagSnapshotProvider()?.bagCount ?? 0 : pendingBagRestore?.bagCount ?? 0,
-    bagSnapshotProvider ? (bagSnapshotProvider()?.thrownBags ?? []).length : (pendingBagRestore?.thrownBags ?? []).length,
+    bagSnapshotProvider ? (bagSnapshotProvider()?.thrownBags ?? []).join(',') : (pendingBagRestore?.thrownBags ?? []).join(','),
   ].join('|');
 }
 
@@ -220,6 +220,11 @@ export function peekPendingBoardRestore(): SavedBoardState | null {
 
 export function markSaveDirty(): void {
   saveDirty = true;
+}
+
+export function syncSavedFingerprint(): void {
+  saveDirty = false;
+  lastSavedFingerprint = computeSaveFingerprint();
 }
 
 export function isSaveDirty(): boolean {

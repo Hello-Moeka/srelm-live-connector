@@ -232,6 +232,12 @@ export class LeafBag extends Container {
     this.bagCount = safe;
     this.countText.text = String(safe);
     this.updateProgress(this.capacity > 0 ? safe / this.capacity : 0);
+    this.consumeActive = false;
+    this.pulseActive = false;
+    this.shakeActive = false;
+    this.scale.set(1);
+    this.rotation = 0;
+    this.x = this.baseX;
     if (this.isFull() && !this.autoPack) {
       this.showFullHint();
     } else {

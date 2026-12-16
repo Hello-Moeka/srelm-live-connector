@@ -433,19 +433,24 @@ func TestServerOptimisticLockSecurityAndSSECap(t *testing.T) {
 		t.Fatalf("PUT without token status=%d, want 403", noTokResp.StatusCode)
 	}
 
-	// First PUT advances revision to 1
+	// First PUT advances revision to 1 and saveRevision to 1
 	r1, _ := http.NewRequest(http.MethodPut, baseURL+"/api/state", strings.NewReader(`{"baseRevision":0,"clientId":"tab-a","save":{"version":3,"gold":"10"}}`))
 	r1.Header.Set("X-Srelm-Token", tok)
 	resp1, err := http.DefaultClient.Do(r1)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var putBody1 map[string]any
+	_ = json.NewDecoder(resp1.Body).Decode(&putBody1)
 	_ = resp1.Body.Close()
 	if resp1.StatusCode != http.StatusOK {
 		t.Fatalf("first PUT status=%d", resp1.StatusCode)
 	}
+	if putBody1["revision"] != float64(1) || putBody1["saveRevision"] != float64(1) {
+		t.Fatalf("unexpected first PUT body: %+v", putBody1)
+	}
 
-	// Second PUT with stale baseRevision=0 returns 409 Conflict with revision=1
+	// Second PUT with stale baseRevision=0 returns 409 Conflict with revision=1, saveRevision=1, clientId=tab-a
 	r2, _ := http.NewRequest(http.MethodPut, baseURL+"/api/state", strings.NewReader(`{"baseRevision":0,"clientId":"tab-b","save":{"version":3,"gold":"0"}}`))
 	r2.Header.Set("X-Srelm-Token", tok)
 	resp2, err := http.DefaultClient.Do(r2)
@@ -458,8 +463,25 @@ func TestServerOptimisticLockSecurityAndSSECap(t *testing.T) {
 	if resp2.StatusCode != http.StatusConflict {
 		t.Fatalf("stale PUT status=%d, want 409", resp2.StatusCode)
 	}
-	if conflictBody["revision"] != float64(1) || conflictBody["conflict"] != true {
+	if conflictBody["revision"] != float64(1) || conflictBody["saveRevision"] != float64(1) || conflictBody["clientId"] != "tab-a" || conflictBody["conflict"] != true {
 		t.Fatalf("unexpected 409 body: %+v", conflictBody)
+	}
+
+	// Settings-only PUT advances revision to 2 while keeping saveRevision=1
+	rSettings, _ := http.NewRequest(http.MethodPut, baseURL+"/api/state", strings.NewReader(`{"baseRevision":1,"clientId":"tab-b","settings":{"masterVolume":50}}`))
+	rSettings.Header.Set("X-Srelm-Token", tok)
+	respSettings, err := http.DefaultClient.Do(rSettings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settingsBody map[string]any
+	_ = json.NewDecoder(respSettings.Body).Decode(&settingsBody)
+	_ = respSettings.Body.Close()
+	if respSettings.StatusCode != http.StatusOK {
+		t.Fatalf("settings PUT status=%d", respSettings.StatusCode)
+	}
+	if settingsBody["revision"] != float64(2) || settingsBody["saveRevision"] != float64(1) {
+		t.Fatalf("expected revision=2 saveRevision=1, got %+v", settingsBody)
 	}
 
 	// Cross-site request and wrong debug Content-Type must be rejected

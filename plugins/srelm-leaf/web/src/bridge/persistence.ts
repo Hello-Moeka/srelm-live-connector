@@ -5,6 +5,7 @@ export interface BackendStateResponse {
   conflict?: boolean;
   transientError?: boolean;
   revision?: number;
+  saveRevision?: number;
   clientId?: string;
   writeToken?: string;
   save?: unknown;
@@ -25,6 +26,7 @@ const localClientId =
 let backendEnabled = false;
 let hydrating = false;
 let serverRevision = 0;
+let serverSaveRevision = 0;
 let writeToken = '';
 let pendingPatch: Record<string, unknown> = {};
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -42,6 +44,16 @@ export function getServerRevision(): number {
 export function setServerRevision(rev: number): void {
   if (typeof rev === 'number' && Number.isFinite(rev) && rev >= 0) {
     serverRevision = rev;
+  }
+}
+
+export function getServerSaveRevision(): number {
+  return serverSaveRevision;
+}
+
+export function setServerSaveRevision(rev: number): void {
+  if (typeof rev === 'number' && Number.isFinite(rev) && rev >= 0) {
+    serverSaveRevision = rev;
   }
 }
 
@@ -137,6 +149,7 @@ function trimSaveBoardForKeepalive(patch: Record<string, unknown>): Record<strin
 }
 
 async function performSingleFlush(keepalive: boolean): Promise<void> {
+  let selfConflictRetries = 0;
   while (Object.keys(pendingPatch).length > 0) {
     if (!backendEnabled || !isHttpRuntime()) {
       pendingPatch = {};
@@ -170,8 +183,19 @@ async function performSingleFlush(keepalive: boolean): Promise<void> {
       });
       if (res.status === 409) {
         const conflictData = (await res.json().catch(() => null)) as BackendStateResponse | null;
+        if (conflictData && conflictData.clientId === localClientId && selfConflictRetries < 2) {
+          if (typeof conflictData.revision === 'number') {
+            setServerRevision(conflictData.revision);
+          }
+          if (typeof conflictData.saveRevision === 'number') {
+            setServerSaveRevision(conflictData.saveRevision);
+          }
+          pendingPatch = { ...payload, ...pendingPatch };
+          selfConflictRetries++;
+          continue;
+        }
         if (conflictData && typeof conflictData.revision === 'number') {
-          serverRevision = conflictData.revision;
+          setServerRevision(conflictData.revision);
         }
         if (conflictData) {
           stateSyncConflictListener?.(conflictData);
@@ -190,9 +214,15 @@ async function performSingleFlush(keepalive: boolean): Promise<void> {
         pendingPatch = { ...payload, ...pendingPatch };
         return;
       }
-      const data = (await res.json().catch(() => null)) as { revision?: number } | null;
+      const data = (await res.json().catch(() => null)) as {
+        revision?: number;
+        saveRevision?: number;
+      } | null;
       if (data && typeof data.revision === 'number') {
-        serverRevision = data.revision;
+        setServerRevision(data.revision);
+      }
+      if (data && typeof data.saveRevision === 'number') {
+        setServerSaveRevision(data.saveRevision);
       }
     } catch {
       pendingPatch = { ...payload, ...pendingPatch };
@@ -246,9 +276,15 @@ export async function clearSaveOnBackend(): Promise<void> {
         return;
       }
       if (res.ok) {
-        const data = (await res.json().catch(() => null)) as { revision?: number } | null;
+        const data = (await res.json().catch(() => null)) as {
+          revision?: number;
+          saveRevision?: number;
+        } | null;
         if (data && typeof data.revision === 'number') {
-          serverRevision = data.revision;
+          setServerRevision(data.revision);
+        }
+        if (data && typeof data.saveRevision === 'number') {
+          setServerSaveRevision(data.saveRevision);
         }
       }
       return;

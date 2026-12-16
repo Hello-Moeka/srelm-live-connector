@@ -142,6 +142,15 @@ export class ThrownBag extends Container {
     this.state = 'flying';
   }
 
+  placeSettled(x: number, y: number, screen: { width: number; height: number }): void {
+    const bounds = this.calcBounds(screen);
+    this.position.set(clamp(x, bounds.minX, bounds.maxX), clamp(bounds.maxY, bounds.minY, bounds.maxY));
+    void y;
+    this.vx = 0;
+    this.vy = 0;
+    this.state = 'settled';
+  }
+
   update(dtMs: number, screen: { width: number; height: number }): 'expired' | null {
     if (this.state === 'flying') {
       const dtSec = dtMs / 1000;

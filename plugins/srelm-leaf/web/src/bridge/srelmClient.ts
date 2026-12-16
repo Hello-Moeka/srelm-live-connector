@@ -85,7 +85,12 @@ export function connectSrelmEvents(endpoint = '/api/events'): () => void {
         info.revision > getServerRevision()
       ) {
         void fetchBackendState(1500).then((remote) => {
-          if (remote && !remote.transientError) {
+          if (
+            remote &&
+            !remote.transientError &&
+            remote.clientId !== getClientId() &&
+            (typeof remote.revision !== 'number' || remote.revision > getServerRevision())
+          ) {
             applyRemoteSyncState(remote);
           }
         });

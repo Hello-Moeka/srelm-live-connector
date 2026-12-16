@@ -2,11 +2,14 @@ import {
   type BackendStateResponse,
   fetchBackendState,
   flushStateSync,
+  getClientId,
+  getServerSaveRevision,
   listBackendDrops,
   scheduleStateSync,
   setBackendPersistenceEnabled,
   setHydrating,
   setServerRevision,
+  setServerSaveRevision,
   setWriteToken,
   uploadDropImageToBackend,
 } from './persistence';
@@ -26,6 +29,7 @@ import {
   resetProgressState,
   SAVE_STORAGE_KEY,
   saveToStorage,
+  syncSavedFingerprint,
 } from '../game/save';
 import {
   applySettingsData,
@@ -41,36 +45,52 @@ export function applyRemoteSyncState(remote: BackendStateResponse): void {
   if (typeof remote.writeToken === 'string' && remote.writeToken) {
     setWriteToken(remote.writeToken);
   }
+  const prevSaveRev = getServerSaveRevision();
+  const remoteSaveRev = typeof remote.saveRevision === 'number' ? remote.saveRevision : null;
   if (typeof remote.revision === 'number') {
     setServerRevision(remote.revision);
   }
+  if (remoteSaveRev !== null) {
+    setServerSaveRevision(remoteSaveRev);
+  }
+  if (remote.clientId && remote.clientId === getClientId()) {
+    return;
+  }
+
+  const shouldApplySave =
+    remoteSaveRev === null ||
+    remoteSaveRev > prevSaveRev ||
+    (remote.save === null && remoteSaveRev !== prevSaveRev);
+
   setHydrating(true);
   let shouldNotifyEngine = false;
   let saveCleared = false;
   try {
-    if (remote.save === null) {
-      resetProgressState();
-      leafQueue.resetAll();
-      try {
-        if (typeof localStorage !== 'undefined') {
-          localStorage.removeItem(SAVE_STORAGE_KEY);
-        }
-      } catch {
-        // ignore
-      }
-      shouldNotifyEngine = true;
-      saveCleared = true;
-    } else if (remote.save && typeof remote.save === 'object') {
-      const parsed = parseSavePayload(JSON.stringify(remote.save));
-      if (parsed) {
-        applySavePayload(parsed);
-        shouldNotifyEngine = true;
+    if (shouldApplySave) {
+      if (remote.save === null) {
+        resetProgressState();
+        leafQueue.resetAll();
         try {
           if (typeof localStorage !== 'undefined') {
-            localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(parsed));
+            localStorage.removeItem(SAVE_STORAGE_KEY);
           }
         } catch {
           // ignore
+        }
+        shouldNotifyEngine = true;
+        saveCleared = true;
+      } else if (remote.save && typeof remote.save === 'object') {
+        const parsed = parseSavePayload(JSON.stringify(remote.save));
+        if (parsed) {
+          applySavePayload(parsed);
+          shouldNotifyEngine = true;
+          try {
+            if (typeof localStorage !== 'undefined') {
+              localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(parsed));
+            }
+          } catch {
+            // ignore
+          }
         }
       }
     }
@@ -85,6 +105,7 @@ export function applyRemoteSyncState(remote: BackendStateResponse): void {
     }
     if (shouldNotifyEngine) {
       notifyLiveSaveSync(saveCleared);
+      syncSavedFingerprint();
     }
   } finally {
     setHydrating(false);
@@ -104,6 +125,9 @@ export async function hydrateFromBackend(timeoutMs = 1500): Promise<void> {
   }
   if (typeof remote.revision === 'number') {
     setServerRevision(remote.revision);
+  }
+  if (typeof remote.saveRevision === 'number') {
+    setServerSaveRevision(remote.saveRevision);
   }
   const migratePatch: Record<string, unknown> = {};
 

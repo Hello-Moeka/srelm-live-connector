@@ -1,12 +1,24 @@
+import { Texture } from 'pixi.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { hydrateFromBackend } from '../../bridge/hydrate';
-import { setBackendPersistenceEnabled, setHydrating } from '../../bridge/persistence';
+import { applyRemoteSyncState, hydrateFromBackend } from '../../bridge/hydrate';
+import {
+  flushStateSync,
+  getClientId,
+  scheduleStateSync,
+  setBackendPersistenceEnabled,
+  setHydrating,
+  setServerRevision,
+  setServerSaveRevision,
+  setStateSyncListener,
+} from '../../bridge/persistence';
 import { processIncomingLeafEvent } from '../../bridge/srelmClient';
+import { LeafBag } from '../bag';
 import { formatDecimal, formatWholeDecimal } from '../decimal';
 import {
   applySavePayload,
   buildSavePayload,
   clearSaveStorage,
+  consumePendingBagRestore,
   consumePendingBoardRestore,
   isSaveDirty,
   isTutorialDone,
@@ -18,9 +30,12 @@ import {
   resetTutorialDoneFlag,
   sanitizeBoardState,
   SAVE_STORAGE_KEY,
+  SavedBagState,
   SavedBoardState,
   saveToStorage,
+  setBagSnapshotProvider,
   setBoardSnapshotProvider,
+  setLiveSaveSyncHandler,
   setSuppressSaveOnUnload,
   startAutoSave,
   stopAutoSave,
@@ -90,9 +105,14 @@ describe('Leaf game formulas and Srelm bridge', () => {
     leafQueue.resetAll();
     setGiftFilterRaw('*');
     setBoardSnapshotProvider(null);
+    setBagSnapshotProvider(null);
+    setLiveSaveSyncHandler(null);
+    setStateSyncListener(null);
     setSuppressSaveOnUnload(false);
     setBackendPersistenceEnabled(false);
     setHydrating(false);
+    setServerRevision(0);
+    setServerSaveRevision(0);
     stopAutoSave();
   });
 
@@ -100,9 +120,14 @@ describe('Leaf game formulas and Srelm bridge', () => {
     stopAutoSave();
     vi.useRealTimers();
     setBoardSnapshotProvider(null);
+    setBagSnapshotProvider(null);
+    setLiveSaveSyncHandler(null);
+    setStateSyncListener(null);
     setSuppressSaveOnUnload(false);
     setBackendPersistenceEnabled(false);
     setHydrating(false);
+    setServerRevision(0);
+    setServerSaveRevision(0);
     await clearSaveStorage();
     if (origLocalStorageDesc) {
       Object.defineProperty(globalThis, 'localStorage', origLocalStorageDesc);
@@ -556,5 +581,159 @@ describe('Leaf game formulas and Srelm bridge', () => {
 
     await hydrateFromBackend(1500);
     expect(progressState.gold.toNumber()).toBe(8888);
+  });
+
+  it('keeps passive synced client clean (not dirty) even when live engine mutates onScreen during restore', () => {
+    installMemoryLocalStorage();
+
+    // Simulate a live engine whose bag snapshot reflects restored bags and whose board restore calls confirmOnScreen
+    let liveBagState: SavedBagState | null = null;
+    setBagSnapshotProvider(() => liveBagState);
+    setLiveSaveSyncHandler((cleared) => {
+      if (cleared) {
+        liveBagState = null;
+        return;
+      }
+      const restoredBoard = consumePendingBoardRestore();
+      if (restoredBoard) {
+        leafQueue.confirmOnScreen(1);
+      }
+      const restoredBag = consumePendingBagRestore();
+      liveBagState = restoredBag;
+    });
+
+    const remoteSave = buildSavePayload();
+    remoteSave.board = {
+      screenW: 1280,
+      screenH: 720,
+      dropIds: [],
+      leaves: [100, 500, 1, 0, 0, 0, 0],
+    };
+    remoteSave.thrownBags = [50];
+
+    applyRemoteSyncState({
+      enabled: true,
+      hasState: true,
+      revision: 3,
+      saveRevision: 3,
+      clientId: 'other-tab',
+      save: remoteSave,
+    });
+
+    expect(liveBagState).toEqual({ bagCount: 0, thrownBags: [50] });
+    // Crucial: passive receiver must NOT become dirty after restoring board/bags, otherwise it echoes stale state back
+    expect(isSaveDirty()).toBe(false);
+  });
+
+  it('skips live engine save restore when only settings changed (saveRevision unchanged)', () => {
+    installMemoryLocalStorage();
+    setServerRevision(5);
+    setServerSaveRevision(4);
+
+    let syncCalls = 0;
+    setLiveSaveSyncHandler(() => {
+      syncCalls++;
+    });
+
+    const staleSave = buildSavePayload();
+    staleSave.thrownBags = [50];
+
+    applyRemoteSyncState({
+      enabled: true,
+      hasState: true,
+      revision: 6,
+      saveRevision: 4,
+      clientId: 'other-tab',
+      save: staleSave,
+      settings: { masterVolume: 33 },
+    });
+
+    expect(syncCalls).toBe(0);
+    expect(getMasterVolume()).toBe(33);
+  });
+
+  it('retries same-client 409 self-conflict with latest revision instead of rolling back solved bags', async () => {
+    installMemoryLocalStorage();
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { location: { protocol: 'http:' } },
+    });
+
+    setBackendPersistenceEnabled(true);
+    setServerRevision(10);
+    setServerSaveRevision(10);
+
+    let conflictListenerCalled = 0;
+    setStateSyncListener(() => {
+      conflictListenerCalled++;
+    });
+
+    const myId = getClientId();
+    const putRevisions: number[] = [];
+    const putThrownBags: Array<number[] | undefined> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/state' && init?.method === 'PUT') {
+        const parsed = JSON.parse(String(init.body ?? '{}')) as {
+          baseRevision?: number;
+          save?: { thrownBags?: number[] };
+        };
+        putRevisions.push(parsed.baseRevision ?? -1);
+        putThrownBags.push(parsed.save?.thrownBags);
+        if (putRevisions.length === 1) {
+          return new Response(
+            JSON.stringify({
+              enabled: true,
+              persisted: false,
+              conflict: true,
+              revision: 11,
+              saveRevision: 11,
+              clientId: myId,
+              save: { version: 3, gold: '50', pp: 0, thrownBags: [50] },
+            }),
+            { status: 409 }
+          );
+        }
+        return new Response(
+          JSON.stringify({ enabled: true, persisted: true, revision: 12, saveRevision: 12 }),
+          { status: 200 }
+        );
+      }
+      return new Response('{}', { status: 200 });
+    });
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+
+    const solvedSave = buildSavePayload();
+    delete solvedSave.thrownBags;
+    scheduleStateSync({ save: solvedSave });
+    await flushStateSync(false);
+
+    expect(conflictListenerCalled).toBe(0);
+    expect(putRevisions).toEqual([10, 11]);
+    expect(putThrownBags).toEqual([undefined, undefined]);
+  });
+
+  it('aborts in-progress bag consume animation when restoreCount is called', () => {
+    const bag = new LeafBag(Texture.EMPTY, Texture.EMPTY, 50);
+    for (let i = 0; i < 50; i++) {
+      bag.collect();
+    }
+    let consumedCount = 0;
+    bag.on('consumed', () => {
+      consumedCount++;
+    });
+
+    bag.consume(10);
+    expect(bag.isConsuming()).toBe(true);
+
+    bag.restoreCount(0);
+    expect(bag.isConsuming()).toBe(false);
+
+    const start = performance.now();
+    while (performance.now() - start < 20) {
+      // wait past 10ms consume duration
+    }
+    bag.update();
+    expect(consumedCount).toBe(0);
   });
 });

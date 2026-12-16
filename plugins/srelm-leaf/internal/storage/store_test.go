@@ -229,3 +229,49 @@ func TestStoreRevisionConflictCorruptBackupAndImageBounds(t *testing.T) {
 		t.Fatalf("expected ErrInvalidImage for huge AVIF, got %v", err)
 	}
 }
+
+func TestStoreSaveRevisionAndClientIDTracking(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var pSave StatePatch
+	if err := json.Unmarshal([]byte(`{"clientId":"client-a","save":{"version":3,"gold":"42"}}`), &pSave); err != nil {
+		t.Fatal(err)
+	}
+	doc1, err := s.PatchState(pSave)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc1.Revision != 1 || doc1.SaveRevision != 1 || doc1.LastClientID != "client-a" {
+		t.Fatalf("unexpected doc1 after save patch: %+v", doc1)
+	}
+
+	// Patching only settings increments Revision but keeps SaveRevision unchanged
+	var pSettings StatePatch
+	if err := json.Unmarshal([]byte(`{"baseRevision":1,"clientId":"client-b","settings":{"masterVolume":65}}`), &pSettings); err != nil {
+		t.Fatal(err)
+	}
+	doc2, err := s.PatchState(pSettings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc2.Revision != 2 || doc2.SaveRevision != 1 || doc2.LastClientID != "client-b" {
+		t.Fatalf("expected SaveRevision=1 after settings-only patch, got %+v", doc2)
+	}
+
+	// Patching save again advances SaveRevision to match Revision
+	var pSave2 StatePatch
+	if err := json.Unmarshal([]byte(`{"baseRevision":2,"clientId":"client-a","save":{"version":3,"gold":"84"}}`), &pSave2); err != nil {
+		t.Fatal(err)
+	}
+	doc3, err := s.PatchState(pSave2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc3.Revision != 3 || doc3.SaveRevision != 3 || doc3.LastClientID != "client-a" {
+		t.Fatalf("unexpected doc3 after second save patch: %+v", doc3)
+	}
+}
