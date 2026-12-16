@@ -33,6 +33,7 @@ func TestImportZipNestedRoot(t *testing.T) {
 	zipPath := filepath.Join(root, "sample.zip")
 	writeTestZip(t, zipPath, map[string]string{
 		"sample/plugin.json": minimalManifest("sample"),
+		"sample/run.exe":     "stub",
 		"sample/readme.txt":  "hello",
 	})
 
@@ -106,7 +107,7 @@ func TestZipImportLimits(t *testing.T) {
 }
 
 func minimalManifest(name string) string {
-	return `{"name":"` + name + `","version":"0.1.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`
+	return `{"name":"` + name + `","version":"0.1.0","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["run.exe"]}}`
 }
 
 func writeTestZip(t *testing.T, target string, entries map[string]string) {
@@ -179,7 +180,7 @@ func TestImportRejectsSourceDir(t *testing.T) {
 	root := t.TempDir()
 	zipPath := filepath.Join(root, "sample.zip")
 	writeTestZip(t, zipPath, map[string]string{
-		"srcdir/plugin.json": `{"name":"sample","sourceDir":"srcdir","version":"0.1.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`,
+		"srcdir/plugin.json": `{"name":"sample","sourceDir":"srcdir","version":"0.1.0","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["run.exe"]}}`,
 		"srcdir/run.exe":     "stub",
 	})
 
@@ -208,7 +209,7 @@ func TestImportZipRejectsAbsoluteEntry(t *testing.T) {
 	root := t.TempDir()
 	zipPath := filepath.Join(root, "evil.zip")
 	writeTestZip(t, zipPath, map[string]string{
-		"sample/plugin.json": `{"name":"sample","version":"0.1.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["C:\\Windows\\evil.exe"]}}`,
+		"sample/plugin.json": `{"name":"sample","version":"0.1.0","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["C:\\Windows\\evil.exe"]}}`,
 	})
 
 	pluginsDir := filepath.Join(root, "plugins")

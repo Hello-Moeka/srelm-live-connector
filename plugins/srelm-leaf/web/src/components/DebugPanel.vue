@@ -68,7 +68,12 @@ import { onMounted, onUnmounted, ref, watch } from 'vue';
 import { getCustomDrops, resolveDropPoolForEvent } from '../game/customDrops';
 import { Decimal, formatDecimal } from '../game/decimal';
 import type { LeafEngine } from '../game/engine';
-import { clearSaveStorage, resetProgressState } from '../game/save';
+import {
+  clearSaveStorage,
+  resetProgressState,
+  resetTutorialDoneFlag,
+  setSuppressSaveOnUnload,
+} from '../game/save';
 import { addGold, LeafKind, progressState } from '../game/skills';
 import { leafQueue } from '../game/state';
 
@@ -200,7 +205,10 @@ function replayTutorial() {
 
 async function clearSave() {
   if (window.confirm('确定清空存档并重新开始？当前进度将丢失。')) {
+    setSuppressSaveOnUnload(true);
+    getEngine()?.clearAllLeaves();
     resetProgressState();
+    resetTutorialDoneFlag();
     await clearSaveStorage();
     window.location.reload();
   }

@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"runtime"
+	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -23,6 +25,9 @@ const (
 	wmRButtonUp   = 0x0205
 	wmMButtonDown = 0x0207
 	wmMButtonUp   = 0x0208
+	wmXButtonDown = 0x020B
+	wmXButtonUp   = 0x020C
+	wmQuit        = 0x0012
 
 	gaRoot = 2
 )
@@ -35,8 +40,10 @@ var (
 	procGetMsg      = modUser32.NewProc("GetMessageW")
 	procTranslate   = modUser32.NewProc("TranslateMessage")
 	procDispatch    = modUser32.NewProc("DispatchMessageW")
+	procPostThread  = modUser32.NewProc("PostThreadMessageW")
 	procIsChild     = modUser32.NewProc("IsChild")
 	procGetAncestor = modUser32.NewProc("GetAncestor")
+	procGetCurTid   = modKernel32.NewProc("GetCurrentThreadId")
 )
 
 // hookReady carries the hook thread's initialization result to main so a
@@ -87,15 +94,82 @@ func callNextHook(code int32, w, l uintptr) uintptr {
 // browser mode, which has no native target.
 var hookFullscreen atomic.Bool
 
+// hookWindowCaptureAllowed mirrors (mode == "window" && targetTitle != "")
+// so low-level hook callbacks never acquire cfgMu.
+var hookWindowCaptureAllowed atomic.Bool
+
+// hookEmergencyPending stays true from the instant a hook callback fires emergency
+// unlock until hookPanic() finishes updating controller state, preventing 250ms
+// syncHooks polling from briefly flipping hooksOn back to true in between.
+var hookEmergencyPending atomic.Bool
+
+// hookEpoch increments whenever key bindings change so the hook thread resets
+// held-key tracking before testing new bindings.
+var hookEpoch atomic.Uint64
+
+const (
+	hookActionUnlock    uint8 = 1
+	hookActionEmergency uint8 = 2
+)
+
+var (
+	hookActionCh     = make(chan uint8, 64)
+	hookWorkerOnce   sync.Once
+	hookThreadMu     sync.Mutex
+	hookThreadID     uint32
+	keyboardHookH    uintptr
+	mouseHookH       uintptr
+	hookDone         chan struct{}
+)
+
+func startHookWorker() {
+	hookWorkerOnce.Do(func() {
+		go func() {
+			for action := range hookActionCh {
+				switch action {
+				case hookActionEmergency:
+					if hookPanic != nil {
+						hookPanic()
+					}
+					hookEmergencyPending.Store(false)
+				case hookActionUnlock:
+					if hookUnlock != nil {
+						hookUnlock()
+					}
+				}
+			}
+		}()
+	})
+}
+
+func dispatchHookAction(action uint8) {
+	select {
+	case hookActionCh <- action:
+	default:
+	}
+}
+
 // Low-level hooks run on one message-loop goroutine, so these repeat guards
 // do not need a separate lock.
 var (
+	seenHookEpoch      uint64
 	unlockHeld         bool
 	emergencyHeld      bool
 	mouseUnlockHeld    bool
 	mouseEmergencyHeld bool
 	inputDiag          atomic.Value
 )
+
+func syncHookEpochHeldState() {
+	epoch := hookEpoch.Load()
+	if epoch != seenHookEpoch {
+		seenHookEpoch = epoch
+		unlockHeld = false
+		emergencyHeld = false
+		mouseUnlockHeld = false
+		mouseEmergencyHeld = false
+	}
+}
 
 type keyAction uint8
 
@@ -128,15 +202,12 @@ func setInputDiag(text string) {
 }
 
 // hookKeysCaptureAllowed reports whether bound keys may be captured right now.
-// Fullscreen captures globally. Window mode captures only while the resolved
-// target (or one of its child windows) is foreground. Browser mode never
-// captures, so streaming scenes keep their normal keyboard and mouse.
+// Lock-free on the LL hook stack: mode/target presence is mirrored via atomics.
 func hookKeysCaptureAllowed() bool {
 	if hookFullscreen.Load() {
 		return true
 	}
-	c := configSnapshot()
-	if c.Mode != "window" || c.TargetTitle == "" {
+	if !hookWindowCaptureAllowed.Load() {
 		return false
 	}
 	return isHookTargetForeground()
@@ -189,6 +260,9 @@ func classifyKeyEvent(
 			*emergencyHeld = true
 			return keyEmergency
 		}
+		if isUp && !*emergencyHeld {
+			return keyPass
+		}
 		return keySwallow
 	}
 	if vk == unlock {
@@ -196,9 +270,17 @@ func classifyKeyEvent(
 			*unlockHeld = true
 			return keyUnlock
 		}
+		if isUp && !*unlockHeld {
+			return keyPass
+		}
 		return keySwallow
 	}
 	if keyboardBlocked(vk, unlock, emergency, fullscreen) {
+		// Never swallow release events of ordinary keys held down when lock activated,
+		// preventing stuck movement/modifier keys in games.
+		if isUp {
+			return keyPass
+		}
 		return keySwallow
 	}
 	return keyPass
@@ -210,7 +292,8 @@ func kbProc(nCode int32, wParam uintptr, lParam unsafe.Pointer) uintptr {
 		return callNextHook(nCode, wParam, uintptr(lParam))
 	}
 
-	vk := (*kbdLL)(lParam).VkCode
+	syncHookEpochHeldState()
+	vk := normalizeHookVK((*kbdLL)(lParam).VkCode)
 	isKeyDown := wParam == wmKeydown || wParam == wmSyskeydown
 	isKeyUp := wParam == wmKeyup || wParam == wmSyskeyup
 	action := classifyKeyEvent(
@@ -226,14 +309,12 @@ func kbProc(nCode int32, wParam uintptr, lParam unsafe.Pointer) uintptr {
 	)
 	switch action {
 	case keyUnlock:
-		if hookUnlock != nil {
-			hookUnlock()
-		}
+		dispatchHookAction(hookActionUnlock)
 		return 1
 	case keyEmergency:
-		if hookPanic != nil {
-			hookPanic()
-		}
+		hookEmergencyPending.Store(true)
+		hooksOn.Store(false)
+		dispatchHookAction(hookActionEmergency)
 		return 1
 	case keySwallow:
 		return 1
@@ -265,6 +346,7 @@ func mouseProc(nCode int32, wParam, lParam uintptr) uintptr {
 	if nCode < 0 {
 		return callNextHook(nCode, wParam, lParam)
 	}
+	syncHookEpochHeldState()
 	msg := uint32(wParam)
 	unlock, emergency := vkUnlock.Load(), vkEmergency.Load()
 	unlockDown, unlockUp := mouseButtonEdge(unlock, msg)
@@ -284,8 +366,11 @@ func mouseProc(nCode int32, wParam, lParam uintptr) uintptr {
 		return callNextHook(nCode, wParam, lParam)
 	}
 	if !unlockDown && !emergencyDown {
-		// No bound button involved: fullscreen owns the whole mouse, other
-		// modes pass everything through.
+		// No bound button involved: pass button-up messages so already held buttons
+		// do not get stuck down when fullscreen lock activates.
+		if msg == wmLButtonUp || msg == wmRButtonUp || msg == wmMButtonUp || msg == wmXButtonUp {
+			return callNextHook(nCode, wParam, lParam)
+		}
 		if hookFullscreen.Load() {
 			return 1
 		}
@@ -296,30 +381,56 @@ func mouseProc(nCode int32, wParam, lParam uintptr) uintptr {
 	}
 	if emergencyDown && !mouseEmergencyHeld {
 		mouseEmergencyHeld = true
-		if hookPanic != nil {
-			hookPanic()
-		}
+		hookEmergencyPending.Store(true)
+		hooksOn.Store(false)
+		dispatchHookAction(hookActionEmergency)
 		return 1
 	}
 	if unlockDown && !mouseUnlockHeld {
 		mouseUnlockHeld = true
-		if hookUnlock != nil {
-			hookUnlock()
-		}
+		dispatchHookAction(hookActionUnlock)
 		return 1
 	}
 	return 1
 }
 
-// hookThread installs both LL hooks once and pumps messages forever.
+// hookThread installs both LL hooks once and pumps messages until WM_QUIT.
 // Never call SetWindowsHookEx repeatedly; toggle hooksOn instead.
 func hookThread() {
 	runtime.LockOSThread()
+	startHookWorker()
+	tidRaw, _, _ := procGetCurTid.Call()
+	done := make(chan struct{})
+	defer close(done)
+
 	kbCb := windows.NewCallback(kbProc)
 	mCb := windows.NewCallback(mouseProc)
 	hookCallbacks = append(hookCallbacks, kbCb, mCb)
 	keyboardHook, _, keyboardErr := procSetHook.Call(uintptr(whKeyboardLL), kbCb, 0, 0)
 	mouseHook, _, mouseErr := procSetHook.Call(uintptr(whMouseLL), mCb, 0, 0)
+
+	hookThreadMu.Lock()
+	hookThreadID = uint32(tidRaw)
+	keyboardHookH = keyboardHook
+	mouseHookH = mouseHook
+	hookDone = done
+	hookThreadMu.Unlock()
+
+	defer func() {
+		hooksOn.Store(false)
+		if keyboardHook != 0 {
+			_, _, _ = procUnhook.Call(keyboardHook)
+		}
+		if mouseHook != 0 {
+			_, _, _ = procUnhook.Call(mouseHook)
+		}
+		hookThreadMu.Lock()
+		hookThreadID = 0
+		keyboardHookH = 0
+		mouseHookH = 0
+		hookThreadMu.Unlock()
+	}()
+
 	switch {
 	case keyboardHook != 0 && mouseHook != 0:
 		setInputDiag("Srelm锁链整蛊键鼠钩子已安装")
@@ -339,5 +450,25 @@ func hookThread() {
 		}
 		_, _, _ = procTranslate.Call(uintptr(unsafe.Pointer(&msg[0])))
 		_, _, _ = procDispatch.Call(uintptr(unsafe.Pointer(&msg[0])))
+	}
+}
+
+func stopHookThread(timeout time.Duration) bool {
+	hooksOn.Store(false)
+	hookThreadMu.Lock()
+	tid := hookThreadID
+	done := hookDone
+	hookThreadMu.Unlock()
+	if tid == 0 || done == nil {
+		return true
+	}
+	_, _, _ = procPostThread.Call(uintptr(tid), wmQuit, 0, 0)
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
 	}
 }

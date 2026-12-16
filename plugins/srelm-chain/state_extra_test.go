@@ -47,11 +47,11 @@ func TestRestorePersistedStartsHiddenAndUnlocked(t *testing.T) {
 	}
 }
 
-func TestRestorePersistedClearsNonPositiveCount(t *testing.T) {
+func TestRestorePersistedKeepsNegativeCount(t *testing.T) {
 	var s State
 	s.RestorePersisted(-4)
-	if c, l, h := s.Snapshot(); c != 0 || l || h {
-		t.Fatalf("negative restore = %d/%v/%v, want clean idle state", c, l, h)
+	if c, l, h := s.Snapshot(); c != -4 || l || h {
+		t.Fatalf("negative restore = %d/%v/%v, want -4/false/false", c, l, h)
 	}
 }
 
@@ -79,5 +79,19 @@ func TestSnapshotWithRevisionIsConsistent(t *testing.T) {
 	}
 	if secondRevision <= firstRevision {
 		t.Fatalf("revision did not advance: %d -> %d", firstRevision, secondRevision)
+	}
+}
+
+func TestZeroCountClearsHiddenAcrossRounds(t *testing.T) {
+	var s State
+	s.SetCount(5)
+	s.Emergency()
+	s.SetCount(0)
+	if c, l, h := s.Snapshot(); c != 0 || l || h {
+		t.Fatalf("after clearing count = %d/%v/%v, want 0/false/false", c, l, h)
+	}
+	s.Add(2)
+	if c, l, h := s.Snapshot(); c != 2 || !l || h {
+		t.Fatalf("next round after zero = %d/%v/%v, want 2/true/false", c, l, h)
 	}
 }

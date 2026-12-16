@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = "1.2.13",
+    [string]$Version = "1.2.14",
     [switch]$OnlyBase,
     [string]$OnlyPlugin = "",
     [string]$MinBaseVersion = "",
@@ -83,7 +83,11 @@ if (-not [string]::IsNullOrWhiteSpace($MinBaseVersion)) {
     $pubArgs += @("--min-base-version", $MinBaseVersion.Trim())
 }
 
-$includeBase = [string]::IsNullOrWhiteSpace($OnlyPlugin)
+$hasOnlyPlugin = -not [string]::IsNullOrWhiteSpace($OnlyPlugin)
+if ($OnlyBase -and $hasOnlyPlugin) {
+    throw "-OnlyBase 与 -OnlyPlugin 不能同时使用"
+}
+$includeBase = -not $hasOnlyPlugin
 $includePlugins = -not $OnlyBase
 
 if ($includeBase) {
@@ -100,16 +104,66 @@ if ($includeBase) {
 }
 
 if ($includePlugins) {
-    $pluginZips = Get-ChildItem -LiteralPath $DistDir -Filter "*-plugin.zip" -File | Sort-Object Name
-    if (-not [string]::IsNullOrWhiteSpace($OnlyPlugin)) {
-        $pluginZips = @($pluginZips | Where-Object { $_.Name -like "*$OnlyPlugin*" })
-        if ($pluginZips.Count -gt 1) {
-            throw "匹配到多个插件包，请先清理 dist/ 中的旧版本包：$($pluginZips.Name -join ', ')"
+    $allPluginZips = @(Get-ChildItem -LiteralPath $DistDir -Filter "*-plugin.zip" -File | Sort-Object Name)
+    if ($allPluginZips.Count -eq 0) {
+        throw "未在 '$DistDir' 找到任何插件 ZIP 包"
+    }
+
+    $pluginAliasMap = @{
+        "srelm-chain"        = "srelm-chain-prank"
+        "srelm-chain-prank"  = "srelm-chain-prank"
+        "chain"              = "srelm-chain-prank"
+        "Srelm锁链整蛊"       = "srelm-chain-prank"
+        "锁链"               = "srelm-chain-prank"
+        "srelm-leaf"         = "srelm-leaf-simulator"
+        "srelm-leaf-simulator" = "srelm-leaf-simulator"
+        "leaf"               = "srelm-leaf-simulator"
+        "捡叶子模拟器"        = "srelm-leaf-simulator"
+        "扫树叶"             = "srelm-leaf-simulator"
+        "srelm-monopoly"     = "srelm-monopoly"
+        "monopoly"           = "srelm-monopoly"
+        "直播间大富翁"        = "srelm-monopoly"
+        "大富翁"             = "srelm-monopoly"
+    }
+
+    $grouped = @{}
+    foreach ($pz in $allPluginZips) {
+        if ($pz.Name -match '^(.+?)-v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)-plugin\.zip$') {
+            $rawSlug = $Matches[1]
+        } else {
+            $rawSlug = $pz.BaseName
         }
+        $canonicalSlug = if ($pluginAliasMap.ContainsKey($rawSlug)) { $pluginAliasMap[$rawSlug] } else { $rawSlug }
+        if (-not $grouped.ContainsKey($canonicalSlug)) {
+            $grouped[$canonicalSlug] = @()
+        }
+        $grouped[$canonicalSlug] += $pz
     }
-    if (-not $pluginZips -or $pluginZips.Count -eq 0) {
-        throw "未在 '$DistDir' 找到匹配的插件 ZIP 包"
+
+    if (-not [string]::IsNullOrWhiteSpace($OnlyPlugin)) {
+        $needle = $OnlyPlugin.Trim()
+        $targetSlug = if ($pluginAliasMap.ContainsKey($needle)) { $pluginAliasMap[$needle] } else { $needle }
+        if ($grouped.ContainsKey($targetSlug)) {
+            $pluginZips = @($grouped[$targetSlug])
+        } else {
+            $pluginZips = @($allPluginZips | Where-Object { $_.Name -like "$targetSlug-v*-plugin.zip" -or $_.Name -eq $needle })
+        }
+        if ($pluginZips.Count -gt 1) {
+            throw "匹配到多个同插件版本包，请先清理 dist/ 中的旧版本包：$($pluginZips.Name -join ', ')"
+        }
+        if ($pluginZips.Count -eq 0) {
+            throw "未在 '$DistDir' 找到与 '$OnlyPlugin'（目标 slug：$targetSlug）精确匹配的插件 ZIP 包"
+        }
+    } else {
+        foreach ($kv in $grouped.GetEnumerator()) {
+            if ($kv.Value.Count -gt 1) {
+                $names = ($kv.Value | ForEach-Object { $_.Name }) -join ', '
+                throw "发现同一插件 ($($kv.Key)) 存在多个版本 ZIP，请先清理 dist/ 中的旧版本包：$names"
+            }
+        }
+        $pluginZips = $allPluginZips
     }
+
     foreach ($pz in $pluginZips) {
         $pubArgs += @("--plugin-zip", $pz.FullName)
     }

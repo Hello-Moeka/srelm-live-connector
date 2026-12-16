@@ -21,6 +21,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
+import {
+  ApplyEventRules,
+  GetEventRuleEditor,
+  SaveEventRuleDraft,
+  TestEventRule,
+} from '../wailsjs/go/main/App'
+import { eventrules } from '../wailsjs/go/models'
 import './EventRulesEditor.css'
 
 export interface ErUserFilter {
@@ -108,6 +115,7 @@ interface EditorProps {
   initial: EventRuleEditorView
   onNotice: (text: string, tone?: 'success' | 'error' | 'info') => void
   onDirtyChange?: (dirty: boolean) => void
+  onViewSync?: (view: EventRuleEditorView) => void
 }
 
 const EVENT_TABS: Array<{ id: string; label: string }> = [
@@ -148,23 +156,8 @@ const ACTION_LABELS: Record<string, string> = {
   reset: '清零',
 }
 
-type WailsFn = (...args: Array<unknown>) => Promise<unknown>
-
-// 后端 4 个 Wails API 名称已确定，但 wailsjs 绑定由后端分支生成。
-// 这里用动态取函数的方式调用，绑定缺失时 tsc 仍能通过；
-// 若生成文件尚未更新，则直调 Wails runtime 暴露的 Go 方法，保证后端合并后立即可用。
-async function callEditorApi(fnName: string, ...args: Array<unknown>): Promise<any> {
-  const mod = (await import('../wailsjs/go/main/App')) as unknown as Record<string, WailsFn | undefined>
-  const fn = mod[fnName]
-  if (typeof fn === 'function') {
-    return fn(...args)
-  }
-  const w = window as unknown as { go?: { main?: { App?: Record<string, WailsFn | undefined> } } }
-  const raw = w.go && w.go.main && w.go.main.App ? w.go.main.App[fnName] : undefined
-  if (typeof raw === 'function') {
-    return raw(...args)
-  }
-  throw new Error('后端接口 ' + fnName + ' 不可用，请重启应用后重试')
+function toWailsDocument(doc: ErDocument): eventrules.Document {
+  return eventrules.Document.createFrom(doc)
 }
 
 function formatApiError(error: unknown): string {
@@ -501,6 +494,9 @@ export function EventRulesEditor(props: EditorProps) {
   const initial = props.initial
   const onNotice = props.onNotice
   const onDirtyChange = props.onDirtyChange
+  const onViewSync = props.onViewSync
+  const onViewSyncRef = useRef(onViewSync)
+  onViewSyncRef.current = onViewSync
   const [meta, setMeta] = useState({
     available: initial.available,
     path: initial.path,
@@ -619,12 +615,13 @@ export function EventRulesEditor(props: EditorProps) {
         setDraft(next)
       }
     }
+    onViewSyncRef.current?.(view)
   }
 
   const flushDraft = async (doc: ErDocument, seq: number): Promise<boolean> => {
     setAutoState('saving')
     try {
-      const view = (await callEditorApi('SaveEventRuleDraft', pluginName, doc)) as EventRuleEditorView
+      const view = (await SaveEventRuleDraft(pluginName, toWailsDocument(doc))) as unknown as EventRuleEditorView
       if (seqRef.current !== seq) {
         return false
       }
@@ -671,7 +668,7 @@ export function EventRulesEditor(props: EditorProps) {
       const current = materializeNumberDrafts(draftRef.current, numberDraftsRef.current)
       const snapshot = JSON.stringify(current)
       if (snapshot !== lastSavedRef.current) {
-        void callEditorApi('SaveEventRuleDraft', pluginName, current).catch((error) => {
+        void SaveEventRuleDraft(pluginName, toWailsDocument(current)).catch((error) => {
           onNotice(`离开页面前补存规则失败：${formatApiError(error)}`, 'error')
         })
       }
@@ -924,7 +921,7 @@ export function EventRulesEditor(props: EditorProps) {
   const reloadEditor = async () => {
     setReloadBusy(true)
     try {
-      const view = (await callEditorApi('GetEventRuleEditor', pluginName)) as EventRuleEditorView
+      const view = (await GetEventRuleEditor(pluginName)) as unknown as EventRuleEditorView
       applyServerView(view, true)
       setExpanded({})
       setUidTexts({})
@@ -974,7 +971,7 @@ export function EventRulesEditor(props: EditorProps) {
     setNumberDrafts({})
     setApplyBusy(true)
     try {
-      const view = (await callEditorApi('ApplyEventRules', pluginName, prepared)) as EventRuleEditorView
+      const view = (await ApplyEventRules(pluginName, toWailsDocument(prepared))) as unknown as EventRuleEditorView
       applyServerView(view, true)
       setExpanded({})
       setUidTexts({})
@@ -990,7 +987,7 @@ export function EventRulesEditor(props: EditorProps) {
         }
       }
       try {
-        const view = (await callEditorApi('GetEventRuleEditor', pluginName)) as EventRuleEditorView
+        const view = (await GetEventRuleEditor(pluginName)) as unknown as EventRuleEditorView
         applyServerView(view, false)
       } catch (refreshError) {
         onNotice(formatApiError(refreshError), 'error')
@@ -1071,7 +1068,11 @@ export function EventRulesEditor(props: EditorProps) {
     setTestBusy(true)
     setTestError('')
     try {
-      const result = (await callEditorApi('TestEventRule', pluginName, rule, input)) as ErTestResult
+      const result = (await TestEventRule(
+        pluginName,
+        eventrules.Rule.createFrom(rule),
+        eventrules.TestInput.createFrom(input),
+      )) as unknown as ErTestResult
       setTestResult(result)
     } catch (error) {
       setTestError(formatApiError(error))

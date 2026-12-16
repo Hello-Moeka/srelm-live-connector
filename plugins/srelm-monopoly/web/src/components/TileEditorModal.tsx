@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { BoardTile, TileActionType } from "../types/monopoly";
 import {
   StudioButton,
@@ -52,17 +52,30 @@ export function TileEditorModal({
   const [actionType, setActionType] = useState<TileActionType>("none");
   const [actionSteps, setActionSteps] = useState(2);
   const [tint, setTint] = useState("");
+  const wasOpenRef = useRef(false);
+  const lastIdentityRef = useRef<string | null>(null);
+  const tileRef = useRef(tile);
+  tileRef.current = tile;
+
+  const tileIdentity =
+    open && tile && tileIndex !== null ? `${tileIndex}:${tile.id}` : null;
 
   useEffect(() => {
-    if (tile) {
-      setTitle(tile.title);
-      setSubtitle(tile.subtitle ?? "");
-      setBadge(tile.badge ?? "");
-      setActionType(tile.actionType);
-      setActionSteps(tile.actionSteps ?? 2);
-      setTint(tile.tint ?? "");
+    const currentTile = tileRef.current;
+    const isOpening = open && !wasOpenRef.current;
+    const switchedTile =
+      open && tileIdentity !== null && lastIdentityRef.current !== tileIdentity;
+    if ((isOpening || switchedTile) && currentTile) {
+      setTitle(currentTile.title);
+      setSubtitle(currentTile.subtitle ?? "");
+      setBadge(currentTile.badge ?? "");
+      setActionType(currentTile.actionType);
+      setActionSteps(currentTile.actionSteps ?? 2);
+      setTint(currentTile.tint ?? "");
     }
-  }, [tile, open]);
+    wasOpenRef.current = open;
+    lastIdentityRef.current = tileIdentity;
+  }, [open, tileIdentity]);
 
   if (!tile || tileIndex === null) return null;
 

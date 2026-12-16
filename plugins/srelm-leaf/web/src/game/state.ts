@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import { getLushMultiplier } from './skills';
+import { getLushMultiplier, progressState } from './skills';
 
 export interface DropPoolSpec {
   usePresets: boolean;
@@ -46,6 +46,63 @@ class LeafQueueManager {
 
   get pendingSegmentCount(): number {
     return this.pendingSegs.length;
+  }
+
+  getPendingSegmentsSnapshot(): PendingSegment[] {
+    const merged: PendingSegment[] = [];
+    let remaining = MAX_PENDING;
+    for (const seg of this.pendingSegs) {
+      if (remaining <= 0) break;
+      const count = Math.min(remaining, Math.floor(seg.count));
+      if (!Number.isFinite(count) || count <= 0) continue;
+      const pool: DropPoolSpec = {
+        usePresets: Boolean(seg.pool.usePresets),
+        customIds: [...seg.pool.customIds],
+      };
+      const last = merged[merged.length - 1];
+      if (last && poolEquals(last.pool, pool)) {
+        last.count += count;
+      } else {
+        merged.push({ count, pool });
+      }
+      remaining -= count;
+    }
+    return merged;
+  }
+
+  restorePendingSegments(raw: unknown): void {
+    this.pendingSegs = [];
+    if (!Array.isArray(raw)) {
+      this.syncPending();
+      return;
+    }
+    let remaining = MAX_PENDING;
+    for (const item of raw) {
+      if (remaining <= 0) break;
+      if (!item || typeof item !== 'object') continue;
+      const candidate = item as { count?: unknown; pool?: unknown };
+      if (typeof candidate.count !== 'number' || !Number.isFinite(candidate.count)) continue;
+      const count = Math.min(remaining, Math.floor(candidate.count));
+      if (count <= 0) continue;
+      const rawPool = candidate.pool as { usePresets?: unknown; customIds?: unknown } | undefined;
+      if (!rawPool || typeof rawPool !== 'object') continue;
+      const customIds = Array.isArray(rawPool.customIds)
+        ? rawPool.customIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+        : [];
+      const pool: DropPoolSpec = {
+        usePresets: rawPool.usePresets !== false,
+        customIds,
+      };
+      if (!pool.usePresets && pool.customIds.length === 0) continue;
+      const last = this.pendingSegs[this.pendingSegs.length - 1];
+      if (last && poolEquals(last.pool, pool)) {
+        last.count += count;
+      } else {
+        this.pendingSegs.push({ count, pool });
+      }
+      remaining -= count;
+    }
+    this.syncPending();
   }
 
   addGift(
@@ -169,6 +226,7 @@ class LeafQueueManager {
     this.state.onScreen -= taken;
     this.state.collected += taken;
     this.state.shiftCollected += taken;
+    progressState.stats.lifetimeLeaves += taken;
     return taken;
   }
 

@@ -1,6 +1,12 @@
 export interface BackendStateResponse {
   enabled?: boolean;
   hasState?: boolean;
+  corrupt?: boolean;
+  conflict?: boolean;
+  transientError?: boolean;
+  revision?: number;
+  clientId?: string;
+  writeToken?: string;
   save?: unknown;
   settings?: unknown;
   customDrops?: unknown;
@@ -14,10 +20,67 @@ export interface BackendDropMeta {
   updatedAt: string;
 }
 
+const localClientId =
+  'leaf-' + Math.random().toString(36).slice(2, 10) + '-' + Date.now().toString(36);
 let backendEnabled = false;
 let hydrating = false;
+let serverRevision = 0;
+let writeToken = '';
 let pendingPatch: Record<string, unknown> = {};
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
+let inflightSync: Promise<void> | null = null;
+let stateSyncConflictListener: ((remote: BackendStateResponse) => void) | null = null;
+
+export function getClientId(): string {
+  return localClientId;
+}
+
+export function getServerRevision(): number {
+  return serverRevision;
+}
+
+export function setServerRevision(rev: number): void {
+  if (typeof rev === 'number' && Number.isFinite(rev) && rev >= 0) {
+    serverRevision = rev;
+  }
+}
+
+export function setWriteToken(token: string): void {
+  if (typeof token === 'string' && token.length > 0) {
+    writeToken = token;
+  }
+}
+
+export function getWriteToken(): string {
+  return writeToken;
+}
+
+function buildWriteHeaders(base?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = base ? { ...base } : {};
+  if (writeToken) {
+    headers['X-Srelm-Token'] = writeToken;
+  }
+  return headers;
+}
+
+export function setStateSyncListener(
+  listener: ((remote: BackendStateResponse) => void) | null
+): void {
+  stateSyncConflictListener = listener;
+}
+
+export function isReadonlyMode(): boolean {
+  if (typeof window === 'undefined' || !window.location) return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const readonly = (params.get('readonly') ?? '').toLowerCase();
+    const mode = (params.get('mode') ?? '').toLowerCase();
+    const obs = (params.get('obs') ?? '').toLowerCase();
+    return readonly === '1' || readonly === 'true' || mode === 'overlay' || obs === '1' || obs === 'true';
+  } catch {
+    return false;
+  }
+}
 
 export function isHttpRuntime(): boolean {
   if (typeof window === 'undefined' || typeof fetch === 'undefined') return false;
@@ -42,7 +105,7 @@ export function isHydrating(): boolean {
 }
 
 export function scheduleStateSync(patch: Record<string, unknown>): void {
-  if (!backendEnabled || hydrating || !isHttpRuntime()) return;
+  if (!backendEnabled || hydrating || !isHttpRuntime() || isReadonlyMode()) return;
   Object.assign(pendingPatch, patch);
   if (syncTimer !== null) {
     clearTimeout(syncTimer);
@@ -53,43 +116,145 @@ export function scheduleStateSync(patch: Record<string, unknown>): void {
   }, 300);
 }
 
+const KEEPALIVE_MAX_BYTES = 60 * 1024;
+const textEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+
+function utf8ByteLength(text: string): number {
+  if (textEncoder) {
+    return textEncoder.encode(text).length;
+  }
+  return text.length * 3;
+}
+
+function trimSaveBoardForKeepalive(patch: Record<string, unknown>): Record<string, unknown> {
+  const saveObj = patch.save;
+  if (!saveObj || typeof saveObj !== 'object' || Array.isArray(saveObj)) {
+    return patch;
+  }
+  const clonedSave = { ...(saveObj as Record<string, unknown>) };
+  delete clonedSave.board;
+  return { ...patch, save: clonedSave };
+}
+
+async function performSingleFlush(keepalive: boolean): Promise<void> {
+  while (Object.keys(pendingPatch).length > 0) {
+    if (!backendEnabled || !isHttpRuntime()) {
+      pendingPatch = {};
+      return;
+    }
+    const payload = pendingPatch;
+    pendingPatch = {};
+    let bodyObj: Record<string, unknown> = {
+      ...payload,
+      baseRevision: serverRevision,
+      clientId: localClientId,
+    };
+    let body = JSON.stringify(bodyObj);
+    let useKeepalive = keepalive && utf8ByteLength(body) <= KEEPALIVE_MAX_BYTES;
+    if (keepalive && !useKeepalive && bodyObj.save) {
+      bodyObj = {
+        ...trimSaveBoardForKeepalive(payload),
+        baseRevision: serverRevision,
+        clientId: localClientId,
+      };
+      body = JSON.stringify(bodyObj);
+      useKeepalive = utf8ByteLength(body) <= KEEPALIVE_MAX_BYTES;
+    }
+
+    try {
+      const res = await fetch('/api/state', {
+        method: 'PUT',
+        headers: buildWriteHeaders({ 'Content-Type': 'application/json' }),
+        body,
+        keepalive: useKeepalive,
+      });
+      if (res.status === 409) {
+        const conflictData = (await res.json().catch(() => null)) as BackendStateResponse | null;
+        if (conflictData && typeof conflictData.revision === 'number') {
+          serverRevision = conflictData.revision;
+        }
+        if (conflictData) {
+          stateSyncConflictListener?.(conflictData);
+        }
+        // Only retry non-save settings/customDrops patches if any; older save should not overwrite newer remote save
+        const retryPatch: Record<string, unknown> = {};
+        if ('settings' in payload) retryPatch.settings = payload.settings;
+        if ('customDrops' in payload) retryPatch.customDrops = payload.customDrops;
+        if (Object.keys(retryPatch).length > 0) {
+          pendingPatch = { ...retryPatch, ...pendingPatch };
+          continue;
+        }
+        return;
+      }
+      if (!res.ok) {
+        pendingPatch = { ...payload, ...pendingPatch };
+        return;
+      }
+      const data = (await res.json().catch(() => null)) as { revision?: number } | null;
+      if (data && typeof data.revision === 'number') {
+        serverRevision = data.revision;
+      }
+    } catch {
+      pendingPatch = { ...payload, ...pendingPatch };
+      return;
+    }
+  }
+}
+
 export async function flushStateSync(keepalive = false): Promise<void> {
   if (syncTimer !== null) {
     clearTimeout(syncTimer);
     syncTimer = null;
   }
-  if (!backendEnabled || !isHttpRuntime()) {
+  if (!backendEnabled || !isHttpRuntime() || isReadonlyMode()) {
     pendingPatch = {};
     return;
   }
-  const keys = Object.keys(pendingPatch);
-  if (keys.length === 0) return;
-  const payload = pendingPatch;
-  pendingPatch = {};
-  try {
-    await fetch('/api/state', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      keepalive,
-    });
-  } catch {
-    // localStorage remains intact as local fallback
+  if (keepalive) {
+    await performSingleFlush(true);
+    return;
   }
+  if (!inflightSync) {
+    inflightSync = performSingleFlush(false).finally(() => {
+      inflightSync = null;
+    });
+  }
+  await inflightSync;
 }
 
 export async function clearSaveOnBackend(): Promise<void> {
   delete pendingPatch.save;
-  if (!backendEnabled || !isHttpRuntime()) return;
-  try {
-    await fetch('/api/state', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ save: null }),
-      keepalive: true,
-    });
-  } catch {
-    // ignore
+  if (!backendEnabled || !isHttpRuntime() || isReadonlyMode()) return;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch('/api/state', {
+        method: 'PUT',
+        headers: buildWriteHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          baseRevision: serverRevision,
+          clientId: localClientId,
+          save: null,
+        }),
+        keepalive: true,
+      });
+      if (res.status === 409) {
+        const conflictData = (await res.json().catch(() => null)) as BackendStateResponse | null;
+        if (conflictData && typeof conflictData.revision === 'number') {
+          serverRevision = conflictData.revision;
+          continue;
+        }
+        return;
+      }
+      if (res.ok) {
+        const data = (await res.json().catch(() => null)) as { revision?: number } | null;
+        if (data && typeof data.revision === 'number') {
+          serverRevision = data.revision;
+        }
+      }
+      return;
+    } catch {
+      return;
+    }
   }
 }
 
@@ -102,8 +267,18 @@ export async function fetchBackendState(timeoutMs = 1500): Promise<BackendStateR
       cache: 'no-store',
       signal: controller?.signal,
     });
+    if (res.status >= 500) {
+      return { enabled: true, transientError: true };
+    }
     if (!res.ok) return null;
-    return (await res.json()) as BackendStateResponse;
+    const body = (await res.json()) as BackendStateResponse;
+    const headerTok = res.headers?.get('X-Srelm-Write-Token');
+    if (headerTok) {
+      setWriteToken(headerTok);
+    } else if (typeof body.writeToken === 'string' && body.writeToken) {
+      setWriteToken(body.writeToken);
+    }
+    return body;
   } catch {
     return null;
   } finally {
@@ -148,24 +323,24 @@ export async function fetchBackendDropBlob(id: string): Promise<Blob | null> {
 
 export async function uploadDropImageToBackend(id: string, blob: Blob): Promise<void> {
   if (!backendEnabled || !isHttpRuntime()) return;
-  try {
-    await fetch(`/api/drops/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      headers: blob.type ? { 'Content-Type': blob.type } : undefined,
-      body: blob,
-    });
-  } catch {
-    // ignore
+  const res = await fetch(`/api/drops/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    headers: buildWriteHeaders(blob.type ? { 'Content-Type': blob.type } : undefined),
+    body: blob,
+  });
+  if (!res.ok) {
+    const detail = (await res.text().catch(() => '')).trim();
+    throw new Error(detail || `上传掉落图标失败（HTTP ${res.status}）`);
   }
 }
 
 export async function deleteDropImageFromBackend(id: string): Promise<void> {
   if (!backendEnabled || !isHttpRuntime()) return;
-  try {
-    await fetch(`/api/drops/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    });
-  } catch {
-    // ignore
+  const res = await fetch(`/api/drops/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: buildWriteHeaders(),
+  });
+  if (!res.ok && res.status !== 404) {
+    throw new Error(`删除后端掉落图标失败（HTTP ${res.status}）`);
   }
 }

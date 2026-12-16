@@ -297,6 +297,9 @@ func (t *systemTray) run(ready chan<- error) {
 
 	var msg trayMessage
 	for {
+		if t.stopped.Load() {
+			break
+		}
 		ret, _, _ := trayGetMessage.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
 		if int32(ret) <= 0 {
 			break
@@ -333,13 +336,14 @@ func (t *systemTray) loadIcon() (windows.Handle, bool) {
 			uintptr(unsafe.Pointer(&small)),
 			1,
 		)
-		if count > 0 && small != 0 {
+		validCount := uint32(count) > 0 && uint32(count) != ^uint32(0)
+		if validCount && small != 0 {
 			if large != 0 {
 				_, _, _ = trayDestroyIcon.Call(uintptr(large))
 			}
 			return small, true
 		}
-		if count > 0 && large != 0 {
+		if validCount && large != 0 {
 			return large, true
 		}
 	}
@@ -385,6 +389,10 @@ func (t *systemTray) stop() {
 	}
 	if t.stopped.CompareAndSwap(false, true) {
 		if hwnd := t.hwnd.Load(); hwnd != 0 {
+			if t.menuOpen.Load() {
+				const wmCancelMode = 0x001F
+				_, _, _ = trayPostMessage.Call(hwnd, wmCancelMode, 0, 0)
+			}
 			_, _, _ = trayPostMessage.Call(hwnd, trayWMClose, 0, 0)
 		}
 	}

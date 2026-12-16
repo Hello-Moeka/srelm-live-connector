@@ -24,6 +24,9 @@ func WaitForProcessExit(pid int, timeout time.Duration) error {
 	}
 	defer windows.CloseHandle(handle)
 
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
 	ms := uint32(timeout.Milliseconds())
 	if ms == 0 {
 		ms = 5000

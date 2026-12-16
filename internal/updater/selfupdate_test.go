@@ -143,3 +143,33 @@ func TestApplyStagedBaseAndLaunchSuccessAndRollback(t *testing.T) {
 		t.Fatalf(".old backup should be cleaned, stat err=%v", err)
 	}
 }
+
+func TestStageBaseZipWithExplicitDirectoryEntry(t *testing.T) {
+	appDir := t.TempDir()
+	zipPath := filepath.Join(t.TempDir(), "dir-entry-base.zip")
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	// 标准打包工具会显式写入顶层目录条目
+	if _, err := zw.Create("SrelmB站玩法连接器/"); err != nil {
+		t.Fatal(err)
+	}
+	w, err := zw.Create("SrelmB站玩法连接器/SrelmB站玩法连接器.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write([]byte("EXE-WITH-DIR"))
+	_ = zw.Close()
+	_ = f.Close()
+
+	staged, err := StageBaseZip(zipPath, appDir, "SrelmB站玩法连接器.exe", "1.2.13")
+	if err != nil {
+		t.Fatalf("StageBaseZip with dir entry failed: %v", err)
+	}
+	defer staged.Cleanup()
+	if got, _ := os.ReadFile(staged.ExePath); string(got) != "EXE-WITH-DIR" {
+		t.Fatalf("unexpected staged exe content: %q", string(got))
+	}
+}

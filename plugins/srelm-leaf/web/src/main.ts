@@ -2,10 +2,17 @@ import { createApp } from 'vue';
 import App from './App.vue';
 import './style.css';
 import './styles/herbarium.css';
-import { hydrateFromBackend } from './bridge/hydrate';
-import { flushStateSync } from './bridge/persistence';
+import { applyRemoteSyncState, hydrateFromBackend } from './bridge/hydrate';
+import { flushStateSync, setStateSyncListener } from './bridge/persistence';
 import { loadCustomDropsFromStorage } from './game/customDrops';
-import { loadSaveFromStorage, saveToStorage, syncTutorialDoneFromStorage } from './game/save';
+import {
+  isSaveDirty,
+  isSaveSuppressedOnUnload,
+  loadSaveFromStorage,
+  saveToStorage,
+  startAutoSave,
+  syncTutorialDoneFromStorage,
+} from './game/save';
 import { loadSettingsFromStorage } from './game/settings';
 import { syncUiSettingsFromStorage } from './game/uiBridge';
 
@@ -16,17 +23,21 @@ async function bootstrap() {
   syncUiSettingsFromStorage();
   loadCustomDropsFromStorage();
 
+  setStateSyncListener(applyRemoteSyncState);
   await hydrateFromBackend();
   syncUiSettingsFromStorage();
 
   createApp(App).mount('#app');
+  startAutoSave();
 
   window.addEventListener('beforeunload', () => {
+    if (isSaveSuppressedOnUnload() || !isSaveDirty()) return;
     saveToStorage();
     void flushStateSync(true);
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
+      if (isSaveSuppressedOnUnload() || !isSaveDirty()) return;
       saveToStorage();
       void flushStateSync(true);
     }

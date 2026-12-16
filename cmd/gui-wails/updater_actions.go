@@ -210,7 +210,7 @@ func (a *App) checkUpdatesInternal(manual bool) (UpdateStateView, error) {
 	a.updateMgr.lastError = ""
 	etag := a.updateMgr.prefs.LastManifestETag
 	lastGen := a.updateMgr.prefs.LastGeneratedAt
-	if manual && a.updateMgr.manifest == nil {
+	if a.updateMgr.manifest == nil {
 		etag = ""
 	}
 	a.updateMgr.mu.Unlock()
@@ -301,6 +301,9 @@ func (a *App) UpdatePluginOnline(name string) (Snapshot, error) {
 	if a.updateMgr == nil {
 		return a.snapshot(), fmt.Errorf("更新器尚未初始化")
 	}
+	if a.closing.Load() {
+		return a.snapshot(), fmt.Errorf("应用正在关闭")
+	}
 	a.updateMgr.opMu.Lock()
 	defer a.updateMgr.opMu.Unlock()
 
@@ -371,6 +374,19 @@ func (a *App) UpdatePluginOnline(name string) (Snapshot, error) {
 
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
+	if a.closing.Load() {
+		return a.snapshot(), fmt.Errorf("应用正在关闭")
+	}
+
+	// 持 lifecycleMu 后二次复核本地版本与兼容性，防止下载窗口期发生本地更新/卸载造成 TOCTOU 降级。
+	latestInstalled, err := a.installedPluginManifest(name)
+	if err != nil {
+		return a.snapshot(), fmt.Errorf("提交前复核当前插件失败：%w", err)
+	}
+	if err := validatePluginUpdateVersion(latestInstalled.Version, staged.Manifest.Version); err != nil {
+		return a.snapshot(), err
+	}
+	current = latestInstalled
 
 	wasRunning := a.pluginRunning(name)
 	if wasRunning {
@@ -429,6 +445,9 @@ func (a *App) InstallPluginOnline(name string) (Snapshot, error) {
 	if a.updateMgr == nil {
 		return a.snapshot(), fmt.Errorf("更新器尚未初始化")
 	}
+	if a.closing.Load() {
+		return a.snapshot(), fmt.Errorf("应用正在关闭")
+	}
 	a.updateMgr.opMu.Lock()
 	defer a.updateMgr.opMu.Unlock()
 
@@ -477,12 +496,20 @@ func (a *App) InstallPluginOnline(name string) (Snapshot, error) {
 		Percent: 100,
 	})
 
-	if target, inspectErr := plugin.InspectZipManifest(zipPath); inspectErr == nil {
-		if compatErr := a.validatePluginCompatibilityForBase(target); compatErr != nil {
-			return a.snapshot(), fmt.Errorf("插件安装包校验失败：%w", compatErr)
-		}
+	target, inspectErr := plugin.InspectZipManifest(zipPath)
+	if inspectErr != nil {
+		return a.snapshot(), fmt.Errorf("读取插件安装包清单失败：%w", inspectErr)
+	}
+	if compatErr := a.validatePluginCompatibilityForBase(target); compatErr != nil {
+		return a.snapshot(), fmt.Errorf("插件安装包校验失败：%w", compatErr)
+	}
+	a.lifecycleMu.Lock()
+	if a.closing.Load() {
+		a.lifecycleMu.Unlock()
+		return a.snapshot(), fmt.Errorf("应用正在关闭")
 	}
 	manifest, err := plugin.ImportZip(zipPath, a.pluginsDir())
+	a.lifecycleMu.Unlock()
 	if err != nil {
 		return a.snapshot(), fmt.Errorf("导入插件 %s 失败：%w", name, err)
 	}
@@ -630,15 +657,24 @@ func (a *App) ApplyBaseUpdateAndRestart() error {
 		return fmt.Errorf("保存插件恢复清单失败：%w", err)
 	}
 
-	// 先停止直播连接与插件子进程，释放文件句柄与设备占用。
+	// 进入实际替换阶段前先置 closing，阻止并发直播建连/插件启停，
+	// 并先停止事件分发器与系统托盘，释放单实例锁冲突窗口，最后再拉起新进程。
+	a.closing.Store(true)
 	a.liveLifecycleMu.Lock()
 	a.stopLive()
 	a.liveLifecycleMu.Unlock()
+	a.stopEventDispatcher()
+	a.stopTray()
 	a.stopAllPluginsForUpdateNoLock(runningNames)
 	a.lifecycleMu.Unlock()
 
 	if err := updater.ApplyStagedBaseAndLaunch(a.baseDir, appName+".exe", *staged, os.Getpid(), launchFn); err != nil {
 		_ = updater.RemoveResumeState(resumePath)
+		a.closing.Store(false)
+		a.startEventDispatcher()
+		if trayErr := a.startTray(); trayErr != nil {
+			a.appendLog("恢复系统托盘失败：" + trayErr.Error())
+		}
 		return err
 	}
 
@@ -646,10 +682,7 @@ func (a *App) ApplyBaseUpdateAndRestart() error {
 	a.updateMgr.stagedBase = nil
 	a.updateMgr.mu.Unlock()
 
-	a.closing.Store(true)
 	a.quitting.Store(true)
-	a.stopTray()
-	a.stopEventDispatcher()
 
 	if exitFn != nil {
 		go func() {
@@ -911,6 +944,18 @@ func evaluatePluginCompatibility(rel updater.PluginRelease, baseVersion string) 
 		}
 	}
 	return pluginCompatibility{Compatible: true}
+}
+
+func hasActionableStartupUpdate(view UpdateStateView) bool {
+	if view.Base.UpdateAvailable && !view.Base.Ignored {
+		return true
+	}
+	for _, pl := range view.Plugins {
+		if pl.UpdateAvailable {
+			return true
+		}
+	}
+	return false
 }
 
 func firstNonEmptyString(values ...string) string {

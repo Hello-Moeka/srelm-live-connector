@@ -3,6 +3,9 @@ package server
 import (
 	"compress/gzip"
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +13,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strconv"
@@ -26,6 +30,8 @@ const (
 	eventBufferMax       = 256
 	undeliveredReplayTTL = 2 * time.Minute
 	clientQueueCapacity  = 256
+	maxSSEClients        = 32
+	maxWriteReadDeadline = 15 * time.Second
 )
 
 var gzipWriterPool = sync.Pool{
@@ -83,6 +89,7 @@ type Options struct {
 	EnableDebugEndpoint bool
 	OnClientsChange     func(clients int)
 	OnDebugEvent        func(ev bridge.LeafEvent)
+	OnWarn              func(msg string)
 }
 
 type bufferedEvent struct {
@@ -94,6 +101,7 @@ type bufferedEvent struct {
 
 type Server struct {
 	opts       Options
+	writeToken string
 	httpSrv    *http.Server
 	listener   net.Listener
 	actualPort int
@@ -118,10 +126,19 @@ func New(opts Options) (*Server, error) {
 		staticFS = sub
 	}
 
+	tokenBytes := make([]byte, 16)
+	var writeToken string
+	if _, err := rand.Read(tokenBytes); err == nil {
+		writeToken = hex.EncodeToString(tokenBytes)
+	} else {
+		writeToken = fmt.Sprintf("%032x", time.Now().UnixNano())
+	}
+
 	s := &Server{
-		opts:    opts,
-		now:     time.Now,
-		clients: make(map[chan []byte]struct{}),
+		opts:       opts,
+		writeToken: writeToken,
+		now:        time.Now,
+		clients:    make(map[chan []byte]struct{}),
 	}
 
 	mux := http.NewServeMux()
@@ -142,10 +159,60 @@ func New(opts Options) (*Server, error) {
 	mux.Handle("/", s.staticHandler(staticFS))
 
 	s.httpSrv = &http.Server{
-		Handler:           mux,
+		Handler:           s.localLoopbackSecurityMiddleware(mux),
 		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	return s, nil
+}
+
+func (s *Server) WriteToken() string {
+	return s.writeToken
+}
+
+func isLoopbackHostname(rawHost string) bool {
+	host := strings.TrimSpace(rawHost)
+	if host == "" {
+		return false
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	return host == "127.0.0.1" || strings.EqualFold(host, "localhost") || host == "::1"
+}
+
+func (s *Server) localLoopbackSecurityMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackHostname(r.Host) {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+			parsed, err := url.Parse(origin)
+			if err != nil || !isLoopbackHostname(parsed.Host) {
+				http.Error(w, "forbidden origin", http.StatusForbidden)
+				return
+			}
+		}
+		site := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+		if site == "cross-site" {
+			http.Error(w, "forbidden cross-site request", http.StatusForbidden)
+			return
+		}
+		if r.Method == http.MethodPut || r.Method == http.MethodPost || r.Method == http.MethodDelete {
+			if site != "" && site != "same-origin" {
+				http.Error(w, "forbidden cross-site mutation", http.StatusForbidden)
+				return
+			}
+			tok := r.Header.Get("X-Srelm-Token")
+			if subtle.ConstantTimeCompare([]byte(tok), []byte(s.writeToken)) != 1 {
+				http.Error(w, "forbidden write token", http.StatusForbidden)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) Start() (string, error) {
@@ -270,10 +337,33 @@ func (s *Server) Close(ctx context.Context) error {
 	return s.httpSrv.Shutdown(ctx)
 }
 
+func (s *Server) BroadcastStateSync(clientID string, doc storage.StateDoc) {
+	payload, err := json.Marshal(map[string]any{
+		"clientId":  clientID,
+		"revision":  doc.Revision,
+		"updatedAt": doc.UpdatedAt,
+	})
+	if err != nil {
+		return
+	}
+	frame := []byte(fmt.Sprintf("event: state_sync\ndata: %s\n\n", payload))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	for ch := range s.clients {
+		select {
+		case ch <- frame:
+		default:
+		}
+	}
+}
+
 func (s *Server) subscribeClient(lastSeq uint64, hasLastSeq bool) (chan []byte, [][]byte, bool) {
 	now := s.now()
 	s.mu.Lock()
-	if s.closed {
+	if s.closed || len(s.clients) >= maxSSEClients {
 		s.mu.Unlock()
 		return nil, nil, false
 	}
@@ -394,8 +484,14 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDebugEvent(w http.ResponseWriter, r *http.Request) {
+	ct := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]))
+	if ct != "application/json" {
+		http.Error(w, "content-type must be application/json", http.StatusUnsupportedMediaType)
+		return
+	}
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(maxWriteReadDeadline))
 	var ev bridge.LeafEvent
-	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err := dec.Decode(&ev); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
@@ -425,35 +521,56 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+func stateDocResponse(base map[string]any, doc storage.StateDoc) map[string]any {
+	base["revision"] = doc.Revision
+	if len(doc.Save) > 0 {
+		base["save"] = doc.Save
+	}
+	if len(doc.Settings) > 0 {
+		base["settings"] = doc.Settings
+	}
+	if len(doc.CustomDrops) > 0 {
+		base["customDrops"] = doc.CustomDrops
+	}
+	if doc.UpdatedAt != "" {
+		base["updatedAt"] = doc.UpdatedAt
+	}
+	return base
+}
+
 func (s *Server) handleGetState(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("X-Srelm-Write-Token", s.writeToken)
 	if s.opts.Store == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"enabled":  false,
-			"hasState": false,
+			"enabled":    false,
+			"hasState":   false,
+			"writeToken": s.writeToken,
 		})
 		return
 	}
 	doc, hasState, err := s.opts.Store.LoadState()
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		if s.opts.OnWarn != nil {
+			s.opts.OnWarn("load game-state failed: " + err.Error())
+		}
+		if errors.Is(err, storage.ErrCorruptState) {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"enabled":    true,
+				"hasState":   false,
+				"corrupt":    true,
+				"revision":   0,
+				"writeToken": s.writeToken,
+			})
+			return
+		}
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	resp := map[string]any{
-		"enabled":  true,
-		"hasState": hasState,
-	}
-	if len(doc.Save) > 0 {
-		resp["save"] = doc.Save
-	}
-	if len(doc.Settings) > 0 {
-		resp["settings"] = doc.Settings
-	}
-	if len(doc.CustomDrops) > 0 {
-		resp["customDrops"] = doc.CustomDrops
-	}
-	if doc.UpdatedAt != "" {
-		resp["updatedAt"] = doc.UpdatedAt
-	}
+	resp := stateDocResponse(map[string]any{
+		"enabled":    true,
+		"hasState":   hasState,
+		"writeToken": s.writeToken,
+	}, doc)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -465,8 +582,15 @@ func (s *Server) handlePutState(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, storage.MaxStateBytes+1))
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(maxWriteReadDeadline))
+	r.Body = http.MaxBytesReader(w, r.Body, storage.MaxStateBytes+1)
+	body, err := io.ReadAll(r.Body)
 	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			http.Error(w, storage.ErrStateTooLarge.Error(), http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "failed to read body", http.StatusBadRequest)
 		return
 	}
@@ -481,19 +605,32 @@ func (s *Server) handlePutState(w http.ResponseWriter, r *http.Request) {
 	}
 	doc, err := s.opts.Store.PatchState(patch)
 	if err != nil {
+		var conflict *storage.RevisionConflictError
 		switch {
+		case errors.As(err, &conflict):
+			resp := stateDocResponse(map[string]any{
+				"enabled":   true,
+				"persisted": false,
+				"conflict":  true,
+			}, conflict.Current)
+			writeJSON(w, http.StatusConflict, resp)
 		case errors.Is(err, storage.ErrStateTooLarge):
 			http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
 		case errors.Is(err, storage.ErrInvalidJSON):
 			http.Error(w, err.Error(), http.StatusBadRequest)
 		default:
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			if s.opts.OnWarn != nil {
+				s.opts.OnWarn("save game-state failed: " + err.Error())
+			}
+			http.Error(w, "internal server error", http.StatusInternalServerError)
 		}
 		return
 	}
+	s.BroadcastStateSync(patch.ClientID, doc)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enabled":   true,
 		"persisted": true,
+		"revision":  doc.Revision,
 		"updatedAt": doc.UpdatedAt,
 	})
 }
@@ -508,7 +645,10 @@ func (s *Server) handleListDrops(w http.ResponseWriter, _ *http.Request) {
 	}
 	drops, err := s.opts.Store.ListDrops()
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		if s.opts.OnWarn != nil {
+			s.opts.OnWarn("list drops failed: " + err.Error())
+		}
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 	if drops == nil {
@@ -534,11 +674,15 @@ func (s *Server) handleGetDrop(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, storage.ErrDropNotFound):
 			http.NotFound(w, r)
 		default:
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			if s.opts.OnWarn != nil {
+				s.opts.OnWarn("get drop failed: " + err.Error())
+			}
+			http.Error(w, "internal server error", http.StatusInternalServerError)
 		}
 		return
 	}
 	w.Header().Set("Content-Type", ct)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
@@ -552,9 +696,16 @@ func (s *Server) handlePutDrop(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(maxWriteReadDeadline))
 	id := r.PathValue("id")
-	data, err := io.ReadAll(io.LimitReader(r.Body, storage.MaxDropBytes+1))
+	r.Body = http.MaxBytesReader(w, r.Body, storage.MaxDropBytes+1)
+	data, err := io.ReadAll(r.Body)
 	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			http.Error(w, storage.ErrDropTooLarge.Error(), http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "failed to read body", http.StatusBadRequest)
 		return
 	}
@@ -572,7 +723,10 @@ func (s *Server) handlePutDrop(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, storage.ErrTooManyDrops):
 			http.Error(w, err.Error(), http.StatusConflict)
 		default:
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			if s.opts.OnWarn != nil {
+				s.opts.OnWarn("save drop failed: " + err.Error())
+			}
+			http.Error(w, "internal server error", http.StatusInternalServerError)
 		}
 		return
 	}
@@ -597,7 +751,10 @@ func (s *Server) handleDeleteDrop(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		if s.opts.OnWarn != nil {
+			s.opts.OnWarn("delete drop failed: " + err.Error())
+		}
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -613,6 +770,7 @@ func (s *Server) staticHandler(root fs.FS) http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		clean := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 		if clean == "" || clean == "." {
 			clean = "index.html"

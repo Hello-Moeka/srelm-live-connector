@@ -6,6 +6,7 @@ export interface LeafTextureSpec {
   texture: Texture;
   displaySize: number;
   dropId?: string;
+  presetIndex?: number;
 }
 
 const KIND_VISUALS: Record<
@@ -155,6 +156,8 @@ export class LeafSprite extends Container {
   private state: 'entering' | 'landed' | 'collecting' = 'entering';
   private _kind: LeafKind;
   readonly sprite: Sprite;
+  private readonly _dropId: string | null;
+  private readonly _presetIndex: number;
   private dropTex: Texture | null;
   private baseScale: number;
   private displaySize: number;
@@ -194,6 +197,8 @@ export class LeafSprite extends Container {
   constructor(spec: LeafTextureSpec, kind: LeafKind = 'normal') {
     super();
     this._kind = kind;
+    this._dropId = spec.dropId ?? null;
+    this._presetIndex = spec.dropId ? -1 : (spec.presetIndex ?? 0);
     this.dropTex = spec.dropId ? retainDropTexture(spec.dropId) : null;
     this.sprite = new Sprite(spec.texture);
     this.sprite.anchor.set(0.5);
@@ -208,6 +213,26 @@ export class LeafSprite extends Container {
 
   get kind(): LeafKind {
     return this._kind;
+  }
+
+  get dropId(): string | null {
+    return this._dropId;
+  }
+
+  get presetIndex(): number {
+    return this._presetIndex;
+  }
+
+  get savedX(): number {
+    return this.state === 'entering' ? this.enterTargetX : this.x;
+  }
+
+  get savedY(): number {
+    return this.state === 'entering' ? this.enterTargetY : this.y;
+  }
+
+  get savedRotation(): number {
+    return this.state === 'entering' ? this.finalRotation : this.sprite.rotation;
   }
 
   get stateNow(): 'entering' | 'landed' | 'collecting' {
@@ -345,6 +370,16 @@ export class LeafSprite extends Container {
   land(): void {
     this.state = 'landed';
     this.sprite.scale.set(this.baseScale);
+  }
+
+  placeLanded(x: number, y: number, rotation: number): void {
+    this.x = x;
+    this.y = y;
+    this.finalRotation = rotation;
+    this.theta = rotation;
+    this.omega = 0;
+    this.sprite.rotation = rotation;
+    this.land();
   }
 
   updateIdle(timeAngle: number, dtMs: number): void {

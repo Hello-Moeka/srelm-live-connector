@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { CrossWindowSync, loadPersistedState } from "../engine/syncChannel";
 import {
   buildSurfaceCssVars,
@@ -24,10 +24,15 @@ import { StudioButton } from "./ui/StudioControls";
 export function OverlayWindow() {
   const [state, setState] = useState<GameState>(() => loadPersistedState());
   const [activeRoll, setActiveRoll] = useState<RollAnimationEvent | null>(null);
+  const [animatedPosOverride, setAnimatedPosOverride] = useState<{
+    playerId: string;
+    position: number;
+  } | null>(null);
   const [previewTestBg, setPreviewTestBg] = useState(false);
   const [overlayScale, setOverlayScale] = useState(1);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const playedRollIdsRef = useRef<Set<string>>(new Set());
 
   const params = new URLSearchParams(window.location.search);
   const queryOpacity = params.get("opacity");
@@ -108,6 +113,17 @@ export function OverlayWindow() {
         setState(msg.state);
       } else if (msg.type === "ROLL_TRIGGER") {
         setState(msg.state);
+        const rollId = msg.rollEvent?.rollId;
+        if (rollId && playedRollIdsRef.current.has(rollId)) {
+          return;
+        }
+        if (rollId) {
+          playedRollIdsRef.current.add(rollId);
+          if (playedRollIdsRef.current.size > 128) {
+            const first = playedRollIdsRef.current.values().next().value;
+            if (first) playedRollIdsRef.current.delete(first);
+          }
+        }
         setActiveRoll(msg.rollEvent);
       }
     });
@@ -135,6 +151,11 @@ export function OverlayWindow() {
 
   const fontScaleRatio = Math.min(1.5, Math.max(0.7, state.appearance.fontScale / 100));
   const fontSignature = `${state.appearance.fontPreset}:${state.appearance.customFontName}:${state.appearance.uploadedFontUrl}`;
+
+  const handleAnimationComplete = useCallback(() => {
+    setActiveRoll(null);
+    setAnimatedPosOverride(null);
+  }, []);
 
   return (
     <div
@@ -165,7 +186,8 @@ export function OverlayWindow() {
           activeRoll={activeRoll}
           lastRoll={state.lastRoll}
           interactive={false}
-          onAnimationComplete={() => setActiveRoll(null)}
+          onAnimationStep={setAnimatedPosOverride}
+          onAnimationComplete={handleAnimationComplete}
         />
       </div>
 
@@ -176,6 +198,7 @@ export function OverlayWindow() {
             selectedPlayerId={state.selectedPlayerId}
             tileCount={state.tiles.length}
             mode="overlay"
+            positionOverride={animatedPosOverride}
             strongTextOutline={state.appearance.strongTextOutline}
             overlayScale={overlayScale}
             fontScaleRatio={fontScaleRatio}

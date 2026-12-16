@@ -58,6 +58,17 @@ func (a *App) SaveEventRuleDraft(name string, doc eventrules.Document) (EventRul
 		return EventRuleEditorView{}, fmt.Errorf("插件启动后才能保存事件规则")
 	}
 	dataDir := a.pluginDataDir(name)
+	a.pluginDataMu.Lock()
+	defer a.pluginDataMu.Unlock()
+	if err := ensureSafePluginDataDir(a.dataDir, dataDir, name); err != nil {
+		return EventRuleEditorView{}, err
+	}
+	a.mu.RLock()
+	_, stillInstalled := a.manifests[name]
+	a.mu.RUnlock()
+	if !stillInstalled {
+		return EventRuleEditorView{}, fmt.Errorf("插件 %s 已卸载", name)
+	}
 	if err := saveEventRuleDraft(dataDir, doc); err != nil {
 		return EventRuleEditorView{}, err
 	}
@@ -77,6 +88,18 @@ func (a *App) ApplyEventRules(name string, doc eventrules.Document) (EventRuleEd
 	}
 	dataDir := a.pluginDataDir(name)
 	normalizeEventRuleDocument(&doc)
+
+	a.pluginDataMu.Lock()
+	defer a.pluginDataMu.Unlock()
+	if err := ensureSafePluginDataDir(a.dataDir, dataDir, name); err != nil {
+		return EventRuleEditorView{}, err
+	}
+	a.mu.RLock()
+	_, stillInstalled := a.manifests[name]
+	a.mu.RUnlock()
+	if !stillInstalled {
+		return EventRuleEditorView{}, fmt.Errorf("插件 %s 已卸载", name)
+	}
 	if err := saveEventRuleDraft(dataDir, doc); err != nil {
 		return EventRuleEditorView{}, err
 	}
@@ -92,7 +115,7 @@ func (a *App) ApplyEventRules(name string, doc eventrules.Document) (EventRuleEd
 	if err != nil {
 		return EventRuleEditorView{}, err
 	}
-	previous, readErr := os.ReadFile(path)
+	previous, readErr := fsutil.ReadFileLimited(path, maxEditableFileBytes)
 	hadPrevious := readErr == nil
 	if readErr != nil && !os.IsNotExist(readErr) {
 		return EventRuleEditorView{}, fmt.Errorf("读取当前规则失败：%w", readErr)
@@ -213,7 +236,10 @@ func (a *App) eventRuleEditorView(
 			"现有 rules.json 不是可视化规则格式，已忽略；应用新规则前会保留 rules.json.bak")
 	}
 	draft := applied
-	draftPath := filepath.Join(dataDir, eventRuleDraftFile)
+	draftPath, derr := safePluginFileAt(dataDir, eventRuleDraftFile)
+	if derr != nil {
+		return EventRuleEditorView{}, derr
+	}
 	if loaded, loadErr := loadEventRuleDocument(draftPath); loadErr == nil {
 		draft = loaded
 	} else if !os.IsNotExist(loadErr) {
@@ -256,10 +282,10 @@ func (a *App) requestPluginCommand(
 	if running == nil || running.Crashed() {
 		return nil, fmt.Errorf("插件尚未运行")
 	}
-	requestID := fmt.Sprintf("event-rules:%s:%d", name, time.Now().UnixNano())
+	requestID := fmt.Sprintf("event-rules:%s:%d:%d", name, time.Now().UnixNano(), a.reqSeq.Add(1))
 	channel := make(chan map[string]any, 1)
 	a.pendingMu.Lock()
-	a.pending[requestID] = channel
+	a.pending[requestID] = pendingRequest{pluginName: name, ch: channel}
 	a.pendingMu.Unlock()
 	defer func() {
 		a.pendingMu.Lock()
@@ -296,7 +322,7 @@ func pluginResponseError(response map[string]any) string {
 
 func loadEventRuleDocument(path string) (eventrules.Document, error) {
 	var doc eventrules.Document
-	data, err := os.ReadFile(path)
+	data, err := fsutil.ReadFileLimited(path, maxEditableFileBytes)
 	if err != nil {
 		return doc, err
 	}
@@ -320,8 +346,12 @@ func saveEventRuleDraft(dataDir string, doc eventrules.Document) error {
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		return fmt.Errorf("创建插件数据目录失败：%w", err)
 	}
+	draftPath, err := safePluginFileAt(dataDir, eventRuleDraftFile)
+	if err != nil {
+		return err
+	}
 	if err := fsutil.WriteFileAtomic(
-		filepath.Join(dataDir, eventRuleDraftFile),
+		draftPath,
 		append(data, '\n'),
 		0600,
 	); err != nil {

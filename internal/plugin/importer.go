@@ -8,6 +8,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"lockchain-base/internal/fsutil"
 )
 
 const (
@@ -87,6 +89,12 @@ func ImportZip(zipPath, pluginsDir string) (Manifest, error) {
 
 	m, err := LoadManifest(filepath.Join(tempDir, "plugin.json"))
 	if err != nil {
+		return zero, err
+	}
+	if _, _, err := validateEntryPaths(m); err != nil {
+		return zero, err
+	}
+	if _, err := LoadOnboarding(tempDir); err != nil {
 		return zero, err
 	}
 	dest := filepath.Join(cleanPluginsDir, m.Name)
@@ -258,6 +266,9 @@ func validatePluginsDir(dir string) (string, error) {
 }
 
 func validateZipImport(files []*zip.File) error {
+	if len(files) > maxPluginImportFiles {
+		return fmt.Errorf("插件条目数量超过上限 %d", maxPluginImportFiles)
+	}
 	var fileCount int
 	var totalBytes uint64
 	for _, file := range files {
@@ -277,9 +288,14 @@ func validateZipImport(files []*zip.File) error {
 	return nil
 }
 
-// ImportDir 把文件夹插件拷进 pluginsDir。
+// ImportDir 把文件夹插件先拷贝到同级临时目录校验，再原子重命名进 pluginsDir。
 func ImportDir(srcDir, pluginsDir string) (Manifest, error) {
 	var zero Manifest
+	if isReparse, err := fsutil.IsReparseOrSymlink(srcDir); err != nil {
+		return zero, err
+	} else if isReparse {
+		return zero, fmt.Errorf("插件源目录不允许符号链接或目录联接点：%s", srcDir)
+	}
 	m, err := LoadManifest(filepath.Join(srcDir, "plugin.json"))
 	if err != nil {
 		return zero, err
@@ -288,22 +304,44 @@ func ImportDir(srcDir, pluginsDir string) (Manifest, error) {
 	if err != nil {
 		return zero, err
 	}
+	if err := os.MkdirAll(cleanPluginsDir, 0755); err != nil {
+		return zero, err
+	}
 	dest := filepath.Join(cleanPluginsDir, m.Name)
 	if _, err := os.Stat(dest); err == nil {
 		return zero, fmt.Errorf("插件已存在：%s", m.Name)
 	} else if !os.IsNotExist(err) {
 		return zero, err
 	}
-	if err := copyDir(srcDir, dest); err != nil {
-		_ = os.RemoveAll(dest)
-		return zero, err
-	}
-	copied, err := LoadManifest(filepath.Join(dest, "plugin.json"))
+	tempDir, err := os.MkdirTemp(cleanPluginsDir, ".plugin-import-")
 	if err != nil {
-		_ = os.RemoveAll(dest)
 		return zero, err
 	}
-	return copied, nil
+	defer os.RemoveAll(tempDir)
+	if err := os.RemoveAll(tempDir); err != nil {
+		return zero, err
+	}
+	if err := copyDir(srcDir, tempDir); err != nil {
+		_ = os.RemoveAll(tempDir)
+		return zero, err
+	}
+	staged, err := LoadManifest(filepath.Join(tempDir, "plugin.json"))
+	if err != nil {
+		_ = os.RemoveAll(tempDir)
+		return zero, err
+	}
+	if _, _, err := validateEntryPaths(staged); err != nil {
+		_ = os.RemoveAll(tempDir)
+		return zero, err
+	}
+	if _, err := LoadOnboarding(tempDir); err != nil {
+		_ = os.RemoveAll(tempDir)
+		return zero, err
+	}
+	if err := os.Rename(tempDir, dest); err != nil {
+		return zero, err
+	}
+	return LoadManifest(filepath.Join(dest, "plugin.json"))
 }
 
 func copyDir(src, dst string) error {
@@ -315,8 +353,8 @@ func copyDir(src, dst string) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("插件目录不允许符号链接：%s", current)
+		if fsutil.IsFileInfoReparseOrSymlink(info) {
+			return fmt.Errorf("插件目录不允许符号链接或目录联接点：%s", current)
 		}
 		relative, err := filepath.Rel(src, current)
 		if err != nil {

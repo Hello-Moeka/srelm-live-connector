@@ -47,7 +47,12 @@ function runTx<T>(mode: IDBTransactionMode, op: (store: IDBObjectStore) => IDBRe
 
 export async function putDropImage(id: string, blob: Blob): Promise<void> {
   await runTx('readwrite', (store) => store.put(blob, id));
-  await uploadDropImageToBackend(id, blob);
+  try {
+    await uploadDropImageToBackend(id, blob);
+  } catch (err) {
+    await runTx('readwrite', (store) => store.delete(id)).catch(() => {});
+    throw err;
+  }
 }
 
 export async function deleteDropImage(id: string): Promise<void> {

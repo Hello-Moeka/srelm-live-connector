@@ -4,7 +4,9 @@ package clipboard
 
 import (
 	"fmt"
+	"runtime"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -28,6 +30,9 @@ var (
 )
 
 func WriteText(text string) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	utf16, err := syscall.UTF16FromString(text)
 	if err != nil {
 		return fmt.Errorf("clipboard: utf16 encode: %w", err)
@@ -44,13 +49,16 @@ func WriteText(text string) error {
 	}
 	if len(utf16) > 0 {
 		_, _, _ = rtlMoveMemory.Call(ptr, uintptr(unsafe.Pointer(&utf16[0])), uintptr(byteLen))
+		runtime.KeepAlive(utf16)
 	}
 	_, _, _ = globalUnlock.Call(hMem)
 
-	ok, _, openErr := openClipboard.Call(0)
-	if ok == 0 {
+	if err := openClipboardWithRetry(5, 15*time.Millisecond, func() (bool, error) {
+		ok, _, openErr := openClipboard.Call(0)
+		return ok != 0, openErr
+	}); err != nil {
 		_, _, _ = globalFree.Call(hMem)
-		return fmt.Errorf("clipboard: OpenClipboard: %v", openErr)
+		return err
 	}
 	defer func() { _, _, _ = closeClipboard.Call() }()
 
@@ -63,4 +71,22 @@ func WriteText(text string) error {
 		return fmt.Errorf("clipboard: SetClipboardData: %v", serr)
 	}
 	return nil
+}
+
+func openClipboardWithRetry(attempts int, delay time.Duration, tryOpen func() (bool, error)) error {
+	if attempts < 1 {
+		attempts = 1
+	}
+	var lastErr error
+	for i := 0; i < attempts; i++ {
+		ok, err := tryOpen()
+		if ok {
+			return nil
+		}
+		lastErr = err
+		if i < attempts-1 && delay > 0 {
+			time.Sleep(delay)
+		}
+	}
+	return fmt.Errorf("clipboard: OpenClipboard: %v", lastErr)
 }

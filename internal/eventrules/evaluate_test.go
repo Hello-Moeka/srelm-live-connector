@@ -1,6 +1,7 @@
 package eventrules
 
 import (
+	"encoding/json"
 	"testing"
 
 	"lockchain-base/internal/events"
@@ -176,5 +177,18 @@ func TestEvaluateInteractionSingleType(t *testing.T) {
 	}, 9)
 	if !result.Matched || result.ValueAfter != 10 {
 		t.Fatalf("result = %+v", result)
+	}
+
+	scRule := Rule{
+		ID: "sc", Title: "SC", Enabled: true, Event: EventSuperChat,
+		Match:  Match{MinAmount: 30},
+		Action: Action{Type: ActionAdd, Value: 5},
+	}
+	scRes := EvaluateRule(scRule, events.Event{
+		Kind: EventSuperChat,
+		Data: map[string]any{"text": "加油", "amount": json.Number("30.0")},
+	}, 0)
+	if !scRes.Matched || scRes.ValueAfter != 150 || scRes.Multiplier != 30 {
+		t.Fatalf("json.Number decimal amount failed: %+v", scRes)
 	}
 }

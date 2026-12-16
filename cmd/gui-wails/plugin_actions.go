@@ -5,10 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,9 +22,10 @@ import (
 )
 
 const (
-	maxPluginStateKeys  = 64
-	maxPluginStateBytes = 64 << 10
-	maxPluginLogRunes   = 4000
+	maxPluginStateKeys   = 64
+	maxPluginStateBytes  = 64 << 10
+	maxPluginLogRunes    = 4000
+	maxEditableFileBytes = 2 << 20
 )
 
 func requirePluginDialogSelection(action, item, selection string) error {
@@ -37,6 +36,9 @@ func requirePluginDialogSelection(action, item, selection string) error {
 }
 
 func (a *App) ImportPluginZip() (Snapshot, error) {
+	if a.closing.Load() {
+		return a.snapshot(), fmt.Errorf("应用正在关闭")
+	}
 	path, err := runtime.OpenFileDialog(a.ctxOrBackground(), runtime.OpenDialogOptions{
 		DefaultDirectory: a.pluginsDir(),
 		Title:            "选择插件安装包",
@@ -58,7 +60,13 @@ func (a *App) ImportPluginZip() (Snapshot, error) {
 	if err := a.validatePluginCompatibilityForBase(target); err != nil {
 		return a.snapshot(), fmt.Errorf("导入插件失败：%w", err)
 	}
+	a.lifecycleMu.Lock()
+	if a.closing.Load() {
+		a.lifecycleMu.Unlock()
+		return a.snapshot(), fmt.Errorf("应用正在关闭")
+	}
 	manifest, err := plugin.ImportZip(path, a.pluginsDir())
+	a.lifecycleMu.Unlock()
 	if err != nil {
 		return a.snapshot(), fmt.Errorf("导入插件失败：%w", err)
 	}
@@ -66,6 +74,9 @@ func (a *App) ImportPluginZip() (Snapshot, error) {
 }
 
 func (a *App) ImportPluginFolder() (Snapshot, error) {
+	if a.closing.Load() {
+		return a.snapshot(), fmt.Errorf("应用正在关闭")
+	}
 	path, err := runtime.OpenDirectoryDialog(a.ctxOrBackground(), runtime.OpenDialogOptions{
 		DefaultDirectory: a.pluginsDir(),
 		Title:            "选择插件文件夹",
@@ -83,7 +94,13 @@ func (a *App) ImportPluginFolder() (Snapshot, error) {
 	if err := a.validatePluginCompatibilityForBase(target); err != nil {
 		return a.snapshot(), fmt.Errorf("导入插件失败：%w", err)
 	}
+	a.lifecycleMu.Lock()
+	if a.closing.Load() {
+		a.lifecycleMu.Unlock()
+		return a.snapshot(), fmt.Errorf("应用正在关闭")
+	}
 	manifest, err := plugin.ImportDir(path, a.pluginsDir())
+	a.lifecycleMu.Unlock()
 	if err != nil {
 		return a.snapshot(), fmt.Errorf("导入插件失败：%w", err)
 	}
@@ -132,6 +149,16 @@ func (a *App) UpdatePluginZip(name string) (Snapshot, error) {
 
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
+	recheckedCurrent, err := a.installedPluginManifest(name)
+	if err != nil {
+		return a.snapshot(), fmt.Errorf("读取当前插件失败：%w", err)
+	}
+	if err := validatePluginUpdateVersion(recheckedCurrent.Version, target.Version); err != nil {
+		return a.snapshot(), err
+	}
+	if err := a.validatePluginCompatibilityForBase(target); err != nil {
+		return a.snapshot(), err
+	}
 	a.stopPluginNoLock(name)
 	manifest, err := plugin.ReplaceZipFor(path, a.pluginsDir(), name)
 	if err != nil {
@@ -139,7 +166,7 @@ func (a *App) UpdatePluginZip(name string) (Snapshot, error) {
 		a.emit("app:snapshot", snap)
 		return snap, fmt.Errorf("更新插件失败：%w", err)
 	}
-	return a.finishPluginUpdate(manifest, current.Version, path)
+	return a.finishPluginUpdate(manifest, recheckedCurrent.Version, path)
 }
 
 func (a *App) UpdatePluginFolder(name string) (Snapshot, error) {
@@ -180,6 +207,16 @@ func (a *App) UpdatePluginFolder(name string) (Snapshot, error) {
 
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
+	recheckedCurrent, err := a.installedPluginManifest(name)
+	if err != nil {
+		return a.snapshot(), fmt.Errorf("读取当前插件失败：%w", err)
+	}
+	if err := validatePluginUpdateVersion(recheckedCurrent.Version, target.Version); err != nil {
+		return a.snapshot(), err
+	}
+	if err := a.validatePluginCompatibilityForBase(target); err != nil {
+		return a.snapshot(), err
+	}
 	a.stopPluginNoLock(name)
 	manifest, err := plugin.ReplaceDirFor(path, a.pluginsDir(), name)
 	if err != nil {
@@ -187,7 +224,7 @@ func (a *App) UpdatePluginFolder(name string) (Snapshot, error) {
 		a.emit("app:snapshot", snap)
 		return snap, fmt.Errorf("更新插件失败：%w", err)
 	}
-	return a.finishPluginUpdate(manifest, current.Version, path)
+	return a.finishPluginUpdate(manifest, recheckedCurrent.Version, path)
 }
 
 func (a *App) installedPluginManifest(name string) (plugin.Manifest, error) {
@@ -301,6 +338,9 @@ func validatePluginUpdateVersion(current, target string) error {
 func (a *App) UninstallPlugin(name string) (Snapshot, error) {
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
+	if a.closing.Load() {
+		return a.snapshot(), fmt.Errorf("应用正在关闭")
+	}
 
 	a.mu.RLock()
 	manifest, exists := a.manifests[name]
@@ -309,12 +349,16 @@ func (a *App) UninstallPlugin(name string) (Snapshot, error) {
 		return a.snapshot(), fmt.Errorf("插件 %s 不存在", name)
 	}
 	a.stopPluginNoLock(name)
-	if err := plugin.Uninstall(
+
+	a.pluginDataMu.Lock()
+	uninstallErr := plugin.Uninstall(
 		a.pluginsDir(),
 		a.pluginDataDir(name),
 		manifest,
-	); err != nil {
-		return a.snapshot(), fmt.Errorf("卸载插件失败：%w", err)
+	)
+	a.pluginDataMu.Unlock()
+	if uninstallErr != nil {
+		return a.snapshot(), fmt.Errorf("卸载插件失败：%w", uninstallErr)
 	}
 
 	if err := a.updateAppConfig(func(next *config.Config) error {
@@ -371,6 +415,13 @@ func (a *App) finishPluginImport(manifest plugin.Manifest) (Snapshot, error) {
 func (a *App) SetPluginEnabled(name string, enabled bool) (Snapshot, error) {
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
+
+	a.mu.RLock()
+	_, exists := a.manifests[name]
+	a.mu.RUnlock()
+	if !exists {
+		return a.snapshot(), fmt.Errorf("插件 %s 不存在", name)
+	}
 
 	if err := a.updateAppConfig(func(next *config.Config) error {
 		if next.Enabled == nil {
@@ -583,9 +634,31 @@ func (a *App) stopPluginNoLock(name string) bool {
 	delete(a.states, name)
 	delete(a.pluginInstances, name)
 	a.mu.Unlock()
+	a.failPendingForPlugin(name, "插件已停止")
 	running.Stop()
 	a.appendLog("插件 " + name + " 已停止")
 	return true
+}
+
+func (a *App) failPendingForPlugin(name, reason string) {
+	a.pendingMu.Lock()
+	var targets []pendingRequest
+	for id, req := range a.pending {
+		if req.pluginName == name {
+			targets = append(targets, req)
+			delete(a.pending, id)
+		}
+	}
+	a.pendingMu.Unlock()
+	for _, req := range targets {
+		if req.ch == nil {
+			continue
+		}
+		select {
+		case req.ch <- map[string]any{"error": reason}:
+		default:
+		}
+	}
 }
 
 func (a *App) pluginRunning(name string) bool {
@@ -636,6 +709,7 @@ func (a *App) onPluginExitForInstance(
 	}
 	a.mu.Unlock()
 
+	a.failPendingForPlugin(name, "插件已退出")
 	running.StopDispatch()
 	if running.Crashed() {
 		message := running.CrashError()
@@ -855,6 +929,16 @@ func (a *App) writePluginConfig(manifest plugin.Manifest, dataDir string, values
 	a.pluginDataMu.Lock()
 	defer a.pluginDataMu.Unlock()
 
+	if err := ensureSafePluginDataDir(a.dataDir, dataDir, manifest.Name); err != nil {
+		return err
+	}
+	a.mu.RLock()
+	_, stillInstalled := a.manifests[manifest.Name]
+	a.mu.RUnlock()
+	if !stillInstalled {
+		return fmt.Errorf("插件 %s 不存在或已卸载", manifest.Name)
+	}
+
 	current, err := loadPluginConfigAt(manifest, dataDir)
 	if err != nil {
 		return err
@@ -874,13 +958,20 @@ func (a *App) writePluginConfig(manifest plugin.Manifest, dataDir string, values
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		return fmt.Errorf("配置目录创建失败：%w", err)
 	}
-	if err := fsutil.WriteFileAtomic(filepath.Join(dataDir, "config.json"), append(data, '\n'), 0600); err != nil {
+	cfgTarget, err := safePluginFileAt(dataDir, "config.json")
+	if err != nil {
+		return err
+	}
+	if err := fsutil.WriteFileAtomic(cfgTarget, append(data, '\n'), 0600); err != nil {
 		return fmt.Errorf("配置写入失败：%w", err)
 	}
 	return nil
 }
 
 func (a *App) SavePluginFile(name, relative, content string) (PluginDetail, error) {
+	if int64(len(content)) > maxEditableFileBytes {
+		return PluginDetail{}, fmt.Errorf("文件内容超过大小上限 (%d MB)", maxEditableFileBytes>>20)
+	}
 	a.mu.RLock()
 	manifest, exists := a.manifests[name]
 	running := a.runnings[name]
@@ -906,16 +997,32 @@ func (a *App) SavePluginFile(name, relative, content string) (PluginDetail, erro
 		return PluginDetail{}, fmt.Errorf("%s 不是合法 JSON", declared.Label)
 	}
 	dataDir := a.pluginDataDir(name)
+	a.pluginDataMu.Lock()
+	if err := ensureSafePluginDataDir(a.dataDir, dataDir, name); err != nil {
+		a.pluginDataMu.Unlock()
+		return PluginDetail{}, err
+	}
+	a.mu.RLock()
+	_, stillInstalled := a.manifests[name]
+	a.mu.RUnlock()
+	if !stillInstalled {
+		a.pluginDataMu.Unlock()
+		return PluginDetail{}, fmt.Errorf("插件 %s 已卸载", name)
+	}
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		a.pluginDataMu.Unlock()
 		return PluginDetail{}, fmt.Errorf("插件数据目录创建失败：%w", err)
 	}
 	path, err := safePluginFileAt(dataDir, declared.Path)
 	if err != nil {
+		a.pluginDataMu.Unlock()
 		return PluginDetail{}, err
 	}
 	if err := fsutil.WriteFileAtomic(path, []byte(content), 0600); err != nil {
+		a.pluginDataMu.Unlock()
 		return PluginDetail{}, fmt.Errorf("文件写入失败：%w", err)
 	}
+	a.pluginDataMu.Unlock()
 	a.appendLog("插件 " + name + " 文件已保存：" + declared.Path)
 	if declared.ReloadCommand != "" {
 		if err := running.SendCommand(declared.ReloadCommand); err != nil {
@@ -973,7 +1080,7 @@ func (a *App) runPluginAction(name, actionID string, value *int64) (Snapshot, er
 		if selected.Input.Max != nil && *value > *selected.Input.Max {
 			return a.snapshot(), fmt.Errorf("%s不能大于 %d", selected.Input.Label, *selected.Input.Max)
 		}
-		requestID := fmt.Sprintf("action:%s:%s:%d", name, actionID, time.Now().UnixNano())
+		requestID := fmt.Sprintf("action:%s:%s:%d:%d", name, actionID, time.Now().UnixNano(), a.reqSeq.Add(1))
 		if err := running.SendCommandPayloadWithID(actionID, requestID, map[string]any{"value": *value}); err != nil {
 			return a.snapshot(), fmt.Errorf("发送操作失败：%w", err)
 		}
@@ -1013,10 +1120,10 @@ func (a *App) ScanPluginOptions(name, field string) ([]string, error) {
 		return nil, fmt.Errorf("该配置项不支持自动扫描")
 	}
 
-	requestID := fmt.Sprintf("options:%s:%s:%d", name, field, time.Now().UnixNano())
+	requestID := fmt.Sprintf("options:%s:%s:%d:%d", name, field, time.Now().UnixNano(), a.reqSeq.Add(1))
 	channel := make(chan map[string]any, 1)
 	a.pendingMu.Lock()
-	a.pending[requestID] = channel
+	a.pending[requestID] = pendingRequest{pluginName: name, ch: channel}
 	a.pendingMu.Unlock()
 	defer func() {
 		a.pendingMu.Lock()
@@ -1030,6 +1137,9 @@ func (a *App) ScanPluginOptions(name, field string) ([]string, error) {
 	a.appendLog("插件 " + name + " 正在扫描 " + field)
 	select {
 	case response := <-channel:
+		if errMsg := valueString(response["error"]); errMsg != "" {
+			return nil, fmt.Errorf("%s", errMsg)
+		}
 		options, _ := response["options"].(map[string]any)
 		if options == nil {
 			options = response
@@ -1057,14 +1167,14 @@ func (a *App) ScanPluginOptions(name, field string) ([]string, error) {
 
 func (a *App) deliverPending(messageID string, payload map[string]any) bool {
 	a.pendingMu.Lock()
-	channel := a.pending[messageID]
+	req, exists := a.pending[messageID]
 	delete(a.pending, messageID)
 	a.pendingMu.Unlock()
-	if channel == nil {
+	if !exists || req.ch == nil {
 		return false
 	}
 	select {
-	case channel <- payload:
+	case req.ch <- payload:
 		return true
 	default:
 		return false
@@ -1207,8 +1317,11 @@ func loadPluginConfigAt(manifest plugin.Manifest, dataDir string) (map[string]an
 	if strings.TrimSpace(dataDir) == "" {
 		return values, fmt.Errorf("插件数据目录为空")
 	}
-	path := filepath.Join(dataDir, "config.json")
-	data, err := os.ReadFile(path)
+	path, err := safePluginFileAt(dataDir, "config.json")
+	if err != nil {
+		return values, err
+	}
+	data, err := fsutil.ReadFileLimited(path, maxEditableFileBytes)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return values, nil
@@ -1226,10 +1339,46 @@ func loadPluginConfigAt(manifest plugin.Manifest, dataDir string) (map[string]an
 	return values, nil
 }
 
+// ensureSafePluginDataDir 校验 plugin-data 父目录与目标插件数据目录均非符号链接或
+// Windows NTFS 目录联接点，防止受控插件利用 Junction 诱导底座越界写文件。
+func ensureSafePluginDataDir(baseDir, dataDir, pluginName string) error {
+	if strings.TrimSpace(baseDir) == "" || strings.TrimSpace(dataDir) == "" {
+		return fmt.Errorf("插件数据目录为空")
+	}
+	absBase, err := filepath.Abs(baseDir)
+	if err != nil {
+		return err
+	}
+	absData, err := filepath.Abs(dataDir)
+	if err != nil {
+		return err
+	}
+	parentDir := filepath.Join(absBase, "plugin-data")
+	if filepath.Dir(absData) != parentDir || filepath.Base(absData) != pluginName {
+		return fmt.Errorf("插件数据目录路径不合法")
+	}
+	for _, dirPath := range []string{absBase, parentDir, absData} {
+		isReparse, rerr := fsutil.IsReparseOrSymlink(dirPath)
+		if os.IsNotExist(rerr) {
+			continue
+		}
+		if rerr != nil {
+			return rerr
+		}
+		if isReparse {
+			return fmt.Errorf("拒绝访问符号链接或目录联接点：%s", dirPath)
+		}
+	}
+	return nil
+}
+
 func safePluginFileAt(rootDir, relative string) (string, error) {
 	root, err := filepath.Abs(rootDir)
 	if err != nil {
 		return "", err
+	}
+	if isReparse, rerr := fsutil.IsReparseOrSymlink(root); rerr == nil && isReparse {
+		return "", fmt.Errorf("插件目录不允许符号链接或目录联接点")
 	}
 	target, err := filepath.Abs(filepath.Join(root, filepath.Clean(relative)))
 	if err != nil {
@@ -1241,13 +1390,31 @@ func safePluginFileAt(rootDir, relative string) (string, error) {
 	if err := rejectSymlinkComponents(root, target); err != nil {
 		return "", err
 	}
-	if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return "", fmt.Errorf("不允许编辑符号链接")
+	if isReparse, rerr := fsutil.IsReparseOrSymlink(target); rerr == nil && isReparse {
+		return "", fmt.Errorf("不允许编辑符号链接或目录联接点")
 	}
-	if resolved, err := filepath.EvalSymlinks(target); err == nil {
-		resolvedRoot, rootErr := filepath.EvalSymlinks(root)
-		if rootErr != nil || !pathWithin(resolvedRoot, resolved) {
-			return "", fmt.Errorf("文件解析后越出插件目录")
+	resolvedRoot, rootErr := filepath.EvalSymlinks(root)
+	if rootErr == nil {
+		if resolved, err := filepath.EvalSymlinks(target); err == nil {
+			if !pathWithin(resolvedRoot, resolved) {
+				return "", fmt.Errorf("文件解析后越出插件目录")
+			}
+		} else if os.IsNotExist(err) {
+			// 新建文件尚不存在时，校验其已存在的最近祖先目录不越出 root。
+			probe := filepath.Dir(target)
+			for probe != "" && probe != root {
+				if resolvedDir, derr := filepath.EvalSymlinks(probe); derr == nil {
+					if !pathWithin(resolvedRoot, resolvedDir) {
+						return "", fmt.Errorf("父目录解析后越出插件目录")
+					}
+					break
+				}
+				next := filepath.Dir(probe)
+				if next == probe {
+					break
+				}
+				probe = next
+			}
 		}
 	}
 	return target, nil
@@ -1264,15 +1431,15 @@ func rejectSymlinkComponents(root, target string) error {
 			continue
 		}
 		current = filepath.Join(current, part)
-		info, err := os.Lstat(current)
+		isReparse, err := fsutil.IsReparseOrSymlink(current)
 		if os.IsNotExist(err) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("文件路径包含符号链接，已拒绝写入")
+		if isReparse {
+			return fmt.Errorf("文件路径包含符号链接或目录联接点，已拒绝访问")
 		}
 	}
 	return nil
@@ -1286,7 +1453,7 @@ func readPluginFile(dataDir, relative string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return os.ReadFile(path)
+	return fsutil.ReadFileLimited(path, maxEditableFileBytes)
 }
 
 func pathWithin(root, target string) bool {
@@ -1297,91 +1464,6 @@ func pathWithin(root, target string) bool {
 	return relative != ".." &&
 		!strings.HasPrefix(relative, ".."+string(os.PathSeparator)) &&
 		!filepath.IsAbs(relative)
-}
-
-func validateConfigSchema(schema map[string]any, values map[string]any) error {
-	properties, _ := schema["properties"].(map[string]any)
-	required := stringList(schema["required"])
-	requiredSet := make(map[string]bool, len(required))
-	for _, key := range required {
-		requiredSet[key] = true
-	}
-	for key, raw := range properties {
-		property, _ := raw.(map[string]any)
-		value, exists := values[key]
-		if !exists || value == nil || valueString(value) == "" {
-			if requiredSet[key] {
-				return fmt.Errorf("%s 不能为空", configFieldTitle(key, property))
-			}
-			continue
-		}
-		if err := validateConfigValue(value, property); err != nil {
-			return fmt.Errorf("%s：%w", configFieldTitle(key, property), err)
-		}
-	}
-	return nil
-}
-
-func validateConfigValue(value any, property map[string]any) error {
-	kind := strings.ToLower(valueString(property["type"]))
-	switch kind {
-	case "string":
-		text, ok := value.(string)
-		if !ok {
-			return fmt.Errorf("需要文本")
-		}
-		if minimum, ok := numberConstraint(property, "minLength"); ok && float64(len([]rune(text))) < minimum {
-			return fmt.Errorf("至少需要 %d 个字符", int(minimum))
-		}
-		if maximum, ok := numberConstraint(property, "maxLength"); ok && float64(len([]rune(text))) > maximum {
-			return fmt.Errorf("不能超过 %d 个字符", int(maximum))
-		}
-		if pattern := valueString(property["pattern"]); pattern != "" {
-			matched, err := regexp.MatchString(pattern, text)
-			if err != nil {
-				return fmt.Errorf("字段格式规则无效")
-			}
-			if !matched {
-				return fmt.Errorf("格式不符合要求")
-			}
-		}
-	case "integer", "number":
-		number, ok := numericValue(value)
-		if !ok {
-			return fmt.Errorf("需要数字")
-		}
-		if kind == "integer" && math.Trunc(number) != number {
-			return fmt.Errorf("需要整数")
-		}
-		if minimum, ok := numberConstraint(property, "minimum"); ok && number < minimum {
-			return fmt.Errorf("不能小于 %s", valueString(minimum))
-		}
-		if maximum, ok := numberConstraint(property, "maximum"); ok && number > maximum {
-			return fmt.Errorf("不能大于 %s", valueString(maximum))
-		}
-	case "boolean":
-		if _, ok := value.(bool); !ok {
-			return fmt.Errorf("需要布尔值")
-		}
-	}
-
-	if allowed := stringList(property["enum"]); len(allowed) > 0 {
-		text := valueString(value)
-		for _, item := range allowed {
-			if item == text {
-				return nil
-			}
-		}
-		return fmt.Errorf("必须是以下值之一：%s", strings.Join(allowed, "、"))
-	}
-	return nil
-}
-
-func configFieldTitle(key string, property map[string]any) string {
-	if title := strings.TrimSpace(valueString(property["title"])); title != "" {
-		return title
-	}
-	return key
 }
 
 func valueString(value any) string {

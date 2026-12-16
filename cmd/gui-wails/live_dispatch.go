@@ -65,60 +65,76 @@ func (a *App) dispatchEventToPlugins(event events.Event) ([]string, []pluginDisp
 }
 
 func (a *App) startEventDispatcher() {
-	a.dispatchStart.Do(func() {
-		if a.dispatchQueue == nil {
-			a.dispatchQueue = make(chan events.Event, 256)
-		}
-		if a.dispatchStop == nil {
-			a.dispatchStop = make(chan struct{})
-		}
-		if a.dispatchDone == nil {
-			a.dispatchDone = make(chan struct{})
-		}
-		a.dispatchActive.Store(true)
-		go func() {
-			defer func() {
-				a.dispatchActive.Store(false)
-				close(a.dispatchDone)
-			}()
-			for {
-				select {
-				case event := <-a.dispatchQueue:
-					a.dispatchAndLog(event)
-				case <-a.dispatchStop:
-					return
-				}
-			}
+	a.dispatchMu.Lock()
+	defer a.dispatchMu.Unlock()
+	if a.dispatchActive.Load() {
+		return
+	}
+	if a.dispatchQueue == nil {
+		a.dispatchQueue = make(chan events.Event, 256)
+	}
+	stopCh := make(chan struct{})
+	doneCh := make(chan struct{})
+	queue := a.dispatchQueue
+	a.dispatchStop = stopCh
+	a.dispatchDone = doneCh
+	a.dispatchActive.Store(true)
+	go func() {
+		defer func() {
+			a.dispatchActive.Store(false)
+			close(doneCh)
 		}()
-	})
+		for {
+			select {
+			case event := <-queue:
+				a.dispatchAndLog(event)
+			case <-stopCh:
+				return
+			}
+		}
+	}()
 }
 
 func (a *App) stopEventDispatcher() {
+	a.dispatchMu.Lock()
 	if !a.dispatchActive.Load() {
+		a.dispatchMu.Unlock()
 		return
 	}
-	a.dispatchStopOnce.Do(func() {
-		if a.dispatchStop != nil {
-			close(a.dispatchStop)
+	stopCh := a.dispatchStop
+	doneCh := a.dispatchDone
+	a.dispatchStop = nil
+	a.dispatchDone = nil
+	a.dispatchMu.Unlock()
+
+	if stopCh != nil {
+		close(stopCh)
+	}
+	if doneCh != nil {
+		select {
+		case <-doneCh:
+		case <-time.After(2 * time.Second):
 		}
-		if a.dispatchDone != nil {
-			select {
-			case <-a.dispatchDone:
-			case <-time.After(2 * time.Second):
-			}
-		}
-	})
+	}
 }
 
 func (a *App) enqueueDispatch(event events.Event) {
-	if a.dispatchQueue == nil {
+	a.dispatchMu.Lock()
+	queue := a.dispatchQueue
+	stopCh := a.dispatchStop
+	a.dispatchMu.Unlock()
+
+	if queue == nil {
 		a.dispatchAndLog(event)
 		return
 	}
-	select {
-	case <-a.dispatchStop:
+	if stopCh == nil {
 		return
-	case a.dispatchQueue <- event:
+	}
+	select {
+	case <-stopCh:
+		return
+	case queue <- event:
 	default:
 		a.appendLog("直播事件 " + event.Kind + " 分发队列已满，已丢弃")
 	}

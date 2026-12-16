@@ -30,4 +30,12 @@ func TestParseSemVerAndCompare(t *testing.T) {
 	if err != nil || cmp <= 0 {
 		t.Fatalf("expected 1.2.11 > 1.2.10, got cmp=%d err=%v", cmp, err)
 	}
+	cmp, err = CompareVersionStrings("1.3.0-alpha.1", "1.3.0", false)
+	if err != nil || cmp >= 0 {
+		t.Fatalf("expected 1.3.0-alpha.1 < 1.3.0, got cmp=%d err=%v", cmp, err)
+	}
+	cmp, err = CompareVersionStrings("1.3.0-alpha.2", "1.3.0-alpha.10", false)
+	if err != nil || cmp >= 0 {
+		t.Fatalf("expected 1.3.0-alpha.2 < 1.3.0-alpha.10, got cmp=%d err=%v", cmp, err)
+	}
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"os"
 	"runtime"
 	"sort"
 	"strings"
@@ -51,44 +52,51 @@ const (
 	srcCopy                 = 0x00CC0020
 	wmApp                   = 0x8000
 	wmOverlayRefresh        = wmApp + 1
+	dcBrush                 = 18
 	// winTextBufSize covers long browser/document titles that the old
 	// 256-character buffer truncated, which broke target matching.
 	winTextBufSize = 1024
 )
 
 var (
-	modKernel32     = windows.NewLazySystemDLL("kernel32.dll")
-	modGdi32        = windows.NewLazySystemDLL("gdi32.dll")
-	modDwmapi       = windows.NewLazySystemDLL("dwmapi.dll")
-	procRegisterCls = modUser32.NewProc("RegisterClassExW")
-	procCreateWin   = modUser32.NewProc("CreateWindowExW")
-	procGetModule   = modKernel32.NewProc("GetModuleHandleW")
-	procShowWin     = modUser32.NewProc("ShowWindow")
-	procSetLayered  = modUser32.NewProc("SetLayeredWindowAttributes")
-	procSetPos      = modUser32.NewProc("SetWindowPos")
-	procGetRect     = modUser32.NewProc("GetWindowRect")
-	procGetClient   = modUser32.NewProc("GetClientRect")
-	procBeginPaint  = modUser32.NewProc("BeginPaint")
-	procEndPaint    = modUser32.NewProc("EndPaint")
-	procInvalidate  = modUser32.NewProc("InvalidateRect")
-	procUpdateWin   = modUser32.NewProc("UpdateWindow")
-	procDefProc     = modUser32.NewProc("DefWindowProcW")
-	procPostQuit    = modUser32.NewProc("PostQuitMessage")
-	procGetMetric   = modUser32.NewProc("GetSystemMetrics")
-	procEnumWins    = modUser32.NewProc("EnumWindows")
-	procEnumMonitor = modUser32.NewProc("EnumDisplayMonitors")
-	procMonitorInfo = modUser32.NewProc("GetMonitorInfoW")
-	procGetWinText  = modUser32.NewProc("GetWindowTextW")
-	procGetFgWin    = modUser32.NewProc("GetForegroundWindow")
-	procIsWindow    = modUser32.NewProc("IsWindow")
-	procIsIconic    = modUser32.NewProc("IsIconic")
-	procIsVisible   = modUser32.NewProc("IsWindowVisible")
-	procSetTimer    = modUser32.NewProc("SetTimer")
-	procKillTimer   = modUser32.NewProc("KillTimer")
-	procGetLongPtr  = modUser32.NewProc("GetWindowLongPtrW")
-	procDwmAttr     = modDwmapi.NewProc("DwmGetWindowAttribute")
-	procCreatePen   = modGdi32.NewProc("CreatePen")
-	procCreateBrush = modGdi32.NewProc("CreateSolidBrush")
+	selfPID          = uint32(os.Getpid())
+	parentPID        = uint32(os.Getppid())
+	modKernel32      = windows.NewLazySystemDLL("kernel32.dll")
+	modGdi32         = windows.NewLazySystemDLL("gdi32.dll")
+	modDwmapi        = windows.NewLazySystemDLL("dwmapi.dll")
+	procRegisterCls  = modUser32.NewProc("RegisterClassExW")
+	procCreateWin    = modUser32.NewProc("CreateWindowExW")
+	procGetModule    = modKernel32.NewProc("GetModuleHandleW")
+	procShowWin      = modUser32.NewProc("ShowWindow")
+	procSetLayered   = modUser32.NewProc("SetLayeredWindowAttributes")
+	procSetPos       = modUser32.NewProc("SetWindowPos")
+	procGetRect      = modUser32.NewProc("GetWindowRect")
+	procGetClient    = modUser32.NewProc("GetClientRect")
+	procBeginPaint   = modUser32.NewProc("BeginPaint")
+	procEndPaint     = modUser32.NewProc("EndPaint")
+	procInvalidate   = modUser32.NewProc("InvalidateRect")
+	procUpdateWin    = modUser32.NewProc("UpdateWindow")
+	procDefProc      = modUser32.NewProc("DefWindowProcW")
+	procPostQuit     = modUser32.NewProc("PostQuitMessage")
+	procGetMetric    = modUser32.NewProc("GetSystemMetrics")
+	procEnumWins     = modUser32.NewProc("EnumWindows")
+	procEnumMonitor  = modUser32.NewProc("EnumDisplayMonitors")
+	procMonitorInfo  = modUser32.NewProc("GetMonitorInfoW")
+	procGetWinText   = modUser32.NewProc("GetWindowTextW")
+	procGetFgWin     = modUser32.NewProc("GetForegroundWindow")
+	procIsWindow     = modUser32.NewProc("IsWindow")
+	procIsIconic     = modUser32.NewProc("IsIconic")
+	procIsVisible    = modUser32.NewProc("IsWindowVisible")
+	procGetWinPID    = modUser32.NewProc("GetWindowThreadProcessId")
+	procGetDpiForWin = modUser32.NewProc("GetDpiForWindow")
+	procSetTimer     = modUser32.NewProc("SetTimer")
+	procKillTimer    = modUser32.NewProc("KillTimer")
+	procGetLongPtr   = modUser32.NewProc("GetWindowLongPtrW")
+	procDwmAttr      = modDwmapi.NewProc("DwmGetWindowAttribute")
+	procCreatePen    = modGdi32.NewProc("CreatePen")
+	procCreateBrush  = modGdi32.NewProc("CreateSolidBrush")
+	procGetStockObj  = modGdi32.NewProc("GetStockObject")
+	procSetDCBrush   = modGdi32.NewProc("SetDCBrushColor")
 	procCreateMemDC = modGdi32.NewProc("CreateCompatibleDC")
 	procCreateBmp   = modGdi32.NewProc("CreateCompatibleBitmap")
 	procDeleteDC    = modGdi32.NewProc("DeleteDC")
@@ -273,6 +281,7 @@ type overlayRuntimeState struct {
 	mode               string
 	targetHwnd         uintptr
 	targetTitle        string
+	activeDPI          uint32
 	lastTargetScan     time.Time
 	lastRevision       uint64
 	lastLocked         bool
@@ -304,6 +313,7 @@ type overlayWindowCache struct {
 	oldBitmap uintptr
 	width     int32
 	height    int32
+	dpi       uint32
 }
 
 // overlayWindows and the class/instance handles are touched only by the
@@ -341,18 +351,23 @@ func overlayProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		w := rc.Right - rc.Left
 		h := rc.Bottom - rc.Top
 		count := overlayDisplayedCount()
+		winDPI := readWindowDPI(hwnd)
+		if winDPI < 96 {
+			winDPI = 96
+		}
+		overlayRuntime.activeDPI = winDPI
 		window := overlayWindowForHwnd(hwnd)
 		if window != nil && w > 0 && h > 0 {
 			dirty := overlayPaintRect(&ps, rc)
-			if ensureOverlayWindowCache(window, hdc, w, h) &&
+			if ensureOverlayWindowCache(window, hdc, w, h, winDPI) &&
 				blitOverlayBackground(hdc, &window.cache, dirty) {
-				drawCounterValue(hdc, w, h, int32(count))
+				drawCounterValue(hdc, w, h, count)
 				return 0
 			}
 		}
 
 		fillOverlayRect(hdc, rc, overlayTransparentKey())
-		drawOverlayScene(hdc, w, h, int32(count))
+		drawOverlayScene(hdc, w, h, count)
 		return 0
 	}
 	if msg == wmTimer && wp == overlayTimerID {
@@ -406,11 +421,22 @@ func cleanupOverlayControllerResources(controller uintptr) {
 	overlayDiagnostic.Store("overlay stopped")
 }
 
-func overlayDisplayedCount() int32 {
+func overlayDisplayedCount() int64 {
 	if !overlayRuntime.displayInitialized {
 		return 0
 	}
-	return int32(overlayRuntime.displayCount)
+	return int64(overlayRuntime.displayCount)
+}
+
+func readWindowDPI(hwnd uintptr) uint32 {
+	if hwnd == 0 || procGetDpiForWin.Find() != nil {
+		return 96
+	}
+	dpi, _, _ := procGetDpiForWin.Call(hwnd)
+	if dpi < 96 || dpi > 480 {
+		return 96
+	}
+	return uint32(dpi)
 }
 
 func wakeOverlay() {
@@ -474,6 +500,7 @@ func snapOverlayCount(count int) {
 func stopOverlayForSafety(reason string) {
 	if reason != "" {
 		setOverlayDiag("safety stop: " + reason)
+		protocolLog("warn", "覆盖层安全保护已解除锁定："+reason)
 	}
 	if hookPanic != nil {
 		hookPanic()
@@ -547,12 +574,15 @@ func overlayPaintRect(ps *paintStruct, client rect) rect {
 	return dirty
 }
 
-func ensureOverlayWindowCache(window *overlayWindow, hdc uintptr, width, height int32) bool {
+func ensureOverlayWindowCache(window *overlayWindow, hdc uintptr, width, height int32, dpi uint32) bool {
 	if window == nil || width <= 0 || height <= 0 {
 		return false
 	}
+	if dpi < 96 {
+		dpi = 96
+	}
 	cache := &window.cache
-	if cache.memDC != 0 && cache.bitmap != 0 && cache.width == width && cache.height == height {
+	if cache.memDC != 0 && cache.bitmap != 0 && cache.width == width && cache.height == height && cache.dpi == dpi {
 		return true
 	}
 	destroyOverlayWindowCache(cache)
@@ -577,9 +607,13 @@ func ensureOverlayWindowCache(window *overlayWindow, hdc uintptr, width, height 
 	cache.oldBitmap = oldBitmap
 	cache.width = width
 	cache.height = height
+	cache.dpi = dpi
 
+	prevDPI := overlayRuntime.activeDPI
+	overlayRuntime.activeDPI = dpi
 	fillOverlayRect(memDC, rect{Right: width, Bottom: height}, overlayTransparentKey())
 	drawOverlayStaticScene(memDC, width, height)
+	overlayRuntime.activeDPI = prevDPI
 	return true
 }
 
@@ -619,7 +653,7 @@ func destroyOverlayWindowCache(cache *overlayWindowCache) {
 	*cache = overlayWindowCache{}
 }
 
-func drawOverlayScene(hdc uintptr, width, height, count int32) {
+func drawOverlayScene(hdc uintptr, width, height int32, count int64) {
 	drawOverlayStaticScene(hdc, width, height)
 	drawCounterValue(hdc, width, height, count)
 }
@@ -767,6 +801,15 @@ func fillPolygon(hdc uintptr, points []winPoint, color uint32) {
 	}
 	brush, _, _ := procCreateBrush.Call(uintptr(color))
 	pen, _, _ := procCreatePen.Call(0, 1, uintptr(color))
+	if brush == 0 || pen == 0 {
+		if brush != 0 {
+			_, _, _ = procDeleteObj.Call(brush)
+		}
+		if pen != 0 {
+			_, _, _ = procDeleteObj.Call(pen)
+		}
+		return
+	}
 	oldBrush, _, _ := procSelectObj.Call(hdc, brush)
 	oldPen, _, _ := procSelectObj.Call(hdc, pen)
 	_, _, _ = procPolygon.Call(hdc, uintptr(unsafe.Pointer(&points[0])), uintptr(len(points)))
@@ -900,7 +943,7 @@ func drawCounterPlateStatic(hdc uintptr, width, height int32) {
 	}
 }
 
-func drawCounterValue(hdc uintptr, width, height, count int32) {
+func drawCounterValue(hdc uintptr, width, height int32, count int64) {
 	panel := counterPlateRect(width, height)
 	if panel.Right <= panel.Left || panel.Bottom <= panel.Top {
 		return
@@ -982,16 +1025,31 @@ func drawCounterValue(hdc uintptr, width, height, count int32) {
 }
 
 func counterPlateRect(width, height int32) rect {
+	return counterPlateRectForDPI(width, height, overlayRuntime.activeDPI)
+}
+
+func counterPlateRectForDPI(width, height int32, dpi uint32) rect {
+	if dpi < 96 {
+		dpi = 96
+	}
+	maxCap := int32(500)
+	if dpi > 96 {
+		maxCap = int32(math.Round(500.0 * float64(dpi) / 96.0))
+	}
 	maxWidth := maxInt32(1, width-24)
 	maxHeight := maxInt32(1, height-20)
 	portrait := height > 0 && float64(width)/float64(height) < 0.82
 	var panelWidth int32
 	if portrait {
-		panelWidth = minInt32(minInt32(minInt32(maxInt32(1, width-32), width*60/100), height*32/100), 500)
+		panelWidth = minInt32(minInt32(minInt32(maxInt32(1, width-32), width*60/100), height*32/100), maxCap)
 	} else {
-		panelWidth = minInt32(minInt32(maxInt32(1, width-40), height*50/100), 500)
+		panelWidth = minInt32(minInt32(maxInt32(1, width-40), height*50/100), maxCap)
 	}
-	panelWidth = maxInt32(panelWidth, minInt32(224, maxWidth))
+	minPlate := int32(224)
+	if dpi > 96 {
+		minPlate = int32(math.Round(224.0 * float64(dpi) / 96.0))
+	}
+	panelWidth = maxInt32(panelWidth, minInt32(minPlate, maxWidth))
 	panelWidth = minInt32(panelWidth, maxWidth)
 	panelHeight := int32(float64(panelWidth) * 0.405)
 	panelHeight = minInt32(panelHeight, maxHeight)
@@ -1045,6 +1103,14 @@ func fillChamferGradient(hdc uintptr, rc rect, colorAt func(float64) uint32) {
 		cutY = maxInt32(1, height/4)
 	}
 	denominator := maxInt32(1, height-1)
+	dcBrushHandle := uintptr(0)
+	if procSetDCBrush.Find() == nil {
+		dcBrushHandle, _, _ = procGetStockObj.Call(uintptr(dcBrush))
+	}
+	var oldBrush uintptr
+	if dcBrushHandle != 0 {
+		oldBrush, _, _ = procSelectObj.Call(hdc, dcBrushHandle)
+	}
 	for y := int32(0); y < height; y++ {
 		inset := int32(0)
 		if y < cutY {
@@ -1052,12 +1118,22 @@ func fillChamferGradient(hdc uintptr, rc rect, colorAt func(float64) uint32) {
 		} else if remaining := height - 1 - y; remaining < cutY {
 			inset = int32(float64(cutX) * float64(cutY-remaining) / float64(cutY))
 		}
-		fillOverlayRect(hdc, rect{
+		row := rect{
 			Left:   rc.Left + inset,
 			Top:    rc.Top + y,
 			Right:  rc.Right - inset,
 			Bottom: rc.Top + y + 1,
-		}, colorAt(float64(y)/float64(denominator)))
+		}
+		c := colorAt(float64(y) / float64(denominator))
+		if dcBrushHandle != 0 {
+			_, _, _ = procSetDCBrush.Call(hdc, uintptr(c))
+			_, _, _ = procFillRect.Call(hdc, uintptr(unsafe.Pointer(&row)), dcBrushHandle)
+		} else {
+			fillOverlayRect(hdc, row, c)
+		}
+	}
+	if dcBrushHandle != 0 && oldBrush != 0 {
+		_, _, _ = procSelectObj.Call(hdc, oldBrush)
 	}
 }
 
@@ -1236,11 +1312,23 @@ func fitCounterText(hdc uintptr, text string, panel rect) counterTextLayout {
 		if parts == 1 && panelHeight >= 40 {
 			minimum = 18
 		}
-		for size := high; size >= minimum; size-- {
-			font := getOverlayFont(size, fwBold, "Bahnschrift SemiBold")
+		if high < minimum {
+			continue
+		}
+		lo, hi := minimum, high
+		var best counterTextLayout
+		for lo <= hi {
+			mid := lo + (hi-lo)/2
+			font := getOverlayFont(mid, fwBold, "Bahnschrift SemiBold")
 			if counterLayoutFits(hdc, lines, font, maxWidth, maxHeight, panelHeight) {
-				return counterTextLayout{lines: lines, font: font}
+				best = counterTextLayout{lines: lines, font: font}
+				lo = mid + 1
+			} else {
+				hi = mid - 1
 			}
+		}
+		if best.font != 0 {
+			return best
 		}
 	}
 	return counterTextLayout{}
@@ -1260,6 +1348,15 @@ func fillChamfer(hdc uintptr, rc rect, color uint32) {
 	}
 	brush, _, _ := procCreateBrush.Call(uintptr(color))
 	pen, _, _ := procCreatePen.Call(0, 1, uintptr(color))
+	if brush == 0 || pen == 0 {
+		if brush != 0 {
+			_, _, _ = procDeleteObj.Call(brush)
+		}
+		if pen != 0 {
+			_, _, _ = procDeleteObj.Call(pen)
+		}
+		return
+	}
 	oldBrush, _, _ := procSelectObj.Call(hdc, brush)
 	oldPen, _, _ := procSelectObj.Call(hdc, pen)
 	_, _, _ = procPolygon.Call(hdc, uintptr(unsafe.Pointer(&points[0])), uintptr(len(points)))
@@ -1281,6 +1378,15 @@ func fillOverlayRect(hdc uintptr, rc rect, color uint32) {
 func fillOverlayEllipse(hdc uintptr, x, y, radius int32, color uint32) {
 	brush, _, _ := procCreateBrush.Call(uintptr(color))
 	pen, _, _ := procCreatePen.Call(0, 1, uintptr(color))
+	if brush == 0 || pen == 0 {
+		if brush != 0 {
+			_, _, _ = procDeleteObj.Call(brush)
+		}
+		if pen != 0 {
+			_, _, _ = procDeleteObj.Call(pen)
+		}
+		return
+	}
 	oldBrush, _, _ := procSelectObj.Call(hdc, brush)
 	oldPen, _, _ := procSelectObj.Call(hdc, pen)
 	_, _, _ = procEllipse.Call(hdc, uintptr(x-radius), uintptr(y-radius), uintptr(x+radius), uintptr(y+radius))
@@ -1446,10 +1552,19 @@ func clampInt32(value, minimum, maximum int32) int32 {
 }
 
 func findTargetRect(want string) (rect, uintptr, bool) {
-	if rc, h, ok := scanTarget(want, true); ok {
-		return rc, h, true
+	return scanTarget(want, true)
+}
+
+func isOwnOrParentProcessWindow(hwnd uintptr) bool {
+	if hwnd == 0 {
+		return false
 	}
-	return scanTarget(want, false)
+	var pid uint32
+	_, _, _ = procGetWinPID.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+	if pid == 0 {
+		return false
+	}
+	return pid == selfPID || (parentPID > 1 && pid == parentPID)
 }
 
 func usableTargetRect(hwnd uintptr) (rect, bool) {
@@ -1527,7 +1642,7 @@ func enumFuzzyTargetProc(hwnd, _ uintptr) uintptr {
 
 func enumTargetProc(hwnd uintptr, exact bool) uintptr {
 	defer func() { _ = recover() }()
-	if hwnd == 0 {
+	if hwnd == 0 || isOwnOrParentProcessWindow(hwnd) {
 		return 1
 	}
 	context := targetScanActiveContext
@@ -1641,10 +1756,14 @@ func monitorRects() []rect {
 }
 
 func overlayDirtyRect(width, height int32, full bool) (rect, bool) {
+	return overlayDirtyRectForDPI(width, height, overlayRuntime.activeDPI, full)
+}
+
+func overlayDirtyRectForDPI(width, height int32, dpi uint32, full bool) (rect, bool) {
 	if full {
 		return rect{}, true
 	}
-	panel := counterPlateRect(width, height)
+	panel := counterPlateRectForDPI(width, height, dpi)
 	pad := int32(28)
 	panel.Left = maxInt32(0, panel.Left-pad)
 	panel.Top = maxInt32(0, panel.Top-pad)
@@ -1657,7 +1776,8 @@ func invalidateOverlay(hwnd uintptr, full bool) {
 	var invalidRect uintptr
 	var client rect
 	_, _, _ = procGetClient.Call(hwnd, uintptr(unsafe.Pointer(&client)))
-	dirty, wholeWindow := overlayDirtyRect(client.Right-client.Left, client.Bottom-client.Top, full)
+	dpi := readWindowDPI(hwnd)
+	dirty, wholeWindow := overlayDirtyRectForDPI(client.Right-client.Left, client.Bottom-client.Top, dpi, full)
 	if !wholeWindow {
 		invalidRect = uintptr(unsafe.Pointer(&dirty))
 	}
@@ -2013,7 +2133,7 @@ func listWindows() []winItem {
 
 func enumWindowListItemProc(hwnd, _ uintptr) uintptr {
 	defer func() { _ = recover() }()
-	if hwnd == 0 {
+	if hwnd == 0 || isOwnOrParentProcessWindow(hwnd) {
 		return 1
 	}
 	out := windowListTarget

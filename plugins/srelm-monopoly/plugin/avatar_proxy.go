@@ -1,7 +1,11 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -10,10 +14,12 @@ import (
 )
 
 const (
-	maxProxyAvatarBytes   = 1 << 20
-	maxProxyCacheEntries  = 512
-	proxyAvatarTTL        = 12 * time.Hour
-	proxyAvatarFetchLimit = 6 * time.Second
+	maxProxyAvatarBytes      = 1 << 20
+	maxProxyCacheEntries     = 512
+	maxProxyCacheTotalBytes  = 32 << 20
+	proxyAvatarTTL           = 12 * time.Hour
+	proxyAvatarFetchLimit    = 6 * time.Second
+	maxProxyAvatarRedirects  = 3
 )
 
 type cachedAvatar struct {
@@ -25,14 +31,74 @@ type cachedAvatar struct {
 type avatarProxy struct {
 	client *http.Client
 
-	mu    sync.Mutex
-	cache map[string]cachedAvatar
+	mu         sync.Mutex
+	cache      map[string]cachedAvatar
+	cacheBytes int
+}
+
+func isBlockedAvatarIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	return ip.IsLoopback() ||
+		ip.IsPrivate() ||
+		ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() ||
+		ip.IsUnspecified() ||
+		ip.IsMulticast()
 }
 
 func newAvatarProxy() *avatarProxy {
+	dialer := &net.Dialer{Timeout: proxyAvatarFetchLimit}
+	transport := &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil || len(ips) == 0 {
+				return nil, fmt.Errorf("failed to resolve avatar host %q", host)
+			}
+			for _, ipAddr := range ips {
+				if isBlockedAvatarIP(ipAddr.IP) {
+					return nil, fmt.Errorf("blocked non-public avatar ip for %q", host)
+				}
+			}
+			var lastErr error
+			for _, ipAddr := range ips {
+				conn, derr := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
+				if derr == nil {
+					return conn, nil
+				}
+				lastErr = derr
+			}
+			if lastErr != nil {
+				return nil, lastErr
+			}
+			return nil, errors.New("avatar dial failed")
+		},
+	}
 	return &avatarProxy{
-		client: &http.Client{Timeout: proxyAvatarFetchLimit},
-		cache:  make(map[string]cachedAvatar),
+		client: &http.Client{
+			Timeout:   proxyAvatarFetchLimit,
+			Transport: transport,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) > maxProxyAvatarRedirects {
+					return errors.New("too many avatar redirects")
+				}
+				normalized, ok := isAllowedAvatarURL(req.URL.String())
+				if !ok {
+					return errors.New("forbidden avatar redirect target")
+				}
+				if parsed, err := url.Parse(normalized); err == nil {
+					req.URL = parsed
+				}
+				return nil
+			},
+		},
+		cache: make(map[string]cachedAvatar),
 	}
 }
 
@@ -48,23 +114,30 @@ func isAllowedAvatarURL(raw string) (string, bool) {
 	if err != nil || parsed == nil {
 		return "", false
 	}
+	if parsed.User != nil {
+		return "", false
+	}
 	scheme := strings.ToLower(parsed.Scheme)
 	if scheme != "http" && scheme != "https" {
+		return "", false
+	}
+	port := parsed.Port()
+	if port != "" && !((scheme == "https" && port == "443") || (scheme == "http" && port == "80")) {
 		return "", false
 	}
 	host := strings.ToLower(parsed.Hostname())
 	if host == "" {
 		return "", false
 	}
-	allowed := host == "hdslb.com" ||
-		strings.HasSuffix(host, ".hdslb.com") ||
-		host == "bilibili.com" ||
-		strings.HasSuffix(host, ".bilibili.com")
+	allowed := host == "hdslb.com" || strings.HasSuffix(host, ".hdslb.com")
 	if !allowed {
 		return "", false
 	}
-	if scheme == "http" && (host == "hdslb.com" || strings.HasSuffix(host, ".hdslb.com")) {
+	if scheme == "http" {
 		parsed.Scheme = "https"
+		if parsed.Port() == "80" {
+			parsed.Host = parsed.Hostname()
+		}
 		cleaned = parsed.String()
 	}
 	return cleaned, true
@@ -94,6 +167,7 @@ func (p *avatarProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	entry, hit := p.cache[targetURL]
 	if hit && now.After(entry.expiresAt) {
+		p.cacheBytes -= len(entry.data)
 		delete(p.cache, targetURL)
 		hit = false
 	}
@@ -139,28 +213,39 @@ func (p *avatarProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			expiresAt:   now.Add(proxyAvatarTTL),
 		}
 		p.mu.Lock()
-		if len(p.cache) >= maxProxyCacheEntries {
-			for k, v := range p.cache {
-				if now.After(v.expiresAt) {
-					delete(p.cache, k)
-					break
-				}
-			}
-			if len(p.cache) >= maxProxyCacheEntries {
-				for k := range p.cache {
-					delete(p.cache, k)
-					break
-				}
+		if old, exists := p.cache[targetURL]; exists {
+			p.cacheBytes -= len(old.data)
+			delete(p.cache, targetURL)
+		}
+		for k, v := range p.cache {
+			if now.After(v.expiresAt) {
+				p.cacheBytes -= len(v.data)
+				delete(p.cache, k)
 			}
 		}
+		for len(p.cache) >= maxProxyCacheEntries || (len(p.cache) > 0 && p.cacheBytes+len(entry.data) > maxProxyCacheTotalBytes) {
+			var oldestKey string
+			var oldestTime time.Time
+			for k, v := range p.cache {
+				if oldestKey == "" || v.expiresAt.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = v.expiresAt
+				}
+			}
+			if oldestKey == "" {
+				break
+			}
+			p.cacheBytes -= len(p.cache[oldestKey].data)
+			delete(p.cache, oldestKey)
+		}
 		p.cache[targetURL] = entry
+		p.cacheBytes += len(entry.data)
 		p.mu.Unlock()
 	}
 
 	w.Header().Set("Content-Type", entry.contentType)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	if r.Method == http.MethodHead {
 		return
 	}

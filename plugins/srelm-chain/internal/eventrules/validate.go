@@ -137,8 +137,29 @@ func rulesCanOverlap(a, b Rule) bool {
 	case EventSuperChat:
 		return true
 	case EventDanmu:
-		return strings.EqualFold(a.Match.Text, b.Match.Text) ||
-			(a.Match.TextMode == TextContains && b.Match.TextMode == TextContains)
+		modeA := a.Match.TextMode
+		if modeA == "" {
+			modeA = TextContains
+		}
+		modeB := b.Match.TextMode
+		if modeB == "" {
+			modeB = TextContains
+		}
+		textA := strings.ToLower(strings.TrimSpace(a.Match.Text))
+		textB := strings.ToLower(strings.TrimSpace(b.Match.Text))
+		if textA == textB {
+			return true
+		}
+		if modeA == TextContains && modeB == TextContains {
+			return true
+		}
+		if modeA == TextExact && modeB == TextContains && textB != "" && strings.Contains(textA, textB) {
+			return true
+		}
+		if modeB == TextExact && modeA == TextContains && textA != "" && strings.Contains(textB, textA) {
+			return true
+		}
+		return false
 	default:
 		return false
 	}

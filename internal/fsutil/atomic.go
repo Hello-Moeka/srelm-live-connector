@@ -2,8 +2,11 @@ package fsutil
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"time"
 )
 
 // WriteFileAtomic writes a complete replacement in the same directory and
@@ -39,9 +42,58 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 		_ = os.Remove(tempPath)
 		return err
 	}
-	if err := os.Rename(tempPath, path); err != nil {
+	if err := renameWithRetry(tempPath, path); err != nil {
 		_ = os.Remove(tempPath)
 		return fmt.Errorf("替换 %s 失败：%w", filepath.Base(path), err)
 	}
 	return nil
+}
+
+// renameWithRetry retries os.Rename briefly on Windows where Defender or search
+// indexers may hold a transient handle on the replaced destination file.
+func renameWithRetry(src, dst string) error {
+	var err error
+	attempts := 1
+	if runtime.GOOS == "windows" {
+		attempts = 5
+	}
+	for i := 0; i < attempts; i++ {
+		err = os.Rename(src, dst)
+		if err == nil {
+			return nil
+		}
+		if i+1 < attempts {
+			time.Sleep(time.Duration(i+1) * 15 * time.Millisecond)
+		}
+	}
+	return err
+}
+
+// ReadFileLimited reads up to maxBytes from path, rejecting files that exceed
+// maxBytes before or during reading.
+func ReadFileLimited(path string, maxBytes int64) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if maxBytes > 0 && info.Size() > maxBytes {
+		return nil, fmt.Errorf("文件 %s 大小超过上限 (%d bytes)", filepath.Base(path), maxBytes)
+	}
+	if maxBytes <= 0 {
+		return io.ReadAll(file)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("文件 %s 大小超过上限 (%d bytes)", filepath.Base(path), maxBytes)
+	}
+	return data, nil
 }

@@ -2,13 +2,19 @@ package storage
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -16,25 +22,42 @@ import (
 )
 
 const (
-	StateFileName = "game-state.json"
-	DropsDirName  = "drops"
-	MaxStateBytes = 2 << 20
-	MaxDropBytes  = 5 << 20
-	MaxDropsCount = 64
+	StateFileName    = "game-state.json"
+	DropsDirName     = "drops"
+	MaxStateBytes    = 2 << 20
+	MaxDropBytes     = 5 << 20
+	MaxDropsCount    = 64
+	MaxDropDimension = 4096
+	MaxDropPixels    = 16 << 20
 )
 
 var (
-	validDropIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	ErrInvalidDropID   = errors.New("storage: invalid drop id")
-	ErrDropNotFound    = errors.New("storage: drop not found")
-	ErrDropTooLarge    = errors.New("storage: drop image exceeds 5 MiB limit")
-	ErrTooManyDrops    = errors.New("storage: drop count exceeds limit")
-	ErrInvalidImage    = errors.New("storage: data is not a supported image")
-	ErrStateTooLarge   = errors.New("storage: state exceeds 2 MiB limit")
-	ErrInvalidJSON     = errors.New("storage: invalid json payload")
+	validDropIDPattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	ErrInvalidDropID    = errors.New("storage: invalid drop id")
+	ErrDropNotFound     = errors.New("storage: drop not found")
+	ErrDropTooLarge     = errors.New("storage: drop image exceeds 5 MiB limit")
+	ErrTooManyDrops     = errors.New("storage: drop count exceeds limit")
+	ErrInvalidImage     = errors.New("storage: data is not a supported image")
+	ErrStateTooLarge    = errors.New("storage: state exceeds 2 MiB limit")
+	ErrInvalidJSON      = errors.New("storage: invalid json payload")
+	ErrRevisionConflict = errors.New("storage: revision conflict")
+	ErrCorruptState     = errors.New("storage: state file corrupt")
 )
 
+type RevisionConflictError struct {
+	Current StateDoc
+}
+
+func (e *RevisionConflictError) Error() string {
+	return ErrRevisionConflict.Error()
+}
+
+func (e *RevisionConflictError) Unwrap() error {
+	return ErrRevisionConflict
+}
+
 type StateDoc struct {
+	Revision    int64           `json:"revision,omitempty"`
 	Save        json.RawMessage `json:"save,omitempty"`
 	Settings    json.RawMessage `json:"settings,omitempty"`
 	CustomDrops json.RawMessage `json:"customDrops,omitempty"`
@@ -42,7 +65,7 @@ type StateDoc struct {
 }
 
 func (d StateDoc) HasAny() bool {
-	return len(d.Save) > 0 || len(d.Settings) > 0 || len(d.CustomDrops) > 0
+	return d.Revision > 0 || len(d.Save) > 0 || len(d.Settings) > 0 || len(d.CustomDrops) > 0
 }
 
 type RawPatchField struct {
@@ -65,9 +88,11 @@ func (f *RawPatchField) UnmarshalJSON(data []byte) error {
 }
 
 type StatePatch struct {
-	Save        RawPatchField `json:"save"`
-	Settings    RawPatchField `json:"settings"`
-	CustomDrops RawPatchField `json:"customDrops"`
+	BaseRevision *int64        `json:"baseRevision,omitempty"`
+	ClientID     string        `json:"clientId,omitempty"`
+	Save         RawPatchField `json:"save"`
+	Settings     RawPatchField `json:"settings"`
+	CustomDrops  RawPatchField `json:"customDrops"`
 }
 
 type DropMeta struct {
@@ -125,7 +150,9 @@ func (s *Store) loadStateLocked() (StateDoc, bool, error) {
 	}
 	var doc StateDoc
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return StateDoc{}, false, fmt.Errorf("storage: decode state: %w", err)
+		backup := fmt.Sprintf("%s.corrupt-%d.bak", path, time.Now().UnixNano())
+		_ = renameWithRetry(path, backup)
+		return StateDoc{}, false, fmt.Errorf("%w: %v", ErrCorruptState, err)
 	}
 	if bytes.Equal(bytes.TrimSpace(doc.Save), []byte("null")) {
 		doc.Save = nil
@@ -145,7 +172,14 @@ func (s *Store) PatchState(patch StatePatch) (StateDoc, error) {
 
 	current, _, err := s.loadStateLocked()
 	if err != nil {
+		if !errors.Is(err, ErrCorruptState) {
+			return StateDoc{}, err
+		}
 		current = StateDoc{}
+	}
+
+	if patch.BaseRevision != nil && *patch.BaseRevision != current.Revision {
+		return StateDoc{}, &RevisionConflictError{Current: current}
 	}
 
 	if patch.Save.Set {
@@ -166,6 +200,7 @@ func (s *Store) PatchState(patch StatePatch) (StateDoc, error) {
 		}
 		current.CustomDrops = patch.CustomDrops.Raw
 	}
+	current.Revision++
 	current.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 
 	encoded, err := json.Marshal(current)
@@ -231,6 +266,9 @@ func (s *Store) PutDrop(id, contentType string, data []byte) (DropMeta, error) {
 	resolvedCT, ok := detectImageContentType(contentType, data)
 	if !ok {
 		return DropMeta{}, ErrInvalidImage
+	}
+	if err := validateImageDimensions(resolvedCT, data); err != nil {
+		return DropMeta{}, err
 	}
 
 	s.mu.Lock()
@@ -390,12 +428,179 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		_ = tmp.Close()
 		return fmt.Errorf("storage: chmod temp %s: %w", base, err)
 	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("storage: sync temp %s: %w", base, err)
+	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("storage: close temp %s: %w", base, err)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := renameWithRetry(tmpName, path); err != nil {
 		return fmt.Errorf("storage: rename %s: %w", base, err)
 	}
 	cleanup = false
 	return nil
+}
+
+func renameWithRetry(oldPath, newPath string) error {
+	const attempts = 5
+	var lastErr error
+	for i := 0; i < attempts; i++ {
+		err := os.Rename(oldPath, newPath)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if runtime.GOOS != "windows" || i == attempts-1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	return lastErr
+}
+
+func validateImageDimensions(contentType string, data []byte) error {
+	var w, h int
+	switch contentType {
+	case "image/png", "image/jpeg", "image/gif":
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil {
+			return ErrInvalidImage
+		}
+		w, h = cfg.Width, cfg.Height
+	case "image/webp":
+		var ok bool
+		w, h, ok = decodeWebPBounds(data)
+		if !ok {
+			return ErrInvalidImage
+		}
+	case "image/bmp":
+		if len(data) < 26 || data[0] != 'B' || data[1] != 'M' {
+			return ErrInvalidImage
+		}
+		w = int(int32(binary.LittleEndian.Uint32(data[18:22])))
+		h = int(int32(binary.LittleEndian.Uint32(data[22:26])))
+		if h < 0 {
+			h = -h
+		}
+	case "image/avif":
+		var ok bool
+		w, h, ok = decodeAVIFBounds(data)
+		if !ok {
+			return ErrInvalidImage
+		}
+	default:
+		return nil
+	}
+	if w <= 0 || h <= 0 || w > MaxDropDimension || h > MaxDropDimension || int64(w)*int64(h) > MaxDropPixels {
+		return ErrInvalidImage
+	}
+	return nil
+}
+
+func decodeAVIFBounds(data []byte) (int, int, bool) {
+	return scanBMFFIspe(data, 0)
+}
+
+func scanBMFFIspe(data []byte, depth int) (int, int, bool) {
+	if depth > 6 {
+		return 0, 0, false
+	}
+	bestW, bestH := 0, 0
+	found := false
+	for off := 0; off+8 <= len(data); {
+		size32 := binary.BigEndian.Uint32(data[off : off+4])
+		boxType := string(data[off+4 : off+8])
+		hdrLen := 8
+		var boxSize int
+		if size32 == 0 {
+			boxSize = len(data) - off
+		} else if size32 == 1 {
+			if off+16 > len(data) {
+				break
+			}
+			hdrLen = 16
+			size64 := binary.BigEndian.Uint64(data[off+8 : off+16])
+			if size64 < 16 || size64 > uint64(len(data)-off) {
+				break
+			}
+			boxSize = int(size64)
+		} else {
+			boxSize = int(size32)
+		}
+		if boxSize < hdrLen || off+boxSize > len(data) {
+			break
+		}
+		payload := data[off+hdrLen : off+boxSize]
+		switch boxType {
+		case "ispe":
+			// FullBox: 4 bytes version/flags + uint32 width + uint32 height
+			if len(payload) >= 12 {
+				w := int(binary.BigEndian.Uint32(payload[4:8]))
+				h := int(binary.BigEndian.Uint32(payload[8:12]))
+				if w > bestW {
+					bestW = w
+				}
+				if h > bestH {
+					bestH = h
+				}
+				found = true
+			}
+		case "meta":
+			if len(payload) > 4 {
+				if w, h, ok := scanBMFFIspe(payload[4:], depth+1); ok {
+					if w > bestW {
+						bestW = w
+					}
+					if h > bestH {
+						bestH = h
+					}
+					found = true
+				}
+			}
+		case "iprp", "ipco":
+			if w, h, ok := scanBMFFIspe(payload, depth+1); ok {
+				if w > bestW {
+					bestW = w
+				}
+				if h > bestH {
+					bestH = h
+				}
+				found = true
+			}
+		}
+		off += boxSize
+	}
+	return bestW, bestH, found && bestW > 0 && bestH > 0
+}
+
+func decodeWebPBounds(data []byte) (int, int, bool) {
+	if !isWebP(data) || len(data) < 30 {
+		return 0, 0, false
+	}
+	chunk := string(data[12:16])
+	switch chunk {
+	case "VP8X":
+		w := 1 + int(data[24]) + (int(data[25]) << 8) + (int(data[26]) << 16)
+		h := 1 + int(data[27]) + (int(data[28]) << 8) + (int(data[29]) << 16)
+		return w, h, true
+	case "VP8L":
+		if data[20] != 0x2F || len(data) < 25 {
+			return 0, 0, false
+		}
+		b0, b1, b2, b3 := uint32(data[21]), uint32(data[22]), uint32(data[23]), uint32(data[24])
+		bits := b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+		w := int(bits&0x3FFF) + 1
+		h := int((bits>>14)&0x3FFF) + 1
+		return w, h, true
+	case "VP8 ":
+		if len(data) < 30 || data[23] != 0x9D || data[24] != 0x01 || data[25] != 0x2A {
+			return 0, 0, false
+		}
+		w := int(binary.LittleEndian.Uint16(data[26:28]) & 0x3FFF)
+		h := int(binary.LittleEndian.Uint16(data[28:30]) & 0x3FFF)
+		return w, h, true
+	default:
+		return 0, 0, false
+	}
 }

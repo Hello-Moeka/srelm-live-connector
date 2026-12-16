@@ -2,14 +2,27 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func newLocalRequest(method, target string, body io.Reader) *http.Request {
+	req := httptest.NewRequest(method, "http://127.0.0.1:17890"+target, body)
+	if (method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch || method == http.MethodDelete) &&
+		!strings.HasPrefix(target, "/api/font") {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return req
+}
 
 func TestStateStoreGiftRuleAndFaceProxy(t *testing.T) {
 	dir := t.TempDir()
@@ -195,7 +208,7 @@ func TestFreshDirInitializesSplitFilesAndReadyState(t *testing.T) {
 		t.Fatalf("session schema/rev = %d/%d, want 1/1", sess.SchemaVersion, sess.Revision)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/api/state", nil)
+	req := newLocalRequest(http.MethodGet, "/api/state", nil)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -380,7 +393,7 @@ func TestConfigUpdateDoesNotOverwriteConcurrentGiftAndOptimisticLockRejectsStale
 	}
 	rawCfg, _ := json.Marshal(initCfg)
 	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/config", bytes.NewReader(rawCfg)))
+	srv.Handler().ServeHTTP(rec, newLocalRequest(http.MethodPost, "/api/config", bytes.NewReader(rawCfg)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST /api/config status = %d body=%s", rec.Code, rec.Body.String())
 	}
@@ -421,7 +434,7 @@ func TestConfigUpdateDoesNotOverwriteConcurrentGiftAndOptimisticLockRejectsStale
 	}
 	rawShrink, _ := json.Marshal(shrinkCfg)
 	recShrink := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(recShrink, httptest.NewRequest(http.MethodPost, "/api/config", bytes.NewReader(rawShrink)))
+	srv.Handler().ServeHTTP(recShrink, newLocalRequest(http.MethodPost, "/api/config", bytes.NewReader(rawShrink)))
 	if recShrink.Code != http.StatusOK {
 		t.Fatalf("POST /api/config shrink status = %d body=%s", recShrink.Code, recShrink.Body.String())
 	}
@@ -446,7 +459,7 @@ func TestConfigUpdateDoesNotOverwriteConcurrentGiftAndOptimisticLockRejectsStale
 		},
 	})
 	recSessConflict := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(recSessConflict, httptest.NewRequest(http.MethodPost, "/api/session", bytes.NewReader(staleSessBody)))
+	srv.Handler().ServeHTTP(recSessConflict, newLocalRequest(http.MethodPost, "/api/session", bytes.NewReader(staleSessBody)))
 	if recSessConflict.Code != http.StatusConflict {
 		t.Fatalf("stale /api/session status = %d, want 409", recSessConflict.Code)
 	}
@@ -461,7 +474,7 @@ func TestConfigUpdateDoesNotOverwriteConcurrentGiftAndOptimisticLockRejectsStale
 		"rollEvent": map[string]any{"rollId": "r1"},
 	})
 	recRollConflict := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(recRollConflict, httptest.NewRequest(http.MethodPost, "/api/roll", bytes.NewReader(staleRollBody)))
+	srv.Handler().ServeHTTP(recRollConflict, newLocalRequest(http.MethodPost, "/api/roll", bytes.NewReader(staleRollBody)))
 	if recRollConflict.Code != http.StatusConflict {
 		t.Fatalf("stale /api/roll status = %d, want 409", recRollConflict.Code)
 	}
@@ -482,7 +495,7 @@ func TestConfigUpdateDoesNotOverwriteConcurrentGiftAndOptimisticLockRejectsStale
 		"rollEvent": map[string]any{"rollId": "r2"},
 	})
 	recRollOK := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(recRollOK, httptest.NewRequest(http.MethodPost, "/api/roll", bytes.NewReader(validRollBody)))
+	srv.Handler().ServeHTTP(recRollOK, newLocalRequest(http.MethodPost, "/api/roll", bytes.NewReader(validRollBody)))
 	if recRollOK.Code != http.StatusOK {
 		t.Fatalf("valid /api/roll status = %d body=%s", recRollOK.Code, recRollOK.Body.String())
 	}
@@ -516,14 +529,14 @@ func TestFontUploadUsesAtomicWriteAndServesBytes(t *testing.T) {
 	srv := newMonopolyServer(dir, store, nil)
 
 	fontBytes := []byte("FAKE-TTF-FONT-BINARY")
-	req := httptest.NewRequest(http.MethodPost, "/api/font?name=myfont.woff2", bytes.NewReader(fontBytes))
+	req := newLocalRequest(http.MethodPost, "/api/font?name=myfont.woff2", bytes.NewReader(fontBytes))
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST /api/font status = %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	getReq := httptest.NewRequest(http.MethodGet, "/api/font", nil)
+	getReq := newLocalRequest(http.MethodGet, "/api/font", nil)
 	getRec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(getRec, getReq)
 	if getRec.Code != http.StatusOK {
@@ -538,5 +551,212 @@ func TestFontUploadUsesAtomicWriteAndServesBytes(t *testing.T) {
 	temps, _ := filepath.Glob(filepath.Join(dir, ".*tmp-*"))
 	if len(temps) != 0 {
 		t.Fatalf("unexpected temp files left: %v", temps)
+	}
+}
+
+func TestLocalSecurityMiddlewareAndUploadedFontSanitization(t *testing.T) {
+	dir := t.TempDir()
+	store := newStateStore(dir)
+	srv := newMonopolyServer(dir, store, nil)
+	h := srv.Handler()
+
+	// 1. CORS wildcard must not be returned
+	getRec := httptest.NewRecorder()
+	h.ServeHTTP(getRec, newLocalRequest(http.MethodGet, "/api/state", nil))
+	if got := getRec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("unexpected Access-Control-Allow-Origin = %q", got)
+	}
+
+	// 2. Non-loopback Host rejected
+	badHostReq := httptest.NewRequest(http.MethodGet, "http://evil.example.com/api/state", nil)
+	badHostRec := httptest.NewRecorder()
+	h.ServeHTTP(badHostRec, badHostReq)
+	if badHostRec.Code != http.StatusForbidden {
+		t.Fatalf("bad host status = %d, want 403", badHostRec.Code)
+	}
+
+	// 3. Cross-origin / cross-site headers rejected
+	badOriginReq := newLocalRequest(http.MethodPost, "/api/config", strings.NewReader(`{}`))
+	badOriginReq.Header.Set("Origin", "https://evil.example.com")
+	badOriginRec := httptest.NewRecorder()
+	h.ServeHTTP(badOriginRec, badOriginReq)
+	if badOriginRec.Code != http.StatusForbidden {
+		t.Fatalf("bad origin status = %d, want 403", badOriginRec.Code)
+	}
+
+	crossSiteReq := newLocalRequest(http.MethodGet, "/api/system-fonts", nil)
+	crossSiteReq.Header.Set("Sec-Fetch-Site", "cross-site")
+	crossSiteRec := httptest.NewRecorder()
+	h.ServeHTTP(crossSiteRec, crossSiteReq)
+	if crossSiteRec.Code != http.StatusForbidden {
+		t.Fatalf("cross-site status = %d, want 403", crossSiteRec.Code)
+	}
+
+	// 4. text/plain POST rejected with 415
+	plainReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:17890/api/state", strings.NewReader(`{}`))
+	plainReq.Header.Set("Content-Type", "text/plain")
+	plainRec := httptest.NewRecorder()
+	h.ServeHTTP(plainRec, plainReq)
+	if plainRec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("text/plain POST status = %d, want 415", plainRec.Code)
+	}
+
+	// 5. CSS injection via uploadedFontUrl is stripped
+	app := defaultAppearance()
+	app["uploadedFontUrl"] = `x"); } body { background: url(https://evil.test); }`
+	saved, err := store.UpdateConfig(MonopolyConfig{Appearance: app}, 1)
+	if err != nil {
+		t.Fatalf("UpdateConfig failed: %v", err)
+	}
+	if got, _ := saved.Appearance["uploadedFontUrl"].(string); got != "" {
+		t.Fatalf("malicious uploadedFontUrl = %q, want empty", got)
+	}
+	app["uploadedFontUrl"] = "/api/font?v=1734320000"
+	savedValid, err := store.UpdateConfig(MonopolyConfig{Appearance: app}, saved.ConfigRevision)
+	if err != nil {
+		t.Fatalf("UpdateConfig valid font failed: %v", err)
+	}
+	if got, _ := savedValid.Appearance["uploadedFontUrl"].(string); got != "/api/font?v=1734320000" {
+		t.Fatalf("valid uploadedFontUrl = %q, want /api/font?v=1734320000", got)
+	}
+}
+
+func TestZeroBaseRevisionDoesNotBypassOptimisticLock(t *testing.T) {
+	dir := t.TempDir()
+	store := newStateStore(dir)
+	srv := newMonopolyServer(dir, store, nil)
+
+	// Zero baseConfigRevision on UpdateConfig should return ErrRevisionConflict
+	if _, err := store.UpdateConfig(MonopolyConfig{}, 0); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("UpdateConfig(baseRev=0) err = %v, want ErrRevisionConflict", err)
+	}
+	// Zero baseSessionRevision on UpdateSession should return ErrRevisionConflict
+	if _, err := store.UpdateSession(MonopolySession{}, 0); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("UpdateSession(baseRev=0) err = %v, want ErrRevisionConflict", err)
+	}
+	// POST /api/state without force=true and with base revisions = 0 must return 409 Conflict
+	body, _ := json.Marshal(map[string]any{
+		"senderId":            "stale-tab",
+		"baseConfigRevision":  0,
+		"baseSessionRevision": 0,
+		"force":               false,
+		"state":               map[string]any{"tiles": []any{}, "players": []any{}},
+	})
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, newLocalRequest(http.MethodPost, "/api/state", bytes.NewReader(body)))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("POST /api/state non-force rev 0 status = %d, want 409", rec.Code)
+	}
+}
+
+func TestEmptyTilesConfigUpdatePreservesPlayerPositions(t *testing.T) {
+	dir := t.TempDir()
+	store := newStateStore(dir)
+	if _, err := store.UpdateSession(MonopolySession{
+		Players: []Player{{ID: "p-1", UID: 1, Name: "测试", Position: 7, RollsLeft: 2}},
+	}, 1); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.UpdateConfig(MonopolyConfig{Tiles: []BoardTile{}}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.Players) != 1 || saved.Players[0].Position != 7 {
+		t.Fatalf("expected Position=7 preserved on empty tiles, got %+v", saved.Players)
+	}
+}
+
+func TestHalfMigratedLegacyRecoveryPreservesExistingConfig(t *testing.T) {
+	dir := t.TempDir()
+	// Simulate partial migration: config already migrated (custom tile), session missing, legacy present
+	cfgBytes, _ := json.Marshal(MonopolyConfig{
+		SchemaVersion: monopolySchemaVersion,
+		Revision:      3,
+		Tiles:         []BoardTile{{ID: "kept", Title: "已存在配置", ActionType: "none"}},
+		GiftRules:     []GiftRule{},
+		Appearance:    defaultAppearance(),
+	})
+	if err := os.WriteFile(filepath.Join(dir, configFileName), cfgBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	legacyBytes, _ := json.Marshal(map[string]any{
+		"tiles": []map[string]any{{"id": "old", "title": "旧配置", "actionType": "none"}},
+		"players": []map[string]any{
+			{"id": "p-55", "uid": 55, "name": "旧玩家", "accentColor": "#ff4d8d", "position": 0, "rollsLeft": 4},
+		},
+	})
+	if err := os.WriteFile(filepath.Join(dir, legacyStateFileName), legacyBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	store := newStateStore(dir)
+	st, _ := store.Snapshot()
+	if len(st.Tiles) != 1 || st.Tiles[0].ID != "kept" {
+		t.Fatalf("existing config was overwritten: %+v", st.Tiles)
+	}
+	if len(st.Players) != 1 || st.Players[0].RollsLeft != 4 {
+		t.Fatalf("missing session was not recovered from legacy: %+v", st.Players)
+	}
+}
+
+func TestAvatarProxyStrictAllowlistAndRedirectBlock(t *testing.T) {
+	proxy := newAvatarProxy()
+
+	// *.bilibili.com is no longer allowed
+	req := httptest.NewRequest(http.MethodGet, "/api/avatar?url=https%3A%2F%2Fspace.bilibili.com%2F1", nil)
+	rec := httptest.NewRecorder()
+	proxy.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("bilibili.com host status = %d, want 403", rec.Code)
+	}
+
+	// Non-standard port or userinfo rejected
+	for _, raw := range []string{
+		"https://user:pass@i0.hdslb.com/a.jpg",
+		"https://i0.hdslb.com:8443/a.jpg",
+	} {
+		if _, ok := isAllowedAvatarURL(raw); ok {
+			t.Fatalf("expected isAllowedAvatarURL(%q) = false", raw)
+		}
+	}
+
+	// CheckRedirect blocks redirect to loopback/non-hdslb host
+	redirectReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/internal", nil)
+	err := proxy.client.CheckRedirect(redirectReq, []*http.Request{httptest.NewRequest(http.MethodGet, "https://i0.hdslb.com/a.jpg", nil)})
+	if err == nil {
+		t.Fatal("expected CheckRedirect to block redirect to 127.0.0.1")
+	}
+}
+
+func TestSSECloseAllTerminatesActiveClientsFast(t *testing.T) {
+	dir := t.TempDir()
+	store := newStateStore(dir)
+	srv := newMonopolyServer(dir, store, nil)
+
+	httpSrv := httptest.NewServer(srv.Handler())
+	defer httpSrv.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, httpSrv.URL+"/api/events", nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	resp, err := httpSrv.Client().Do(req.WithContext(ctx))
+	if err != nil {
+		t.Fatalf("connect SSE: %v", err)
+	}
+	defer resp.Body.Close()
+
+	done := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		close(done)
+	}()
+
+	time.Sleep(30 * time.Millisecond)
+	srv.hub.CloseAll()
+
+	select {
+	case <-done:
+	case <-time.After(400 * time.Millisecond):
+		t.Fatal("SSE client did not terminate promptly after CloseAll()")
 	}
 }

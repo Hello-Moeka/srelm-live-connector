@@ -185,16 +185,30 @@ function mergeIncomingState(
   prev: GameState,
   incoming: GameState,
   keepLocalConfig: boolean,
+  keepLocalSession = false,
 ): GameState {
-  if (!keepLocalConfig) {
+  if (!keepLocalConfig && !keepLocalSession) {
     return incoming;
   }
   return {
     ...incoming,
-    tiles: prev.tiles,
-    giftRules: prev.giftRules,
-    appearance: prev.appearance,
-    configRevision: incoming.configRevision ?? prev.configRevision,
+    ...(keepLocalConfig
+      ? {
+          tiles: prev.tiles,
+          giftRules: prev.giftRules,
+          appearance: prev.appearance,
+          configRevision: Math.max(incoming.configRevision ?? 0, prev.configRevision ?? 0),
+        }
+      : {}),
+    ...(keepLocalSession
+      ? {
+          players: prev.players,
+          selectedPlayerId: prev.selectedPlayerId,
+          logs: prev.logs,
+          lastRoll: prev.lastRoll,
+          sessionRevision: Math.max(incoming.sessionRevision ?? 0, prev.sessionRevision ?? 0),
+        }
+      : {}),
   };
 }
 
@@ -231,6 +245,7 @@ export function ControlWindow() {
   const fontFileInputRef = useRef<HTMLInputElement | null>(null);
   const syncRef = useRef<CrossWindowSync | null>(null);
   const rollSubmittingRef = useRef(false);
+  const seenRollIdsRef = useRef<Set<string>>(new Set());
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -247,12 +262,35 @@ export function ControlWindow() {
         } else if (msg.type === "STATE_SYNC") {
           const keepLocalConfig =
             Boolean(sync.hasPendingConfigSync()) && !msg.conflict;
+          const keepLocalSession =
+            Boolean(sync.hasPendingSessionSync()) && !msg.conflict;
           setState((prev) =>
-            mergeIncomingState(prev, msg.state, keepLocalConfig),
+            mergeIncomingState(prev, msg.state, keepLocalConfig, keepLocalSession),
           );
           if (msg.conflict) {
             setStatusBanner("检测到新的直播间状态，已同步最新数据");
           }
+          if (typeof msg.clients === "number") {
+            setConnectedClients(msg.clients);
+          }
+        } else if (msg.type === "ROLL_TRIGGER") {
+          const keepLocalConfig = Boolean(sync.hasPendingConfigSync());
+          const keepLocalSession = Boolean(sync.hasPendingSessionSync());
+          setState((prev) =>
+            mergeIncomingState(prev, msg.state, keepLocalConfig, keepLocalSession),
+          );
+          const rollId = msg.rollEvent?.rollId;
+          if (rollId && seenRollIdsRef.current.has(rollId)) {
+            return;
+          }
+          if (rollId) {
+            seenRollIdsRef.current.add(rollId);
+            if (seenRollIdsRef.current.size > 128) {
+              const first = seenRollIdsRef.current.values().next().value;
+              if (first) seenRollIdsRef.current.delete(first);
+            }
+          }
+          setActiveRoll(msg.rollEvent);
           if (typeof msg.clients === "number") {
             setConnectedClients(msg.clients);
           }
@@ -515,11 +553,13 @@ export function ControlWindow() {
           return;
         }
         const committed = syncRes.state ?? nextState;
+        seenRollIdsRef.current.add(rollEvent.rollId);
         setState((prev) =>
           mergeIncomingState(
             prev,
             committed,
             Boolean(syncRef.current?.hasPendingConfigSync()),
+            Boolean(syncRef.current?.hasPendingSessionSync()),
           ),
         );
         setActiveRoll(rollEvent);
@@ -843,7 +883,11 @@ export function ControlWindow() {
                           </div>
                           <div className="muted-note">
                             {selectedPlayer
-                              ? `当前第 #${selectedPlayer.position + 1} 格 · 剩余 ${selectedPlayer.rollsLeft} 次`
+                              ? `${
+                                  displayTiles.length <= 0
+                                    ? "待配置棋盘"
+                                    : `当前第 #${Math.min(selectedPlayer.position + 1, displayTiles.length)} 格`
+                                } · 剩余 ${selectedPlayer.rollsLeft} 次`
                               : "请在下方选择或添加玩家"}
                           </div>
                         </div>
@@ -1934,10 +1978,13 @@ export function ControlWindow() {
             return {
               ...prev,
               tiles: nextTiles,
-              players: prev.players.map((p) => ({
-                ...p,
-                position: Math.min(p.position, Math.max(0, nextTiles.length - 1)),
-              })),
+              players:
+                nextTiles.length > 0
+                  ? prev.players.map((p) => ({
+                      ...p,
+                      position: Math.min(p.position, nextTiles.length - 1),
+                    }))
+                  : prev.players,
             };
           }, "config");
           flashBanner(`已删除第 #${idx + 1} 格`);

@@ -20,11 +20,13 @@ finally {
 }
 
 Write-Host "==> 2. Building Go binary..."
-if (Test-Path $StageDir) { Remove-Item -Recurse -Force $StageDir }
+if (Test-Path -LiteralPath $StageDir) { Remove-Item -LiteralPath $StageDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
 $ExePath = Join-Path $StageDir "${PluginName}.exe"
 Push-Location $Root
+$prevGOOS = $env:GOOS
+$prevGOARCH = $env:GOARCH
 try {
     $env:GOOS = "windows"
     $env:GOARCH = "amd64"
@@ -32,16 +34,18 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Go build failed" }
 }
 finally {
+    if ($null -eq $prevGOOS) { Remove-Item Env:GOOS -ErrorAction SilentlyContinue } else { $env:GOOS = $prevGOOS }
+    if ($null -eq $prevGOARCH) { Remove-Item Env:GOARCH -ErrorAction SilentlyContinue } else { $env:GOARCH = $prevGOARCH }
     Pop-Location
 }
 
-Copy-Item -Path (Join-Path $Root "plugin.json") -Destination (Join-Path $StageDir "plugin.json") -Force
+Copy-Item -LiteralPath (Join-Path $Root "plugin.json") -Destination (Join-Path $StageDir "plugin.json") -Force
 if (Test-Path -LiteralPath (Join-Path $Root "onboarding.json")) {
     Copy-Item -LiteralPath (Join-Path $Root "onboarding.json") -Destination (Join-Path $StageDir "onboarding.json") -Force
 }
 
 Write-Host "==> 3. Creating release zip: $ZipPath"
-if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
+if (Test-Path -LiteralPath $ZipPath) { Remove-Item -LiteralPath $ZipPath -Force }
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [System.IO.Compression.ZipFile]::CreateFromDirectory($StageDir, $ZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $true)

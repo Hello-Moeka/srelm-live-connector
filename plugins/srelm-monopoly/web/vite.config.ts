@@ -18,9 +18,12 @@ function monopolySyncPlugin(): Plugin {
   const fontFile = path.resolve(__dirname, ".monopoly-custom-font.bin");
   const fontMetaFile = path.resolve(__dirname, ".monopoly-custom-font.json");
 
-  let latestState: unknown = null;
+  let latestState: Record<string, unknown> | null = null;
+  let configRevision = 1;
+  let sessionRevision = 1;
   let fontMeta: { fileName: string; mime: string } | null = null;
   let cachedSystemFonts: string[] | null = null;
+  let fontLoadPromise: Promise<string[]> | null = null;
   const sseClients = new Set<ServerResponse>();
 
   const CJK_FONT_KEYWORDS = [
@@ -60,46 +63,56 @@ function monopolySyncPlugin(): Plugin {
       return cachedSystemFonts;
     }
 
+    if (fontLoadPromise) {
+      return fontLoadPromise;
+    }
+
     const psCommand =
       "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Drawing; (New-Object System.Drawing.Text.InstalledFontCollection).Families | ForEach-Object { $_.Name }";
 
-    const rawStdout = await new Promise<string>((resolve, reject) => {
-      execFile(
-        "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-Command", psCommand],
-        { maxBuffer: 4 * 1024 * 1024, timeout: 10000 },
-        (err, stdout) => {
-          if (err) {
-            reject(err);
-            return;
-          }
-          resolve(stdout);
-        },
-      );
+    fontLoadPromise = (async () => {
+      const rawStdout = await new Promise<string>((resolve, reject) => {
+        execFile(
+          "powershell.exe",
+          ["-NoProfile", "-NonInteractive", "-Command", psCommand],
+          { maxBuffer: 4 * 1024 * 1024, timeout: 10000, windowsHide: true },
+          (err, stdout) => {
+            if (err) {
+              reject(err);
+              return;
+            }
+            resolve(stdout);
+          },
+        );
+      });
+
+      const unique = new Set<string>();
+      for (const line of rawStdout.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith("@")) continue;
+        unique.add(trimmed);
+      }
+
+      const sorted = Array.from(unique).sort((a, b) => {
+        const aCjk = isCjkPriorityFont(a);
+        const bCjk = isCjkPriorityFont(b);
+        if (aCjk !== bCjk) return aCjk ? -1 : 1;
+        return a.localeCompare(b, "zh-CN");
+      });
+
+      cachedSystemFonts = sorted;
+      return sorted;
+    })().finally(() => {
+      fontLoadPromise = null;
     });
 
-    const unique = new Set<string>();
-    for (const line of rawStdout.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("@")) continue;
-      unique.add(trimmed);
-    }
-
-    const sorted = Array.from(unique).sort((a, b) => {
-      const aCjk = isCjkPriorityFont(a);
-      const bCjk = isCjkPriorityFont(b);
-      if (aCjk !== bCjk) return aCjk ? -1 : 1;
-      return a.localeCompare(b, "zh-CN");
-    });
-
-    cachedSystemFonts = sorted;
-    return sorted;
+    return fontLoadPromise;
   };
 
   try {
     if (fs.existsSync(stateFile)) {
       const raw = fs.readFileSync(stateFile, "utf-8");
-      if (raw.trim()) latestState = JSON.parse(raw);
+      if (raw.trim()) latestState = JSON.parse(raw) as Record<string, unknown>;
     }
   } catch {
     latestState = null;
@@ -114,7 +127,7 @@ function monopolySyncPlugin(): Plugin {
     fontMeta = null;
   }
 
-  const persistToDisk = (state: unknown) => {
+  const persistToDisk = (state: Record<string, unknown>) => {
     latestState = state;
     try {
       const tmp = `${stateFile}.tmp`;
@@ -169,7 +182,19 @@ function monopolySyncPlugin(): Plugin {
     "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
     Pragma: "no-cache",
     Expires: "0",
-    "Access-Control-Allow-Origin": "*",
+    "X-Content-Type-Options": "nosniff",
+  };
+
+  const normalizeLatestState = (patch: Record<string, unknown>) => {
+    const next: Record<string, unknown> = {
+      ...(latestState ?? {}),
+      ...patch,
+      configRevision,
+      sessionRevision,
+      updatedAt: Date.now(),
+    };
+    persistToDisk(next);
+    return next;
   };
 
   const attachRoutes = (middlewares: Connect.Server) => {
@@ -270,14 +295,18 @@ function monopolySyncPlugin(): Plugin {
 
       if (pathname === "/api/state") {
         if (req.method === "GET") {
+          const out =
+            latestState !== null
+              ? { ...latestState, configRevision, sessionRevision }
+              : null;
           res.writeHead(200, {
             ...noCacheHeaders,
             "Content-Type": "application/json; charset=utf-8",
           });
           res.end(
             JSON.stringify({
-              initialized: latestState !== null,
-              state: latestState,
+              initialized: out !== null,
+              state: out,
               clients: sseClients.size,
             }),
           );
@@ -287,20 +316,34 @@ function monopolySyncPlugin(): Plugin {
         if (req.method === "POST") {
           try {
             const body = await readJsonBody(req);
-            if (body.state !== undefined) {
-              persistToDisk(body.state);
+            if (body.state && typeof body.state === "object") {
+              configRevision += 1;
+              sessionRevision += 1;
+              const saved = normalizeLatestState(
+                body.state as Record<string, unknown>,
+              );
               broadcastSse({
                 type: "STATE_SYNC",
                 senderId: typeof body.senderId === "string" ? body.senderId : "server",
-                state: body.state,
+                state: saved,
                 clients: sseClients.size,
               });
+              res.writeHead(200, {
+                ...noCacheHeaders,
+                "Content-Type": "application/json; charset=utf-8",
+              });
+              res.end(
+                JSON.stringify({ ok: true, state: saved, clients: sseClients.size }),
+              );
+              return;
             }
             res.writeHead(200, {
               ...noCacheHeaders,
               "Content-Type": "application/json; charset=utf-8",
             });
-            res.end(JSON.stringify({ ok: true, clients: sseClients.size }));
+            res.end(
+              JSON.stringify({ ok: true, state: latestState, clients: sseClients.size }),
+            );
           } catch (err) {
             res.writeHead(400, {
               ...noCacheHeaders,
@@ -312,16 +355,141 @@ function monopolySyncPlugin(): Plugin {
         }
       }
 
+      if (pathname === "/api/config" && req.method === "POST") {
+        try {
+          const body = await readJsonBody(req);
+          const baseRev =
+            typeof body.baseConfigRevision === "number" ? body.baseConfigRevision : 0;
+          if (latestState !== null && (baseRev === 0 || baseRev !== configRevision)) {
+            res.writeHead(409, {
+              ...noCacheHeaders,
+              "Content-Type": "application/json; charset=utf-8",
+            });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                conflict: true,
+                state: { ...latestState, configRevision, sessionRevision },
+                clients: sseClients.size,
+              }),
+            );
+            return;
+          }
+          const cfg = (body.config ?? {}) as Record<string, unknown>;
+          configRevision += 1;
+          const saved = normalizeLatestState({
+            tiles: cfg.tiles ?? latestState?.tiles ?? [],
+            giftRules: cfg.giftRules ?? latestState?.giftRules ?? [],
+            appearance: cfg.appearance ?? latestState?.appearance ?? {},
+          });
+          broadcastSse({
+            type: "STATE_SYNC",
+            senderId: typeof body.senderId === "string" ? body.senderId : "server",
+            state: saved,
+            clients: sseClients.size,
+          });
+          res.writeHead(200, {
+            ...noCacheHeaders,
+            "Content-Type": "application/json; charset=utf-8",
+          });
+          res.end(JSON.stringify({ ok: true, state: saved, clients: sseClients.size }));
+        } catch (err) {
+          res.writeHead(400, {
+            ...noCacheHeaders,
+            "Content-Type": "application/json; charset=utf-8",
+          });
+          res.end(JSON.stringify({ ok: false, error: String(err) }));
+        }
+        return;
+      }
+
+      if (pathname === "/api/session" && req.method === "POST") {
+        try {
+          const body = await readJsonBody(req);
+          const baseRev =
+            typeof body.baseSessionRevision === "number" ? body.baseSessionRevision : 0;
+          if (latestState !== null && (baseRev === 0 || baseRev !== sessionRevision)) {
+            res.writeHead(409, {
+              ...noCacheHeaders,
+              "Content-Type": "application/json; charset=utf-8",
+            });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                conflict: true,
+                state: { ...latestState, configRevision, sessionRevision },
+                clients: sseClients.size,
+              }),
+            );
+            return;
+          }
+          const sess = (body.session ?? {}) as Record<string, unknown>;
+          sessionRevision += 1;
+          const saved = normalizeLatestState({
+            players: sess.players ?? latestState?.players ?? [],
+            selectedPlayerId: sess.selectedPlayerId ?? latestState?.selectedPlayerId ?? null,
+            logs: sess.logs ?? latestState?.logs ?? [],
+            lastRoll: sess.lastRoll ?? latestState?.lastRoll ?? null,
+          });
+          broadcastSse({
+            type: "STATE_SYNC",
+            senderId: typeof body.senderId === "string" ? body.senderId : "server",
+            state: saved,
+            clients: sseClients.size,
+          });
+          res.writeHead(200, {
+            ...noCacheHeaders,
+            "Content-Type": "application/json; charset=utf-8",
+          });
+          res.end(JSON.stringify({ ok: true, state: saved, clients: sseClients.size }));
+        } catch (err) {
+          res.writeHead(400, {
+            ...noCacheHeaders,
+            "Content-Type": "application/json; charset=utf-8",
+          });
+          res.end(JSON.stringify({ ok: false, error: String(err) }));
+        }
+        return;
+      }
+
       if (pathname === "/api/roll" && req.method === "POST") {
         try {
           const body = await readJsonBody(req);
-          if (body.state !== undefined) {
-            persistToDisk(body.state);
+          const baseRev =
+            typeof body.baseSessionRevision === "number" ? body.baseSessionRevision : 0;
+          if (latestState !== null && (baseRev === 0 || baseRev !== sessionRevision)) {
+            res.writeHead(409, {
+              ...noCacheHeaders,
+              "Content-Type": "application/json; charset=utf-8",
+            });
+            res.end(
+              JSON.stringify({
+                ok: false,
+                conflict: true,
+                state: { ...latestState, configRevision, sessionRevision },
+                clients: sseClients.size,
+              }),
+            );
+            return;
+          }
+          let saved = latestState;
+          const sessPatch =
+            (body.session as Record<string, unknown> | undefined) ??
+            (body.state as Record<string, unknown> | undefined);
+          if (sessPatch && typeof sessPatch === "object") {
+            sessionRevision += 1;
+            saved = normalizeLatestState({
+              players: sessPatch.players ?? latestState?.players ?? [],
+              selectedPlayerId:
+                sessPatch.selectedPlayerId ?? latestState?.selectedPlayerId ?? null,
+              logs: sessPatch.logs ?? latestState?.logs ?? [],
+              lastRoll: sessPatch.lastRoll ?? latestState?.lastRoll ?? null,
+            });
           }
           broadcastSse({
             type: "ROLL_TRIGGER",
             senderId: typeof body.senderId === "string" ? body.senderId : "server",
-            state: body.state,
+            state: saved,
             rollEvent: body.rollEvent,
             clients: sseClients.size,
           });
@@ -329,7 +497,7 @@ function monopolySyncPlugin(): Plugin {
             ...noCacheHeaders,
             "Content-Type": "application/json; charset=utf-8",
           });
-          res.end(JSON.stringify({ ok: true, clients: sseClients.size }));
+          res.end(JSON.stringify({ ok: true, state: saved, clients: sseClients.size }));
         } catch (err) {
           res.writeHead(400, {
             ...noCacheHeaders,

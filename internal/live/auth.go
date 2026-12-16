@@ -464,8 +464,9 @@ func (a *AuthManager) Logout() (AuthView, error) {
 	a.nav = NavData{}
 	view := a.viewLocked()
 	a.jar.Reset()
-	err := a.store.Delete()
 	a.mu.Unlock()
+
+	err := a.store.Delete()
 
 	if err != nil {
 		return view, fmt.Errorf("登录状态已清除，但本地会话删除失败")
@@ -495,12 +496,20 @@ func (a *AuthManager) completeLogin(ctx context.Context, generation uint64) (Aut
 	}
 
 	a.mu.Lock()
+	if generation != a.generation {
+		a.mu.Unlock()
+		return a.viewLocked(), nil
+	}
+	session.Cookies = collectSessionCookies(a.jar)
+	a.mu.Unlock()
+
+	saveErr := a.store.Save(session)
+
+	a.mu.Lock()
 	defer a.mu.Unlock()
 	if generation != a.generation {
 		return a.viewLocked(), nil
 	}
-	session.Cookies = collectSessionCookies(a.jar)
-	saveErr := a.store.Save(session)
 	a.phase = QrPhaseSuccess
 	a.message = "登录成功"
 	if saveErr != nil {
@@ -555,6 +564,30 @@ func (a *AuthManager) fetchNav(ctx context.Context, generation uint64) (NavData,
 		ImgURL:  payload.Data.WbiImg.ImgURL,
 		SubURL:  payload.Data.WbiImg.SubURL,
 	}, nil
+}
+
+// RefreshNav 在长连接跨日重连等场景下重新拉取 WBI 密钥与账号状态并同步内存 NavData。
+func (a *AuthManager) RefreshNav(ctx context.Context) (NavData, error) {
+	a.mu.RLock()
+	gen := a.generation
+	phase := a.phase
+	a.mu.RUnlock()
+	if phase != QrPhaseSuccess {
+		return NavData{}, fmt.Errorf("未处于已登录状态")
+	}
+	nav, err := a.fetchNav(ctx, gen)
+	if err != nil {
+		return NavData{}, err
+	}
+	a.mu.Lock()
+	if a.generation == gen {
+		a.nav = nav
+		if nav.Uname != "" {
+			a.uname = nav.Uname
+		}
+	}
+	a.mu.Unlock()
+	return nav, nil
 }
 
 func (a *AuthManager) restoreEnvironment(ctx context.Context, generation uint64) AuthView {

@@ -52,7 +52,7 @@ func makeSignedPluginZip(t *testing.T, name, version string, exeBytes []byte) ([
 	}
 	zw := zip.NewWriter(f)
 
-	manifestJSON := `{"name":"` + name + `","displayName":"` + name + `","version":"` + version + `","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["echo-plugin.exe"]}}`
+	manifestJSON := `{"name":"` + name + `","displayName":"` + name + `","version":"` + version + `","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["echo-plugin.exe"]}}`
 	w1, _ := zw.Create(name + "/plugin.json")
 	_, _ = w1.Write([]byte(manifestJSON))
 	w2, _ := zw.Create(name + "/echo-plugin.exe")
@@ -116,7 +116,7 @@ func newTestAppWithDir(t *testing.T, baseDir string) *App {
 		lastError:       map[string]string{},
 		states:          map[string]map[string]any{},
 		restartCounts:   map[string]int{},
-		pending:         map[string]chan map[string]any{},
+		pending:         map[string]pendingRequest{},
 		pluginInstances: map[string]uint64{},
 		dispatchQueue:   make(chan events.Event, 64),
 		dispatchStop:    make(chan struct{}),
@@ -195,7 +195,7 @@ func TestOnlineHotUpdateKeepsRunningPluginAndData(t *testing.T) {
 	if err := os.MkdirAll(localDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.WriteFile(filepath.Join(localDir, "plugin.json"), []byte(`{"name":"leaf-demo","displayName":"叶子示例","version":"1.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["echo-plugin.exe"]}}`), 0644)
+	_ = os.WriteFile(filepath.Join(localDir, "plugin.json"), []byte(`{"name":"leaf-demo","displayName":"叶子示例","version":"1.0","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["echo-plugin.exe"]}}`), 0644)
 	_ = os.WriteFile(filepath.Join(localDir, "echo-plugin.exe"), exeBytes, 0755)
 
 	dataFile := filepath.Join(app.pluginDataDir(pluginName), "save.json")

@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -102,17 +103,40 @@ func main() {
 		fatal("unsupported architecture: " + *arch)
 	}
 
-	f, err := os.Create(*out)
+	dir := filepath.Dir(*out)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		fatal(err.Error())
+	}
+	f, err := os.CreateTemp(dir, ".winres-*")
 	if err != nil {
 		fatal(err.Error())
 	}
+	tmpPath := f.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
 	if err := rs.WriteObject(f, targetArch); err != nil {
 		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		fatal(err.Error())
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
 		fatal(err.Error())
 	}
 	if err := f.Close(); err != nil {
+		_ = os.Remove(tmpPath)
 		fatal(err.Error())
 	}
+	if err := os.Rename(tmpPath, *out); err != nil {
+		_ = os.Remove(tmpPath)
+		fatal(err.Error())
+	}
+	cleanupTmp = false
 	fmt.Println("wrote", *out)
 }
 

@@ -2,10 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const DEFAULT_DS_PATH = 'E:\\OpenCode\\捡叶子\\捡叶升级：我靠捡树叶逆袭_ver1.2.1.ds';
 const EXPECTED_DS_SHA256 = '6e913ff0dfc9a96db5322db7f4f37484d01c7c395050b6bb2e41c0bab0f0b072';
-const DEFAULT_EXTRACTED_DIR =
-  'C:\\Users\\Moeka\\AppData\\Local\\Temp\\rea-extracted-99a716bb-4281-4030-8afd-e672208ff8a5';
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '..');
 const WEB_ASSETS_DIR = path.join(ROOT_DIR, 'web', 'src', 'assets');
@@ -95,17 +92,28 @@ function extractDataUri(bundleText, varName, expectedMime) {
 }
 
 function main() {
-  const dsPath = process.env.LEAF_DS_PATH || DEFAULT_DS_PATH;
-  const extractedDir = process.env.LEAF_EXTRACTED_DIR || DEFAULT_EXTRACTED_DIR;
+  const args = process.argv.slice(2);
+  let dsPath = process.env.LEAF_DS_PATH || '';
+  let extractedDir = process.env.LEAF_EXTRACTED_DIR || '';
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === '--ds' && args[i + 1]) {
+      dsPath = args[++i];
+    } else if (args[i] === '--extracted' && args[i + 1]) {
+      extractedDir = args[++i];
+    }
+  }
+  if (!extractedDir) {
+    throw new Error('Missing extracted directory: pass --extracted <dir> or set LEAF_EXTRACTED_DIR');
+  }
 
-  if (fs.existsSync(dsPath)) {
+  if (dsPath && fs.existsSync(dsPath)) {
     const actualSha = sha256File(dsPath);
     if (actualSha !== EXPECTED_DS_SHA256) {
       throw new Error(`SHA-256 mismatch for ${dsPath}: got ${actualSha}, expected ${EXPECTED_DS_SHA256}`);
     }
     console.log(`Verified .ds SHA-256: ${actualSha}`);
   } else {
-    console.warn(`Warning: ${dsPath} not present; extracting directly from ${extractedDir}`);
+    console.warn(`Warning: .ds source not provided or absent; extracting directly from ${extractedDir}`);
   }
 
   const assetsSrcDir = path.join(extractedDir, 'assets');

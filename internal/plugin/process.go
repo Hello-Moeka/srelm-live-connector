@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,6 +29,9 @@ var (
 	// ErrPluginCrashed 表示插件已崩溃。
 	ErrPluginCrashed = errors.New("插件已崩溃")
 )
+
+// BaseVersion 是握手 hello 中声明的底座版本，可通过 -ldflags 注入。
+var BaseVersion = "1.2.14"
 
 // 默认写入队列与健康检查参数。
 const (
@@ -180,9 +185,54 @@ type Running struct {
 	hbAcked           uint64
 	hbPending         bool
 	hbPendingID       string
+	hbPendingIDs      map[string]struct{}
 
 	hbStop chan struct{}
 	hbDone chan struct{}
+	stderr *stderrRingBuffer
+}
+
+// stderrRingBuffer 线程安全地缓存插件 stderr 最近 maxBytes 字节输出，
+// 避免 GUI 子系统下直接继承无效 os.Stderr 或丢失插件崩溃堆栈。
+type stderrRingBuffer struct {
+	mu   sync.Mutex
+	max  int
+	data []byte
+}
+
+func newStderrRingBuffer(maxBytes int) *stderrRingBuffer {
+	if maxBytes <= 0 {
+		maxBytes = 8192
+	}
+	return &stderrRingBuffer{max: maxBytes}
+}
+
+func (b *stderrRingBuffer) Write(p []byte) (int, error) {
+	if b == nil || len(p) == 0 {
+		return len(p), nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(p) >= b.max {
+		b.data = append(b.data[:0], p[len(p)-b.max:]...)
+		return len(p), nil
+	}
+	over := len(b.data) + len(p) - b.max
+	if over > 0 {
+		copy(b.data, b.data[over:])
+		b.data = b.data[:len(b.data)-over]
+	}
+	b.data = append(b.data, p...)
+	return len(p), nil
+}
+
+func (b *stderrRingBuffer) TailString() string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.TrimSpace(string(b.data))
 }
 
 func (r *Running) Crashed() bool {
@@ -242,6 +292,14 @@ func (r *Running) isStoppingOrCrashed() bool {
 
 // Stats 返回当前运行统计快照，可并发调用。
 func (r *Running) Stats() Stats {
+	r.dispatchMu.Lock()
+	dispatchDepth, dispatchCap := 0, 0
+	if r.dispatchQueue != nil {
+		dispatchDepth = len(r.dispatchQueue)
+		dispatchCap = cap(r.dispatchQueue)
+	}
+	r.dispatchMu.Unlock()
+
 	r.statsMu.Lock()
 	defer r.statsMu.Unlock()
 	avg := time.Duration(0)
@@ -255,6 +313,10 @@ func (r *Running) Stats() Stats {
 		capacity = cap(r.queue)
 	}
 	r.mu.RUnlock()
+	depth += dispatchDepth
+	if capacity == 0 && dispatchCap > 0 {
+		capacity = dispatchCap
+	}
 	return Stats{
 		EventsSent:          r.eventsSent,
 		EventsDropped:       r.eventsDropped,
@@ -294,17 +356,25 @@ func (r *Running) addHeartbeatFailure() {
 	r.hbFailures++
 }
 
-// notePong 只确认当前 pending ping，避免旧 pong 误刷新新 ping 的超时。
+// notePong 确认匹配任一近期 pending ping，刷新最近心跳时间。
 func (r *Running) notePong(id string) {
 	r.statsMu.Lock()
 	defer r.statsMu.Unlock()
-	if id == "" || r.hbPendingID == "" || id != r.hbPendingID {
+	if id == "" {
+		return
+	}
+	matched := id == r.hbPendingID
+	if !matched && r.hbPendingIDs != nil {
+		_, matched = r.hbPendingIDs[id]
+	}
+	if !matched {
 		return
 	}
 	r.lastHeartbeat = time.Now()
 	r.hbAcked++
 	r.hbPending = false
 	r.hbPendingID = ""
+	clear(r.hbPendingIDs)
 }
 
 func Start(m Manifest) (*Running, error) {
@@ -354,6 +424,7 @@ func StartWithOptions(
 	}
 	c := exec.Command(binAbs, m.Entry.Command[1:]...)
 	c.Dir = workAbs
+	configurePluginCmd(c)
 	// 插件不再完整继承底座环境，只透过安全 allowlist，
 	// 并显式排除 BILI_*、SRELM_* 与 token/secret/password/cookie 类变量。
 	c.Env = buildPluginEnv(opts.Env, opts.ExtraEnv)
@@ -368,7 +439,8 @@ func StartWithOptions(
 		_ = stdin.Close()
 		return nil, err
 	}
-	c.Stderr = os.Stderr
+	stderrBuf := newStderrRingBuffer(8192)
+	c.Stderr = stderrBuf
 	if err := c.Start(); err != nil {
 		job.close()
 		_ = stdin.Close()
@@ -395,6 +467,7 @@ func StartWithOptions(
 		done:         make(chan struct{}),
 		opts:         o,
 		job:          job,
+		stderr:       stderrBuf,
 	}
 	r.statsMu.Lock()
 	r.lastHeartbeat = time.Now()
@@ -405,20 +478,23 @@ func StartWithOptions(
 	select {
 	case err := <-ready:
 		if err != nil {
+			r.markCrashed(err)
 			r.killTree()
 			r.closeJob()
 			r.drainWriter()
 			_ = stdin.Close()
-			return r, err
+			return nil, err
 		}
 		r.startHeartbeat()
 		return r, nil
 	case <-time.After(5 * time.Second):
+		timeoutErr := fmt.Errorf("握手超时")
+		r.markCrashed(timeoutErr)
 		r.killTree()
 		r.closeJob()
 		r.drainWriter()
 		_ = stdin.Close()
-		return r, fmt.Errorf("握手超时")
+		return nil, timeoutErr
 	}
 }
 
@@ -458,6 +534,13 @@ func (r *Running) ensureWriter() error {
 	// 避免与心跳/读循环的并发读取形成数据竞争；
 	// 队列容量按本地默认值解释零值。
 	r.mu.Lock()
+	if r.stopping || r.crashed {
+		r.mu.Unlock()
+		if r.crashed {
+			return fmt.Errorf("发送失败，插件 %s 已崩溃：%w", r.Manifest.Name, ErrPluginCrashed)
+		}
+		return fmt.Errorf("发送失败，插件 %s 已停止：%w", r.Manifest.Name, ErrPluginStopped)
+	}
 	if r.queue == nil && r.Stdin != nil {
 		size := r.opts.QueueSize
 		if size <= 0 {
@@ -677,8 +760,8 @@ func (r *Running) closeJob() {
 }
 
 // drainWriter 关闭队列并等待写者把已入队消息处理完（有界等待）。
-// 写者未启动时直接返回。
-func (r *Running) drainWriter() {
+// 写者未启动或已全部排空返回 true；超时仍有在途写阻塞时返回 false。
+func (r *Running) drainWriter() bool {
 	r.closeOnce.Do(func() {
 		r.mu.RLock()
 		q := r.queue
@@ -696,11 +779,13 @@ func (r *Running) drainWriter() {
 	timeout += 2 * time.Second
 	r.mu.RUnlock()
 	if wd == nil {
-		return
+		return true
 	}
 	select {
 	case <-wd:
+		return true
 	case <-time.After(timeout):
+		return false
 	}
 }
 
@@ -716,10 +801,14 @@ func (r *Running) readProtocol(stdout io.Reader, ready chan<- error) {
 
 	// 握手 hello 仍必须先发：同步直写，写者在此之后才启动，
 	// 因此 hello 一定排在所有队列消息之前。
+	baseVer := strings.TrimSpace(BaseVersion)
+	if baseVer == "" {
+		baseVer = "1.2.14"
+	}
 	hello := ipc.Message{
 		Type:    "hello",
 		ID:      "hello-1",
-		Payload: ipc.MustPayload(map[string]any{"base": "1.2.13", "protocol": 1}),
+		Payload: ipc.MustPayload(map[string]any{"base": baseVer, "protocol": 1}),
 	}
 	helloTimeout := r.snapshotOpts().WriteTimeout
 	if helloTimeout <= 0 {
@@ -734,7 +823,11 @@ func (r *Running) readProtocol(stdout io.Reader, ready chan<- error) {
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 64*1024), ipc.MaxLineBytes)
 	for sc.Scan() {
-		msg, err := ipc.DecodeLine(sc.Bytes())
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		msg, err := ipc.DecodeLine(line)
 		if err != nil {
 			if !readySent {
 				sendReady(err)
@@ -781,6 +874,14 @@ func (r *Running) readProtocol(stdout io.Reader, ready chan<- error) {
 			waitErr = scanErr
 		} else if !errors.Is(waitErr, scanErr) {
 			waitErr = errors.Join(scanErr, waitErr)
+		}
+	}
+	if waitErr != nil && r.stderr != nil {
+		if tail := r.stderr.TailString(); tail != "" {
+			if len(tail) > 512 {
+				tail = tail[len(tail)-512:]
+			}
+			waitErr = fmt.Errorf("%w（stderr: %s）", waitErr, tail)
 		}
 	}
 	r.markCrashed(waitErr)
@@ -943,6 +1044,13 @@ func (r *Running) sendPing() error {
 	r.statsMu.Lock()
 	r.hbPending = true
 	r.hbPendingID = id
+	if r.hbPendingIDs == nil {
+		r.hbPendingIDs = make(map[string]struct{}, 4)
+	}
+	if len(r.hbPendingIDs) > 8 {
+		clear(r.hbPendingIDs)
+	}
+	r.hbPendingIDs[id] = struct{}{}
 	r.statsMu.Unlock()
 	err := r.enqueueAndWait(ipc.Message{
 		Type: "ping",
@@ -950,9 +1058,10 @@ func (r *Running) sendPing() error {
 	}, "ping")
 	if err != nil {
 		r.statsMu.Lock()
+		delete(r.hbPendingIDs, id)
 		if r.hbPendingID == id {
-			r.hbPending = false
 			r.hbPendingID = ""
+			r.hbPending = len(r.hbPendingIDs) > 0
 		}
 		r.statsMu.Unlock()
 	}
@@ -1042,6 +1151,10 @@ func (r *Running) heartbeatLoop() {
 		if pending {
 			misses++
 			failed = true
+			// 在未达阈值前仍周期性补发 ping，避免单次丢包导致整个超时窗口无探测机会。
+			if misses < heartbeatMissThreshold {
+				_ = r.sendPing()
+			}
 		} else {
 			misses = 0
 			if err := r.sendPing(); err != nil {
@@ -1092,11 +1205,13 @@ func (r *Running) Stop() {
 	r.stopHeartbeat()
 	r.stopDispatch()
 	// 先排空队列，保证已接收的事件先于 shutdown 发出；
-	// 单写者退出后直写 shutdown，不会与队列写入竞态。
-	r.drainWriter()
+	// 仅在单写者已退出时直写 shutdown，避免在管道阻塞超时后并发写同一 r.Stdin。
+	drained := r.drainWriter()
 
 	if r.Stdin != nil {
-		_ = writeWithTimeout(r.Stdin, ipc.Message{Type: "shutdown", ID: "bye"}, 2*time.Second)
+		if drained {
+			_ = writeWithTimeout(r.Stdin, ipc.Message{Type: "shutdown", ID: "bye"}, 2*time.Second)
+		}
 		_ = r.Stdin.Close()
 	}
 

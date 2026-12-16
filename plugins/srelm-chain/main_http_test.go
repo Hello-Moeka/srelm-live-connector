@@ -26,7 +26,6 @@ func TestOverlayHandlersRejectBadMethodAndToken(t *testing.T) {
 		"/overlay": overlayHandler,
 		"/state":   stateHandler,
 		"/events":  stateEventsHandler,
-		"/windows": windowsHandler,
 	} {
 		rec := httptest.NewRecorder()
 		handler(rec, httptest.NewRequest(http.MethodPost, path+"?token=test-token-123", nil))
@@ -180,5 +179,34 @@ func TestBrowserSourceURLUsesRuntimeConfig(t *testing.T) {
 	want := "http://127.0.0.1:19123/overlay?token=token+with+space"
 	if got != want {
 		t.Fatalf("browserSourceURL = %q, want %q", got, want)
+	}
+}
+
+func TestLocalOverlayMiddlewareRejectsBadHostAndCrossSite(t *testing.T) {
+	useTestToken(t, "test-token-123")
+	mux := http.NewServeMux()
+	mux.HandleFunc("/state", stateHandler)
+	handler := localOverlayMiddleware(mux)
+
+	reqBadHost := httptest.NewRequest(http.MethodGet, "http://evil.example:17880/state?token=test-token-123", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, reqBadHost)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("bad host status = %d, want 403", rec.Code)
+	}
+
+	reqCrossSite := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:17880/state?token=test-token-123", nil)
+	reqCrossSite.Header.Set("Sec-Fetch-Site", "cross-site")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, reqCrossSite)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-site status = %d, want 403", rec.Code)
+	}
+
+	reqOK := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:17880/state?token=test-token-123", nil)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, reqOK)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid local request status = %d, want 200", rec.Code)
 	}
 }

@@ -61,7 +61,8 @@ var (
 	procGlobalFree   = modKernel32.NewProc("GlobalFree")
 	procMoveMemory   = modKernel32.NewProc("RtlMoveMemory")
 
-	overlayRasterOnce   sync.Once
+	overlayRasterMu     sync.Mutex
+	overlayRasterInit   bool
 	overlayRasterLoaded overlayRasterAssets
 )
 
@@ -96,36 +97,54 @@ func prepareChainImageForColorKey(data []byte) ([]byte, error) {
 }
 
 func ensureOverlayRasterAssets() overlayRasterAssets {
-	overlayRasterOnce.Do(func() {
-		input := gdiplusStartupInput{GdiplusVersion: 1}
-		status, _, _ := procGdiplusStart.Call(
-			uintptr(unsafe.Pointer(&overlayRasterLoaded.token)),
-			uintptr(unsafe.Pointer(&input)),
-			0,
-		)
-		if int32(status) != 0 || overlayRasterLoaded.token == 0 {
-			overlayRasterLoaded.err = fmt.Errorf("GdiplusStartup status %d", int32(status))
-			return
-		}
+	overlayRasterMu.Lock()
+	defer overlayRasterMu.Unlock()
+	if overlayRasterInit && overlayRasterLoaded.err == nil && overlayRasterLoaded.chain != 0 {
+		return overlayRasterLoaded
+	}
+	disposeOverlayRasterAssetsLocked()
 
-		rawChainData, err := overlayAssets.ReadFile("assets/chain-generated-seamless-strip-v2.png")
-		if err != nil {
-			overlayRasterLoaded.err = err
-			return
-		}
-		chainData, err := prepareChainImageForColorKey(rawChainData)
-		if err != nil {
-			overlayRasterLoaded.err = err
-			return
-		}
-		var chainStream uintptr
-		overlayRasterLoaded.chain, chainStream, overlayRasterLoaded.chainWidth, overlayRasterLoaded.chainHeight, err = loadGdiplusImage(chainData)
-		if err != nil {
-			overlayRasterLoaded.err = err
-			return
-		}
-		overlayRasterLoaded.chainStream = chainStream
-	})
+	var loaded overlayRasterAssets
+	input := gdiplusStartupInput{GdiplusVersion: 1}
+	status, _, _ := procGdiplusStart.Call(
+		uintptr(unsafe.Pointer(&loaded.token)),
+		uintptr(unsafe.Pointer(&input)),
+		0,
+	)
+	if int32(status) != 0 || loaded.token == 0 {
+		loaded.err = fmt.Errorf("GdiplusStartup status %d", int32(status))
+		overlayRasterLoaded = loaded
+		return loaded
+	}
+
+	rawChainData, err := overlayAssets.ReadFile("assets/chain-generated-seamless-strip-v2.png")
+	if err != nil {
+		loaded.err = err
+		_, _, _ = procGdiplusStop.Call(loaded.token)
+		loaded.token = 0
+		overlayRasterLoaded = loaded
+		return loaded
+	}
+	chainData, err := prepareChainImageForColorKey(rawChainData)
+	if err != nil {
+		loaded.err = err
+		_, _, _ = procGdiplusStop.Call(loaded.token)
+		loaded.token = 0
+		overlayRasterLoaded = loaded
+		return loaded
+	}
+	var chainStream uintptr
+	loaded.chain, chainStream, loaded.chainWidth, loaded.chainHeight, err = loadGdiplusImage(chainData)
+	if err != nil {
+		loaded.err = err
+		_, _, _ = procGdiplusStop.Call(loaded.token)
+		loaded.token = 0
+		overlayRasterLoaded = loaded
+		return loaded
+	}
+	loaded.chainStream = chainStream
+	overlayRasterLoaded = loaded
+	overlayRasterInit = true
 	return overlayRasterLoaded
 }
 
@@ -220,6 +239,12 @@ func disposeRasterImage(image, stream uintptr) {
 // wired into the shutdown path; after disposal the cached handles are zeroed
 // so a stray repaint cannot use a freed image.
 func disposeOverlayRasterAssets() {
+	overlayRasterMu.Lock()
+	defer overlayRasterMu.Unlock()
+	disposeOverlayRasterAssetsLocked()
+}
+
+func disposeOverlayRasterAssetsLocked() {
 	disposeRasterImage(overlayRasterLoaded.chain, overlayRasterLoaded.chainStream)
 	overlayRasterLoaded.chain, overlayRasterLoaded.chainStream = 0, 0
 	if overlayRasterLoaded.token != 0 {
@@ -228,6 +253,8 @@ func disposeOverlayRasterAssets() {
 	}
 	overlayRasterLoaded.chainWidth = 0
 	overlayRasterLoaded.chainHeight = 0
+	overlayRasterLoaded.err = nil
+	overlayRasterInit = false
 }
 
 func gdiplusGraphics(hdc uintptr) (uintptr, bool) {

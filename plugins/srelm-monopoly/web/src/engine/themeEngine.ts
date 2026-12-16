@@ -192,12 +192,20 @@ export function resolveFontFamilyCss(appearance: AppearanceSettings): string {
   return preset?.family ?? FONT_PRESETS[0].family;
 }
 
+const UPLOADED_FONT_URL_RE = /^\/api\/font(?:\?v=\d+)?$/;
+
+export function sanitizeUploadedFontUrl(url: string): string {
+  const trimmed = typeof url === "string" ? url.trim() : "";
+  return UPLOADED_FONT_URL_RE.test(trimmed) ? trimmed : "";
+}
+
 export function syncUploadedFontFace(url: string): void {
   if (typeof document === "undefined") return;
+  const safeUrl = sanitizeUploadedFontUrl(url);
   const styleId = "srelm-uploaded-font";
   let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
 
-  if (!url) {
+  if (!safeUrl) {
     if (styleEl) styleEl.remove();
     return;
   }
@@ -208,7 +216,7 @@ export function syncUploadedFontFace(url: string): void {
     document.head.appendChild(styleEl);
   }
 
-  const nextCss = `@font-face { font-family: "SrelmUploadedFont"; src: url("${url}"); font-display: swap; }`;
+  const nextCss = `@font-face { font-family: "SrelmUploadedFont"; src: url("${safeUrl}"); font-display: swap; }`;
   if (styleEl.textContent !== nextCss) {
     styleEl.textContent = nextCss;
     if ("fonts" in document) {

@@ -227,6 +227,18 @@ export class LeafBag extends Container {
     return this.bagCount;
   }
 
+  restoreCount(count: number): void {
+    const safe = Number.isFinite(count) ? Math.max(0, Math.min(this.capacity, Math.floor(count))) : 0;
+    this.bagCount = safe;
+    this.countText.text = String(safe);
+    this.updateProgress(this.capacity > 0 ? safe / this.capacity : 0);
+    if (this.isFull() && !this.autoPack) {
+      this.showFullHint();
+    } else {
+      this.hideFullHint();
+    }
+  }
+
   isPulseActive(): boolean {
     return this.pulseActive;
   }

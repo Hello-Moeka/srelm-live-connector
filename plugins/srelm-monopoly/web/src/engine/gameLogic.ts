@@ -6,7 +6,6 @@ import type {
   OverflowRule,
   Player,
   RollAnimationEvent,
-  SrelmGiftEventInput,
   TileActionType,
 } from "../types/monopoly";
 
@@ -154,8 +153,9 @@ export function resolveRollSequence(
   let totalLapsDelta = mainMove.lapsDelta;
   const effectTrace: EffectTraceItem[] = [];
 
-  // 结算格子额外操作（随机传送 / 前进 / 后退 / 回原点 / 直达终点）
+  // 结算格子额外操作（随机传送 / 前进 / 后退 / 回原点 / 直达终点），含环路防护
   const maxDepth = state.appearance.allowChainEffects ? MAX_CHAIN_DEPTH : 1;
+  const visitedPositions = new Set<number>([currentPos]);
   for (let depth = 0; depth < maxDepth; depth++) {
     const landedTile: BoardTile = state.tiles[currentPos];
     if (!landedTile || landedTile.actionType === "none") {
@@ -210,6 +210,10 @@ export function resolveRollSequence(
       break;
     }
     currentPos = nextPos;
+    if (visitedPositions.has(currentPos)) {
+      break;
+    }
+    visitedPositions.add(currentPos);
   }
 
   const finalTile = state.tiles[currentPos];
@@ -265,88 +269,6 @@ export function resolveRollSequence(
         updatedAt: now,
       },
       rollEvent,
-    },
-  };
-}
-
-export function applySrelmGiftEvent(
-  state: GameState,
-  ev: SrelmGiftEventInput,
-): { nextState: GameState; matched: boolean; addedRolls: number; player: Player } {
-  const quantity = Math.max(1, Math.floor(ev.quantity || 1));
-  const matchedRule = state.giftRules.find((rule) => {
-    if (!rule.enabled) return false;
-    const needle = rule.giftName.trim();
-    if (!needle) return false;
-    if (rule.matchType === "blindGiftName") {
-      return ev.blindGiftName === needle;
-    }
-    if (rule.matchType === "giftName") {
-      return ev.giftName === needle;
-    }
-    return ev.giftName === needle || ev.blindGiftName === needle;
-  });
-
-  const addedRolls = matchedRule ? matchedRule.rollsPerUnit * quantity : 0;
-  const now = Date.now();
-  const giftLabel = ev.blindGiftName
-    ? `${ev.blindGiftName}(${ev.giftName}) ×${quantity}`
-    : `${ev.giftName} ×${quantity}`;
-
-  const existingIdx = state.players.findIndex(
-    (p) => p.uid === ev.uid || p.name === ev.uname,
-  );
-
-  let targetPlayer: Player;
-  let nextPlayers: Player[];
-
-  if (existingIdx >= 0) {
-    const existing = state.players[existingIdx];
-    targetPlayer = {
-      ...existing,
-      name: ev.uname || existing.name,
-      avatarUrl: ev.avatarUrl || existing.avatarUrl,
-      rollsLeft: existing.rollsLeft + addedRolls,
-      lastGiftText: giftLabel,
-    };
-    nextPlayers = state.players.map((p, i) => (i === existingIdx ? targetPlayer : p));
-  } else {
-    targetPlayer = {
-      id: `p-${ev.uid}`,
-      uid: ev.uid,
-      name: ev.uname,
-      avatarUrl: ev.avatarUrl,
-      accentColor: pickAccentByUid(ev.uid),
-      position: 0,
-      laps: 0,
-      rollsLeft: addedRolls,
-      totalRolls: 0,
-      lastGiftText: giftLabel,
-      joinedAt: now,
-    };
-    nextPlayers = [...state.players, targetPlayer];
-  }
-
-  const newLog: ActivityLogItem = {
-    id: `log-gift-${now}-${Math.random().toString(36).slice(2, 6)}`,
-    type: "gift",
-    message: matchedRule
-      ? `${targetPlayer.name} 赠送 ${giftLabel} → 摇骰次数 +${addedRolls}`
-      : `${targetPlayer.name} 赠送 ${giftLabel}（未命中加次规则，已入场存档）`,
-    detail: `UID: ${targetPlayer.uid} · 当前剩余 ${targetPlayer.rollsLeft} 次`,
-    ts: now,
-  };
-
-  return {
-    matched: Boolean(matchedRule),
-    addedRolls,
-    player: targetPlayer,
-    nextState: {
-      ...state,
-      players: nextPlayers,
-      selectedPlayerId: state.selectedPlayerId ?? targetPlayer.id,
-      logs: [newLog, ...state.logs].slice(0, 60),
-      updatedAt: now,
     },
   };
 }

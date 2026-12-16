@@ -36,13 +36,25 @@ func (s *seenEventIDs) seenOrRecord(id string) bool {
 		return true
 	}
 	s.set[id] = struct{}{}
-	s.order = append(s.order, id)
-	for len(s.order) > s.capacity {
-		oldest := s.order[0]
-		s.order = s.order[1:]
-		delete(s.set, oldest)
+	if s.capacity > 0 && len(s.order) >= s.capacity {
+		for len(s.order) >= s.capacity {
+			delete(s.set, s.order[0])
+			copy(s.order, s.order[1:])
+			s.order = s.order[:len(s.order)-1]
+		}
 	}
+	s.order = append(s.order, id)
 	return false
+}
+
+func (s *seenEventIDs) has(id string) bool {
+	if id == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.set[id]
+	return ok
 }
 
 func (s *seenEventIDs) snapshot() []string {
@@ -73,13 +85,24 @@ func (s *seenEventIDs) restore(ids []string) {
 	}
 }
 
+func isSeenEventID(id string) bool {
+	return seenEvents.has(id)
+}
+
+func recordSeenEventID(id string) {
+	if id == "" {
+		return
+	}
+	if !seenEvents.seenOrRecord(id) {
+		scheduleRuntimeStateSave()
+	}
+}
+
 // seenEventID records id in the process-wide window. Test code can reset the
 // window with resetSeenEventIDs.
 func seenEventID(id string) bool {
 	seen := seenEvents.seenOrRecord(id)
 	if !seen && id != "" {
-		// The runtime-state store coalesces writes, so recording an event ID
-		// does not add a disk write for every incoming event.
 		scheduleRuntimeStateSave()
 	}
 	return seen

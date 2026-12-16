@@ -12,3 +12,57 @@ export function formatError(error: unknown): string {
   }
   return String(error)
 }
+
+export function sanitizeBrowserSourceUrl(raw: string): string {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return ''
+    }
+    return trimmed
+  } catch {
+    return ''
+  }
+}
+
+export type LogEntry = {
+  id: number
+  line: string
+}
+
+export function reconcileLogEntries(
+  prev: LogEntry[],
+  incoming: string[],
+  allocateId: () => number,
+): LogEntry[] {
+  if (!Array.isArray(incoming) || incoming.length === 0) {
+    return prev.length === 0 ? prev : []
+  }
+  const maxOverlap = Math.min(prev.length, incoming.length)
+  let overlap = 0
+  for (let k = maxOverlap; k >= 1; k -= 1) {
+    let matched = true
+    const offset = prev.length - k
+    for (let i = 0; i < k; i += 1) {
+      if (prev[offset + i].line !== incoming[i]) {
+        matched = false
+        break
+      }
+    }
+    if (matched) {
+      overlap = k
+      break
+    }
+  }
+  if (overlap === incoming.length && prev.length === incoming.length) {
+    return prev
+  }
+  const kept = overlap > 0 ? prev.slice(prev.length - overlap) : []
+  const appended: LogEntry[] = []
+  for (let i = overlap; i < incoming.length; i += 1) {
+    appended.push({ id: allocateId(), line: incoming[i] })
+  }
+  return [...kept, ...appended]
+}

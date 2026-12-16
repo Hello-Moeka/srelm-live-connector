@@ -13,8 +13,11 @@ func writePluginDir(t *testing.T, root, name, version, extraFile, extraContent s
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := `{"name":"` + name + `","version":"` + version + `","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`
+	manifest := `{"name":"` + name + `","version":"` + version + `","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["run.exe"]}}`
 	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "run.exe"), []byte("stub"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if extraFile != "" {
@@ -103,7 +106,8 @@ func TestReplaceZipSuccessAndFailureKeepsOld(t *testing.T) {
 
 	zipPath := filepath.Join(root, "new.zip")
 	writeTestZip(t, zipPath, map[string]string{
-		"sample/plugin.json": `{"name":"sample","version":"1.0.1","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`,
+		"sample/plugin.json": `{"name":"sample","version":"1.0.1","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["run.exe"]}}`,
+		"sample/run.exe":     "stub",
 		"sample/new.txt":     "new",
 	})
 	m, err := ReplaceZip(zipPath, pluginsDir)
@@ -158,7 +162,7 @@ func TestReplaceRequiresExisting(t *testing.T) {
 func TestInspectZipManifestReadsPackageVersionWithoutInstalling(t *testing.T) {
 	zipPath := filepath.Join(t.TempDir(), "update.zip")
 	writeTestZip(t, zipPath, map[string]string{
-		"sample/plugin.json": `{"name":"sample","version":"1.2.3","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`,
+		"sample/plugin.json": `{"name":"sample","version":"1.2.3","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["run.exe"]}}`,
 		"sample/run.exe":     "new",
 	})
 	manifest, err := InspectZipManifest(zipPath)
@@ -205,7 +209,7 @@ func TestDiscoverAllRestoresBackupWhenDestinationIsMissing(t *testing.T) {
 	if err := os.MkdirAll(backupDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	oldManifest := `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`
+	oldManifest := `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["run.exe"]}}`
 	if err := os.WriteFile(filepath.Join(backupDir, "plugin.json"), []byte(oldManifest), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +263,7 @@ func TestDiscoverAllKeepsValidDestinationAndCleansBackup(t *testing.T) {
 	if err := os.MkdirAll(backupDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	oldManifest := `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`
+	oldManifest := `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["run.exe"]}}`
 	if err := os.WriteFile(filepath.Join(backupDir, "plugin.json"), []byte(oldManifest), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +294,7 @@ func TestDiscoverAllRestoresBackupWhenDestinationIsInvalid(t *testing.T) {
 	if err := os.MkdirAll(backupDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	oldManifest := `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`
+	oldManifest := `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["run.exe"]}}`
 	if err := os.WriteFile(filepath.Join(backupDir, "plugin.json"), []byte(oldManifest), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +318,8 @@ func TestStageZipForAndCommitStagedPlugin(t *testing.T) {
 
 	zipPath := filepath.Join(root, "demo-v1.0.1.zip")
 	writeTestZip(t, zipPath, map[string]string{
-		"demo/plugin.json": `{"name":"demo","version":"1.0.1","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`,
+		"demo/plugin.json": `{"name":"demo","version":"1.0.1","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["run.exe"]}}`,
+		"demo/run.exe":     "stub",
 		"demo/new.txt":     "new",
 	})
 

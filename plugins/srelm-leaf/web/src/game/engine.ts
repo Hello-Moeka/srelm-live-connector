@@ -13,7 +13,21 @@ import {
   resetGlowTexture,
 } from './leaf';
 import { SpatialLeafGrid } from './spatialGrid';
-import { resetProgressState, resetTutorialDoneFlag, saveToStorage } from './save';
+import {
+  BOARD_LEAF_KINDS,
+  BOARD_LEAF_STRIDE,
+  consumePendingBagRestore,
+  consumePendingBoardRestore,
+  markSaveDirty,
+  resetProgressState,
+  resetTutorialDoneFlag,
+  type SavedBagState,
+  type SavedBoardState,
+  saveToStorage,
+  setBagSnapshotProvider,
+  setBoardSnapshotProvider,
+  setLiveSaveSyncHandler,
+} from './save';
 import {
   getMasterVolume,
   getShadersEnabled,
@@ -140,6 +154,7 @@ export class LeafEngine implements TutorialHost {
   private tutorialSpawned = new Set<LeafSprite>();
   private tutorialStats = { picks: 0, thrown: 0, solved: 0 };
   private pendingTutorialReplay = false;
+  private boardProvider: (() => SavedBoardState | null) | null = null;
 
   private layers: LeafLayerManager | null = null;
   private fx: FXLayer | null = null;
@@ -215,7 +230,6 @@ export class LeafEngine implements TutorialHost {
 
     const bagSheet = await Assets.load<Texture>(bagSheetUrl);
     const rightClickTex = await Assets.load<Texture>(rightClickUrl);
-    await this.preloadFonts();
 
     this.leafBag = new LeafBag(bagSheet, rightClickTex, getBagCapacity());
     this.leafBag.relayout(app.screen.height);
@@ -242,7 +256,6 @@ export class LeafEngine implements TutorialHost {
 
     this.leafBag.on('consumed', this.spawnThrownBag);
     this.leafBag.on('intake', this.onBagIntake);
-    this.refreshFontsWhenReady();
 
     app.canvas.addEventListener('contextmenu', this.onContextMenu);
     app.canvas.addEventListener('mousedown', this.onMouseDown);
@@ -270,6 +283,30 @@ export class LeafEngine implements TutorialHost {
     uiState.panelOpen = false;
     uiState.endShiftModalOpen = false;
 
+    const savedBoard = consumePendingBoardRestore();
+    if (savedBoard) {
+      this.restoreBoard(savedBoard);
+    }
+    const savedBag = consumePendingBagRestore();
+    if (savedBag) {
+      if (savedBag.bagCount > 0) {
+        this.leafBag.restoreCount(savedBag.bagCount);
+      }
+      for (const cnt of savedBag.thrownBags) {
+        if (cnt > 0) {
+          this.spawnThrownBag(cnt);
+        }
+      }
+    }
+    this.boardProvider = () => this.captureBoardSnapshot();
+    setBoardSnapshotProvider(this.boardProvider);
+    setBagSnapshotProvider((): SavedBagState | null => {
+      const bagCount = this.leafBag?.getCount() ?? 0;
+      const thrownBags = this.thrownBags.filter((b) => !b.isSolved()).map((b) => b.leafCount);
+      return bagCount > 0 || thrownBags.length > 0 ? { bagCount, thrownBags } : null;
+    });
+    setLiveSaveSyncHandler((cleared) => this.applyRemoteStateToLiveEngine(cleared));
+
     window.addEventListener('keydown', this.onKeyDown);
     app.ticker.add(this.onTick);
   }
@@ -293,57 +330,65 @@ export class LeafEngine implements TutorialHost {
     };
   }
 
-  private async preloadFonts(): Promise<void> {
-    if (typeof document === 'undefined' || !document.fonts) return;
-    await Promise.all(
-      [
-        { spec: '400 36px "Special Elite"', sample: '0123456789' },
-        { spec: '400 36px "Noto Sans SC"', sample: '容量数量' },
-      ].map(async ({ spec, sample }) => {
-        const deadline = performance.now() + 3000;
-        while (performance.now() < deadline) {
-          if (document.fonts.check(spec, sample)) return;
-          try {
-            await document.fonts.load(spec, sample);
-          } catch {
-            // ignore font load timeout
-          }
-          if (document.fonts.check(spec, sample)) return;
-          await new Promise((r) => setTimeout(r, 120));
-        }
-      })
-    );
-  }
+  private applyRemoteStateToLiveEngine(cleared: boolean): void {
+    const app = this.app;
+    if (!app) return;
 
-  private refreshFontsWhenReady(): void {
-    if (typeof document === 'undefined' || !document.fonts) return;
-    const spec = '400 36px "Special Elite"';
-    const sample = '0123456789';
-    const deadline = performance.now() + 15000;
-    const refresh = () => {
-      this.leafBag?.refreshFonts();
-    };
-    void (async () => {
-      while (performance.now() < deadline) {
-        if (document.fonts.check(spec, sample)) {
-          refresh();
-          return;
+    for (const leaf of this.leaves) {
+      leaf.destroy({ children: true });
+    }
+    this.leaves = [];
+    for (const bag of this.thrownBags) {
+      app.stage.removeChild(bag);
+      bag.destroy({ children: true });
+    }
+    this.thrownBags = [];
+    this.draggedBag = null;
+    this.activeBag = null;
+    this.fx?.clearEffects();
+    this.goldParticles?.clear();
+    this.clearLeafIndexes();
+    this.columnTop = [];
+    this.columnRows.clear();
+    this.intakeTracker.reset();
+    leafQueue.state.onScreen = 0;
+    this.pointerDown = false;
+    this.pickupAccum = 0;
+    this.spawnAccum = 0;
+
+    if (cleared) {
+      consumePendingBoardRestore();
+      consumePendingBagRestore();
+      this.leafBag?.resetCount();
+      this.syncBagSkills(true);
+      this.lastGold = progressState.gold;
+      return;
+    }
+
+    this.syncBagSkills(false);
+    const savedBoard = consumePendingBoardRestore();
+    if (savedBoard) {
+      this.restoreBoard(savedBoard);
+    }
+    const savedBag = consumePendingBagRestore();
+    this.leafBag?.restoreCount(savedBag?.bagCount ?? 0);
+    if (savedBag) {
+      for (const cnt of savedBag.thrownBags) {
+        if (cnt > 0) {
+          this.spawnThrownBag(cnt);
         }
-        try {
-          await document.fonts.load(spec, sample);
-        } catch {
-          // ignore
-        }
-        if (document.fonts.check(spec, sample)) {
-          refresh();
-          return;
-        }
-        await new Promise((r) => setTimeout(r, 300));
       }
-    })();
+    }
+    this.lastGold = progressState.gold;
   }
 
   dispose(): void {
+    setLiveSaveSyncHandler(null);
+    setBagSnapshotProvider(null);
+    if (this.boardProvider) {
+      setBoardSnapshotProvider(null);
+      this.boardProvider = null;
+    }
     this.tutorial = null;
     this.pendingTutorialReplay = false;
     this.tutorialSpawned.clear();
@@ -421,6 +466,17 @@ export class LeafEngine implements TutorialHost {
       this.lastScreenW = app.screen.width;
       this.lastScreenH = app.screen.height;
       this.leafBag?.relayout(app.screen.height);
+      const nextCols = Math.max(1, Math.floor((app.screen.width - MARGIN * 2) / CELL_SIZE));
+      const nextTop = Array(nextCols).fill(0);
+      this.columnRows.forEach((rowsSet, col) => {
+        if (col < 0 || col >= nextCols) return;
+        let top = 0;
+        rowsSet.forEach((r) => {
+          if (r + 1 > top) top = r + 1;
+        });
+        nextTop[col] = top;
+      });
+      this.columnTop = nextTop;
     }
 
     this.layers?.update(dtMs);
@@ -589,14 +645,22 @@ export class LeafEngine implements TutorialHost {
       this.cellByLeaf.set(leaf, target.cell);
       spawned++;
     }
+    if (spawned > 0) {
+      markSaveDirty();
+    }
     return spawned;
   }
 
   private resolvePoolTextures(pool: DropPoolSpec): LeafTextureSpec[] {
     const specs: LeafTextureSpec[] = [];
     if (pool.usePresets) {
-      for (const tex of this.presetTextures) {
-        specs.push({ texture: tex, displaySize: Math.round(tex.width * LEAF_BASE_SCALE) });
+      for (let i = 0; i < this.presetTextures.length; i++) {
+        const tex = this.presetTextures[i];
+        specs.push({
+          texture: tex,
+          displaySize: Math.round(tex.width * LEAF_BASE_SCALE),
+          presetIndex: i,
+        });
       }
     }
     for (const id of pool.customIds) {
@@ -606,8 +670,13 @@ export class LeafEngine implements TutorialHost {
       }
     }
     if (specs.length === 0) {
-      for (const tex of this.presetTextures) {
-        specs.push({ texture: tex, displaySize: Math.round(tex.width * LEAF_BASE_SCALE) });
+      for (let i = 0; i < this.presetTextures.length; i++) {
+        const tex = this.presetTextures[i];
+        specs.push({
+          texture: tex,
+          displaySize: Math.round(tex.width * LEAF_BASE_SCALE),
+          presetIndex: i,
+        });
       }
     }
     return specs;
@@ -711,6 +780,7 @@ export class LeafEngine implements TutorialHost {
     this.cellByLeaf.set(leaf, nextCell);
     const dist = Math.hypot(tx - leaf.x, ty - leaf.y);
     leaf.retarget(tx, ty, (dist / FALL_SPEED) * 1000);
+    markSaveDirty();
   }
 
   private freeCell(leaf: LeafSprite): void {
@@ -811,12 +881,15 @@ export class LeafEngine implements TutorialHost {
     swapPopInsert(this.enteringLeaves, this.enteringIndex, leaf);
   }
 
-  private registerLanded(leaf: LeafSprite): void {
+  private registerLanded(leaf: LeafSprite, notifyDirty = true): void {
     swapPopInsert(this.landedLeaves, this.landedIndex, leaf);
     if (leaf.kind !== 'normal') {
       swapPopInsert(this.specialLanded, this.specialIndex, leaf);
     }
     this.landedGrid.insert(leaf);
+    if (notifyDirty) {
+      markSaveDirty();
+    }
   }
 
   private unregisterLanded(leaf: LeafSprite): void {
@@ -919,7 +992,7 @@ export class LeafEngine implements TutorialHost {
     const lx = leaf.x;
     const ly = leaf.y;
     const reward = calcCollectLeafReward(kind);
-    if (reward.extraLeaves > 0 && this.leafBag && !this.leafBag.isFull()) {
+    for (let ex = 0; ex < reward.extraLeaves && this.leafBag && !this.leafBag.isFull(); ex++) {
       const full = this.leafBag.collect();
       this.leafBag.pulseCollect(full);
     }
@@ -971,9 +1044,11 @@ export class LeafEngine implements TutorialHost {
     if (hits.length === 0) return;
     const snapshot = hits.slice();
     const target = getGoldTarget() ?? { x: cx, y: cy };
+    let collected = 0;
     for (let i = snapshot.length - 1; i >= 0; i--) {
       const leaf = snapshot[i];
       if (!leaf.isPickable()) continue;
+      collected++;
       const reward = calcCollectLeafReward('gold');
       if (reward.gold.gt(0)) addGold(reward.gold);
       this.intakeTracker.noteIntake(1);
@@ -982,6 +1057,10 @@ export class LeafEngine implements TutorialHost {
       leaf.goldify();
       this.beginCollectingLeaf(leaf, target);
       this.fx?.goldRing(lx, ly, 52);
+      markSaveDirty();
+    }
+    if (collected > 0) {
+      leafQueue.collectMany(collected);
     }
   }
 
@@ -1330,6 +1409,7 @@ export class LeafEngine implements TutorialHost {
     app.stage.removeChild(bag);
     bag.destroy({ children: true });
     this.refreshActiveBag();
+    markSaveDirty();
   }
 
   private startDrag(bag: ThrownBag, gx: number, gy: number): void {
@@ -1365,10 +1445,11 @@ export class LeafEngine implements TutorialHost {
     let spawned = 0;
 
     for (let i = 0; i < count; i++) {
-      const tex = this.presetTextures[i % this.presetTextures.length];
+      const presetIndex = i % this.presetTextures.length;
+      const tex = this.presetTextures[presetIndex];
       if (!tex) continue;
       const displaySize = Math.round(tex.width * LEAF_BASE_SCALE);
-      const leaf = new LeafSprite({ texture: tex, displaySize }, 'normal');
+      const leaf = new LeafSprite({ texture: tex, displaySize, presetIndex }, 'normal');
       const ang = (Math.PI * 2 * i) / Math.max(1, count) + Math.random() * 0.35;
       const dist = i === 0 ? 0 : 78 + Math.random() * 34;
       const tx = cx + Math.cos(ang) * dist;
@@ -1505,11 +1586,194 @@ export class LeafEngine implements TutorialHost {
     this.pointerDown = false;
     this.pickupAccum = 0;
     this.spawnAccum = 0;
+    markSaveDirty();
+  }
+
+  captureBoardSnapshot(): SavedBoardState | null {
+    const app = this.app;
+    if (!app) return null;
+
+    let validCount = 0;
+    for (let i = 0; i < this.leaves.length; i++) {
+      const leaf = this.leaves[i];
+      if (this.tutorialSpawned.has(leaf) || leaf.stateNow === 'collecting') continue;
+      validCount++;
+    }
+    if (validCount === 0) return null;
+
+    const dropIds: string[] = [];
+    const dropIndexMap = new Map<string, number>();
+    const leaves = new Array<number>(validCount * BOARD_LEAF_STRIDE);
+    let offset = 0;
+
+    for (let i = 0; i < this.leaves.length; i++) {
+      const leaf = this.leaves[i];
+      if (this.tutorialSpawned.has(leaf) || leaf.stateNow === 'collecting') continue;
+
+      const cell = this.cellByLeaf.get(leaf);
+      const col = cell !== undefined ? unpackGridCol(cell) : -1;
+      const row = cell !== undefined ? unpackGridRow(cell) : -1;
+      const kindIdx = Math.max(0, BOARD_LEAF_KINDS.indexOf(leaf.kind));
+
+      let texCode = 0;
+      if (leaf.dropId !== null) {
+        let dropIdx = dropIndexMap.get(leaf.dropId);
+        if (dropIdx === undefined) {
+          dropIdx = dropIds.length;
+          dropIndexMap.set(leaf.dropId, dropIdx);
+          dropIds.push(leaf.dropId);
+        }
+        texCode = -(dropIdx + 1);
+      } else {
+        texCode = leaf.presetIndex >= 0 ? leaf.presetIndex : 0;
+      }
+
+      leaves[offset++] = Math.round(leaf.savedX);
+      leaves[offset++] = Math.round(leaf.savedY);
+      leaves[offset++] = col;
+      leaves[offset++] = row;
+      leaves[offset++] = Math.round(leaf.savedRotation * 100);
+      leaves[offset++] = kindIdx;
+      leaves[offset++] = texCode;
+    }
+
+    return {
+      screenW: Math.round(app.screen.width),
+      screenH: Math.round(app.screen.height),
+      dropIds,
+      leaves,
+    };
+  }
+
+  private restoreBoard(saved: SavedBoardState): number {
+    const app = this.app;
+    if (!app || this.presetTextures.length === 0) return 0;
+
+    const screenW = app.screen.width > 0 ? app.screen.width : saved.screenW;
+    const screenH = app.screen.height > 0 ? app.screen.height : saved.screenH;
+    const cols = Math.max(1, Math.floor((screenW - MARGIN * 2) / CELL_SIZE));
+    const rows = Math.max(1, Math.floor((screenH - MARGIN * 2) / CELL_SIZE));
+    if (this.columnTop.length !== cols) {
+      this.columnTop = Array(cols).fill(0);
+    }
+    const sameSize = Math.abs(screenW - saved.screenW) <= 2 && Math.abs(screenH - saved.screenH) <= 2;
+
+    let restored = 0;
+    const data = saved.leaves;
+    for (
+      let i = 0;
+      i + BOARD_LEAF_STRIDE <= data.length && this.leaves.length < MAX_ON_SCREEN;
+      i += BOARD_LEAF_STRIDE
+    ) {
+      const rawX = data[i];
+      const rawY = data[i + 1];
+      const rawCol = data[i + 2];
+      const rawRow = data[i + 3];
+      const rot100 = data[i + 4];
+      const kindIdx = data[i + 5];
+      const texCode = data[i + 6];
+
+      let spec: LeafTextureSpec | null = null;
+      if (texCode < 0) {
+        const dropId = saved.dropIds[-texCode - 1];
+        const dropTex = dropId ? getDropTexture(dropId) : null;
+        if (dropTex) {
+          spec = { texture: dropTex, displaySize: getDropDisplayWidth(dropTex), dropId };
+        }
+      }
+      if (!spec) {
+        const presetCount = this.presetTextures.length;
+        const rawIdx = texCode >= 0 ? texCode : 0;
+        const pIdx = ((rawIdx % presetCount) + presetCount) % presetCount;
+        const pTex = this.presetTextures[pIdx];
+        if (!pTex) continue;
+        spec = {
+          texture: pTex,
+          displaySize: Math.round(pTex.width * LEAF_BASE_SCALE),
+          presetIndex: pIdx,
+        };
+      }
+
+      let x = sameSize ? rawX : Math.round((rawX / saved.screenW) * screenW);
+      let y = sameSize ? rawY : Math.round(screenH - (saved.screenH - rawY));
+      x = Math.max(MARGIN, Math.min(Math.max(MARGIN, screenW - MARGIN), x));
+      y = Math.max(MARGIN, Math.min(Math.max(MARGIN, screenH - MARGIN), y));
+
+      let col = rawCol;
+      let row = rawRow;
+      if (!sameSize || col < 0 || col >= cols || row < 0 || row >= rows) {
+        col = Math.max(0, Math.min(cols - 1, Math.floor((x - MARGIN) / CELL_SIZE)));
+        row = Math.max(0, Math.min(rows - 1, Math.floor((screenH - MARGIN - y) / CELL_SIZE)));
+      }
+
+      let cell = packGridCell(col, row);
+      if (this.occupiedCells.has(cell)) {
+        let placed = false;
+        for (let rCand = Math.max(row + 1, this.columnTop[col]); rCand < rows; rCand++) {
+          const candCell = packGridCell(col, rCand);
+          if (!this.occupiedCells.has(candCell)) {
+            row = rCand;
+            cell = candCell;
+            placed = true;
+            break;
+          }
+        }
+        if (!placed) {
+          for (let dc = 1; dc < cols && !placed; dc++) {
+            for (const cCand of [col - dc, col + dc]) {
+              if (cCand < 0 || cCand >= cols) continue;
+              const rCand = this.columnTop[cCand];
+              if (rCand < rows) {
+                const candCell = packGridCell(cCand, rCand);
+                if (!this.occupiedCells.has(candCell)) {
+                  col = cCand;
+                  row = rCand;
+                  cell = candCell;
+                  placed = true;
+                  break;
+                }
+              }
+            }
+          }
+        }
+        if (placed) {
+          x = MARGIN + col * CELL_SIZE + CELL_SIZE / 2;
+          y = screenH - MARGIN - row * CELL_SIZE - CELL_SIZE / 2;
+        }
+      }
+
+      const kind = BOARD_LEAF_KINDS[kindIdx] ?? 'normal';
+      const leaf = new LeafSprite(spec, kind);
+      leaf.placeLanded(x, y, rot100 / 100);
+
+      if (this.layers) {
+        this.layers.add(leaf);
+      } else {
+        app.stage.addChild(leaf);
+      }
+      swapPopInsert(this.leaves, this.leafIndex, leaf);
+      this.registerLanded(leaf, false);
+
+      if (!this.occupiedCells.has(cell)) {
+        this.occupiedCells.add(cell);
+        this.rowsFor(col).add(row);
+        this.columnTop[col] = Math.max(this.columnTop[col], row + 1);
+        this.cellByLeaf.set(leaf, cell);
+      }
+      restored++;
+    }
+
+    if (restored > 0) {
+      leafQueue.confirmOnScreen(restored);
+    }
+    return restored;
   }
 
   doEndShift(): void {
     if (this.tutorial?.running) this.tutorial.finish();
+    const nextShiftCount = progressState.shiftCount + 1;
     resetProgressState();
+    progressState.shiftCount = nextShiftCount;
     this.clearAllLeaves();
     uiState.endShiftModalOpen = false;
     this.closePanel();
@@ -1525,17 +1789,24 @@ export class LeafEngine implements TutorialHost {
       return;
     }
     const { width, height } = this.app.screen;
+    let spawned = 0;
     for (let i = 0; i < count; i++) {
-      const tex = this.presetTextures[i % this.presetTextures.length];
+      const presetIndex = i % this.presetTextures.length;
+      const tex = this.presetTextures[presetIndex];
       if (!tex) continue;
       const displaySize = Math.round(tex.width * LEAF_BASE_SCALE);
-      const leaf = new LeafSprite({ texture: tex, displaySize }, kind);
+      const leaf = new LeafSprite({ texture: tex, displaySize, presetIndex }, kind);
       const target = this.pickScatterTarget(width, height);
       const sx = target.x + (Math.random() * 2 - 1) * 30;
       const sy = -displaySize - 20 - Math.random() * 80;
       leaf.startEnter(sx, sy, target.x, target.y, 700);
       this.addActiveLeaf(leaf, this.app);
       this.cellByLeaf.set(leaf, target.cell);
+      spawned++;
+    }
+    if (spawned > 0) {
+      leafQueue.confirmOnScreen(spawned);
+      markSaveDirty();
     }
   }
 }

@@ -6,6 +6,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"lockchain-base/internal/fsutil"
 )
 
 // UninstallCleanupPaths 读取清单 lifecycle.uninstallCleanup 中声明的相对路径。
@@ -14,26 +16,7 @@ func UninstallCleanupPaths(m Manifest) ([]string, error) {
 	if m.Lifecycle == nil {
 		return nil, nil
 	}
-	raw, ok := m.Lifecycle["uninstallCleanup"]
-	if !ok || raw == nil {
-		return nil, nil
-	}
-	switch v := raw.(type) {
-	case []string:
-		return append([]string(nil), v...), nil
-	case []any:
-		out := make([]string, 0, len(v))
-		for i, item := range v {
-			s, ok := item.(string)
-			if !ok {
-				return nil, fmt.Errorf("lifecycle.uninstallCleanup[%d] 必须是字符串", i)
-			}
-			out = append(out, s)
-		}
-		return out, nil
-	default:
-		return nil, fmt.Errorf("lifecycle.uninstallCleanup 必须是字符串数组")
-	}
+	return append([]string(nil), m.Lifecycle.UninstallCleanup...), nil
 }
 
 // Uninstall 安全卸载插件：
@@ -101,6 +84,36 @@ func Uninstall(pluginsDir, pluginDataDir string, m Manifest) error {
 		// 两个目录都不存在时仍需保证声明路径合法（已在上一步完成），再报错。
 		return fmt.Errorf("插件不存在：%s", m.Name)
 	}
+	if pluginExists {
+		isReparse, err := fsutil.IsReparseOrSymlink(pluginDir)
+		if err != nil {
+			return fmt.Errorf("检查插件目录安全性失败 (%s)：%w", pluginDir, err)
+		}
+		if isReparse {
+			return fmt.Errorf("拒绝卸载：插件目录 %s 是符号链接或目录联接点", pluginDir)
+		}
+	}
+	if dataExists {
+		isReparse, err := fsutil.IsReparseOrSymlink(dataDir)
+		if err != nil {
+			return fmt.Errorf("检查插件数据目录安全性失败 (%s)：%w", dataDir, err)
+		}
+		if isReparse {
+			return fmt.Errorf("拒绝卸载：插件数据目录 %s 是符号链接或目录联接点", dataDir)
+		}
+	}
+
+	// 验证 uninstallCleanup 的真实落盘祖先不穿过中间 Junction / 符号链接。
+	for _, target := range pluginTargets {
+		if err := ensureNoReparseInChain(pluginDir, target); err != nil {
+			return err
+		}
+	}
+	for _, target := range dataTargets {
+		if err := ensureNoReparseInChain(dataDir, target); err != nil {
+			return err
+		}
+	}
 
 	// 删除声明的清理路径（仅限两目录内部）。
 	for _, target := range pluginTargets {
@@ -122,6 +135,34 @@ func Uninstall(pluginsDir, pluginDataDir string, m Manifest) error {
 	if dataExists {
 		if err := os.RemoveAll(dataDir); err != nil {
 			return fmt.Errorf("删除插件数据目录失败：%w", err)
+		}
+	}
+	return nil
+}
+
+func ensureNoReparseInChain(root, target string) error {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return err
+	}
+	if rel == "." {
+		return nil
+	}
+	cur := root
+	for _, part := range strings.Split(rel, string(os.PathSeparator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		isReparse, err := fsutil.IsReparseOrSymlink(cur)
+		if os.IsNotExist(err) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if isReparse {
+			return fmt.Errorf("uninstallCleanup 路径包含符号链接或目录联接点：%s", cur)
 		}
 	}
 	return nil

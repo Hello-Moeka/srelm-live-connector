@@ -198,8 +198,23 @@ func TestPluginProcessContract(t *testing.T) {
 		t.Fatalf("expected discarded=0 after burst, got %+v", burstPayload)
 	}
 
-	// 5. Plugin mode must disable POST /api/debug/event (404)
-	dbgResp, err := http.Post(baseURL+"/api/debug/event", "application/json", strings.NewReader(`{"price":10}`))
+	// 5. Fetch writeToken from /api/state, verify plugin mode still disables POST /api/debug/event (404)
+	stateTokResp, err := http.Get(baseURL + "/api/state")
+	if err != nil {
+		t.Fatalf("GET /api/state for token failed: %v", err)
+	}
+	var tokDoc map[string]any
+	_ = json.NewDecoder(stateTokResp.Body).Decode(&tokDoc)
+	_ = stateTokResp.Body.Close()
+	writeTok, _ := tokDoc["writeToken"].(string)
+	if writeTok == "" {
+		t.Fatalf("expected non-empty writeToken in GET /api/state, got %+v", tokDoc)
+	}
+
+	dbgReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/debug/event", strings.NewReader(`{"price":10}`))
+	dbgReq.Header.Set("Content-Type", "application/json")
+	dbgReq.Header.Set("X-Srelm-Token", writeTok)
+	dbgResp, err := http.DefaultClient.Do(dbgReq)
 	if err != nil {
 		t.Fatalf("debug post failed: %v", err)
 	}
@@ -210,6 +225,7 @@ func TestPluginProcessContract(t *testing.T) {
 
 	// 6. Verify /api/state persists to SRELM_PLUGIN_DATA_DIR
 	putReq, _ := http.NewRequest(http.MethodPut, baseURL+"/api/state", strings.NewReader(`{"save":{"version":3,"gold":"256","pp":2}}`))
+	putReq.Header.Set("X-Srelm-Token", writeTok)
 	putResp, err := http.DefaultClient.Do(putReq)
 	if err != nil {
 		t.Fatalf("PUT /api/state failed: %v", err)

@@ -103,7 +103,13 @@ import {
   type TourBubbleSide,
   type TourStep,
 } from './OnboardingTour'
-import { formatError, shouldFollowLogs } from './uiUtils'
+import {
+  formatError,
+  type LogEntry,
+  reconcileLogEntries,
+  sanitizeBrowserSourceUrl,
+  shouldFollowLogs,
+} from './uiUtils'
 import './App.css'
 
 type PageKey = 'live' | 'plugins' | 'simulator' | 'logs'
@@ -221,7 +227,8 @@ export default function App() {
   const [pluginTab, setPluginTab] = useState<PluginTab>('overview')
   const [configDraft, setConfigDraft] = useState<Record<string, any>>({})
   const [scanOptions, setScanOptions] = useState<Record<string, string[]>>({})
-  const [busy, setBusy] = useState('')
+  const [busyCounts, setBusyCounts] = useState<Record<string, number>>({})
+  const [logEntries, setLogEntries] = useState<LogEntry[]>([])
   const [notice, setNotice] = useState<Notice | null>(null)
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
   const [closeRequest, setCloseRequest] = useState<CloseRequest | null>(null)
@@ -232,8 +239,23 @@ export default function App() {
   const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null)
   const [baseChangelogOpen, setBaseChangelogOpen] = useState(false)
   const [updatePrefsOpen, setUpdatePrefsOpen] = useState(false)
+  const [startupUpdateOpen, setStartupUpdateOpen] = useState(false)
+  const [startupChangelogOpen, setStartupChangelogOpen] = useState(false)
+  const [oneClickRunning, setOneClickRunning] = useState(false)
+  const [oneClickStatus, setOneClickStatus] = useState('')
+  const [oneClickError, setOneClickError] = useState('')
   const baseTourCheckedRef = useRef(false)
-  const dialogRef = useRef<HTMLFormElement>(null)
+  const startupPromptShownRef = useRef(false)
+  const oneClickRunningRef = useRef(false)
+  oneClickRunningRef.current = oneClickRunning
+  const nextLogIdRef = useRef(1)
+  const nextLogId = () => nextLogIdRef.current++
+  const closeDialogRef = useRef<HTMLFormElement>(null)
+  const confirmDialogRef = useRef<HTMLFormElement>(null)
+  const startupUpdateDialogRef = useRef<HTMLFormElement>(null)
+
+  const isBusyKey = (key: string) => (busyCounts[key] ?? 0) > 0
+  const anyBusy = Object.keys(busyCounts).length > 0
 
   useEffect(() => {
     let alive = true
@@ -258,6 +280,18 @@ export default function App() {
     const cancelUpdateState = EventsOn('updater:state', (...data: any[]) => {
       const next = eventPayload<main.UpdateStateView>(data)
       if (next) setUpdateState(next)
+    })
+    const cancelStartupPrompt = EventsOn('updater:startup-prompt', (...data: any[]) => {
+      const next = eventPayload<main.UpdateStateView>(data)
+      if (!next) return
+      setUpdateState(next)
+      if (!startupPromptShownRef.current) {
+        startupPromptShownRef.current = true
+        setStartupChangelogOpen(false)
+        setOneClickError('')
+        setOneClickStatus('')
+        setStartupUpdateOpen(true)
+      }
     })
     const cancelUpdateProgress = EventsOn('updater:progress', (...data: any[]) => {
       const next = eventPayload<UpdateProgress>(data)
@@ -313,10 +347,7 @@ export default function App() {
     const cancelLog = EventsOn('app:log', (...data: any[]) => {
       const line = typeof data[0] === 'string' ? data[0] : ''
       if (!line) return
-      setSnapshot((current) => {
-        if (!current) return current
-        return { ...current, logs: [...current.logs, line].slice(-500) } as main.Snapshot
-      })
+      setLogEntries((current) => [...current, { id: nextLogId(), line }].slice(-500))
     })
     const cancelCloseRequest = EventsOn('app:close-request', (...data: any[]) => {
       const payload = eventPayload<CloseRequest>(data)
@@ -326,6 +357,7 @@ export default function App() {
       alive = false
       cancelSnapshot()
       cancelUpdateState()
+      cancelStartupPrompt()
       cancelUpdateProgress()
       cancelUpdateResumed()
       cancelState()
@@ -362,7 +394,7 @@ export default function App() {
       setPluginTourOpen(false)
       return
     }
-    if (baseTourOpen || confirmRequest || closeRequest) return
+    if (baseTourOpen || confirmRequest || closeRequest || startupUpdateOpen) return
     try {
       const seen = window.localStorage.getItem(pluginOnboardingStorageKey(pluginName))
       if (!seen) {
@@ -372,17 +404,29 @@ export default function App() {
     } catch {
       // 忽略本地存储不可用情况
     }
-  }, [detail?.plugin.name, detail?.onboarding?.steps?.length, baseTourOpen, Boolean(confirmRequest), Boolean(closeRequest)])
+  }, [
+    detail?.plugin.name,
+    detail?.onboarding?.steps?.length,
+    baseTourOpen,
+    Boolean(confirmRequest),
+    Boolean(closeRequest),
+    startupUpdateOpen,
+  ])
 
   useEffect(() => {
-    if (confirmRequest || closeRequest) {
+    if (confirmRequest || closeRequest || startupUpdateOpen) {
       setBaseTourOpen(false)
       setPluginTourOpen(false)
     }
-  }, [Boolean(confirmRequest), Boolean(closeRequest)])
+  }, [Boolean(confirmRequest), Boolean(closeRequest), startupUpdateOpen])
 
   useEffect(() => {
-    if (!confirmRequest && !closeRequest) return
+    if (!confirmRequest && !closeRequest && !startupUpdateOpen) return
+    const activeRef = closeRequest
+      ? closeDialogRef
+      : confirmRequest
+        ? confirmDialogRef
+        : startupUpdateDialogRef
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const focusableSelector = [
       'button:not([disabled])',
@@ -393,7 +437,7 @@ export default function App() {
       '[tabindex]:not([tabindex="-1"])',
     ].join(',')
     const frame = window.requestAnimationFrame(() => {
-      const surface = dialogRef.current
+      const surface = activeRef.current
       if (!surface) return
       const first = surface.querySelector<HTMLElement>(focusableSelector)
       first?.focus()
@@ -401,17 +445,18 @@ export default function App() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
-        if (confirmRequest) {
-          setConfirmRequest(null)
-        }
         if (closeRequest) {
           setCloseRequest(null)
           void ResolveCloseAction('cancel')
+        } else if (confirmRequest) {
+          setConfirmRequest(null)
+        } else if (startupUpdateOpen && !oneClickRunningRef.current) {
+          setStartupUpdateOpen(false)
         }
         return
       }
       if (event.key !== 'Tab') return
-      const surface = dialogRef.current
+      const surface = activeRef.current
       if (!surface) return
       const items = Array.from(surface.querySelectorAll<HTMLElement>(focusableSelector))
       if (items.length === 0) {
@@ -434,7 +479,7 @@ export default function App() {
       document.removeEventListener('keydown', onKeyDown)
       previous?.focus()
     }
-  }, [Boolean(confirmRequest), Boolean(closeRequest)])
+  }, [Boolean(confirmRequest), Boolean(closeRequest), startupUpdateOpen])
 
   useEffect(() => {
     if (!snapshot?.plugins.length) {
@@ -448,6 +493,7 @@ export default function App() {
 
   const applySnapshot = (next: main.Snapshot) => {
     setSnapshot(next)
+    setLogEntries((current) => reconcileLogEntries(current, next.logs ?? [], nextLogId))
     setLoadError('')
     setDetail((current) => {
       if (!current) return null
@@ -533,7 +579,7 @@ export default function App() {
     successMessage?: string,
     options: { refreshOnError?: boolean } = {},
   ) => {
-    setBusy(key)
+    setBusyCounts((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 }))
     try {
       await operation()
       if (successMessage) showNotice(successMessage)
@@ -547,7 +593,15 @@ export default function App() {
         }
       }
     } finally {
-      setBusy('')
+      setBusyCounts((current) => {
+        const nextCount = (current[key] ?? 0) - 1
+        if (nextCount > 0) {
+          return { ...current, [key]: nextCount }
+        }
+        const next = { ...current }
+        delete next[key]
+        return next
+      })
     }
   }
 
@@ -623,15 +677,94 @@ export default function App() {
     if (page === 'plugins' && detail) setDetail(null)
   }
 
+  const refreshPluginDetail = async (name: string) => {
+    try {
+      const next = await GetPluginDetail(name)
+      setDetail(next)
+    } catch {
+      // 刷新失败时保留现有详情视图，避免打断编辑
+    }
+  }
+
+  const closeRequestDialog = closeRequest && (
+    <div className="modal-backdrop" role="presentation">
+      <form
+        className="confirm-dialog close-dialog"
+        ref={closeDialogRef}
+        role="dialog"
+        aria-labelledby="close-dialog-title"
+        aria-modal="true"
+        onSubmit={(event) => {
+          event.preventDefault()
+          setCloseRequest(null)
+          void ResolveCloseAction('cancel')
+        }}
+      >
+        <div className="confirm-icon">
+          <Power size={22} />
+        </div>
+        <div>
+          <h2 id="close-dialog-title">关闭 {snapshot?.app.name || '应用'}</h2>
+          <p>
+            {closeRequest.trayAvailable
+              ? '选择最小化到托盘，或直接退出应用。'
+              : '系统托盘当前不可用。'}
+          </p>
+        </div>
+        <div className="confirm-actions close-actions">
+          <button
+            className="button secondary"
+            type="button"
+            onClick={() => {
+              setCloseRequest(null)
+              void ResolveCloseAction('cancel')
+            }}
+          >
+            取消
+          </button>
+          {closeRequest.trayAvailable && (
+            <button
+              className="button secondary"
+              type="button"
+              onClick={() => {
+                setCloseRequest(null)
+                void ResolveCloseAction('minimize').catch((error) =>
+                  setNotice({ tone: 'error', text: formatError(error) }),
+                )
+              }}
+            >
+              <Minimize2 size={16} />
+              最小化到托盘
+            </button>
+          )}
+          <button
+            className="button danger"
+            type="button"
+            onClick={() => {
+              setCloseRequest(null)
+              void ResolveCloseAction('exit')
+            }}
+          >
+            <Power size={16} />
+            直接退出
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+
   if (!snapshot) {
     return (
-      <div className="startup-screen">
-        <div className="brand-mark large">
-          <Link2 size={24} />
+      <>
+        <div className="startup-screen">
+          <div className="brand-mark large">
+            <Link2 size={24} />
+          </div>
+          <strong>SrelmB站玩法连接器</strong>
+          <span>{loadError ? `启动失败：${loadError}` : '正在载入应用状态…'}</span>
         </div>
-        <strong>SrelmB站玩法连接器</strong>
-        <span>{loadError ? `启动失败：${loadError}` : '正在载入应用状态…'}</span>
-      </div>
+        {closeRequestDialog}
+      </>
     )
   }
 
@@ -732,6 +865,88 @@ export default function App() {
       `已在线安装插件 ${displayName || name}`,
     )
 
+  const startupBasePending = Boolean(updateState?.base?.updateAvailable && !updateState.base.ignored)
+  const startupPluginList = Object.values(pluginUpdates).filter((item) => item.updateAvailable)
+  const startupCompatiblePlugins = startupPluginList.filter((item) => item.compatible)
+  const canOneClickBase = Boolean(startupBasePending && updateState?.base?.writable)
+  const canOneClickUpdate = startupCompatiblePlugins.length > 0 || canOneClickBase
+
+  const handleOneClickUpdate = async () => {
+    if (oneClickRunningRef.current || !updateState) return
+    oneClickRunningRef.current = true
+    setOneClickRunning(true)
+    setOneClickError('')
+    setOneClickStatus('正在准备一键更新…')
+    const succeeded: string[] = []
+    const failed: string[] = []
+    try {
+      await execute('one-click-update', async () => {
+        for (let index = 0; index < startupCompatiblePlugins.length; index += 1) {
+          const item = startupCompatiblePlugins[index]
+          setOneClickStatus(
+            `正在更新插件 ${item.displayName || item.name} (${index + 1}/${startupCompatiblePlugins.length})…`,
+          )
+          try {
+            const next = await UpdatePluginOnline(item.name)
+            applySnapshot(next)
+            setDetail(null)
+            succeeded.push(item.displayName || item.name)
+          } catch (error) {
+            failed.push(`${item.displayName || item.name}：${formatError(error)}`)
+          }
+        }
+        let latestState: main.UpdateStateView
+        try {
+          latestState = await GetUpdateState()
+          setUpdateState(latestState)
+        } catch (error) {
+          setOneClickError(`读取更新状态失败：${formatError(error)}`)
+          throw error
+        }
+
+        if (failed.length > 0) {
+          setOneClickError(`部分插件更新失败：${failed.join('；')}。请先处理后再继续。`)
+          throw new Error(failed.join('；'))
+        }
+
+        const shouldUpgradeBase = Boolean(
+          latestState.base?.updateAvailable &&
+            !latestState.base.ignored &&
+            latestState.base.writable,
+        )
+        if (shouldUpgradeBase) {
+          try {
+            if (!latestState.base.staged) {
+              setOneClickStatus(`正在下载底座 v${latestState.base.latestVersion}…`)
+              const afterDownload = await DownloadBaseUpdate()
+              setUpdateState(afterDownload)
+            }
+            setOneClickStatus('正在重启应用底座并恢复运行中插件…')
+            await ApplyBaseUpdateAndRestart()
+          } catch (error) {
+            setOneClickError(`底座更新失败：${formatError(error)}`)
+            throw error
+          }
+          return
+        }
+
+        const hasRemaining =
+          (latestState.base?.updateAvailable && !latestState.base.ignored) ||
+          Object.values(latestState.plugins ?? {}).some((pl) => pl.updateAvailable)
+        if (!hasRemaining) {
+          setStartupUpdateOpen(false)
+        }
+        if (succeeded.length > 0) {
+          showNotice(`已完成 ${succeeded.length} 个插件一键更新`, 'success')
+        }
+      })
+    } finally {
+      oneClickRunningRef.current = false
+      setOneClickRunning(false)
+      setOneClickStatus('')
+    }
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -780,12 +995,12 @@ export default function App() {
             <div className="sidebar-update-actions">
               <button
                 className="sidebar-update-btn"
-                disabled={Boolean(busy) || Boolean(updateState?.checking)}
+                disabled={anyBusy || Boolean(updateState?.checking)}
                 onClick={() => void handleCheckUpdates()}
                 title="检查底座与插件在线更新"
                 type="button"
               >
-                <RotateCw className={updateState?.checking || busy === 'check-updates' ? 'spin' : ''} size={12} />
+                <RotateCw className={updateState?.checking || isBusyKey('check-updates') ? 'spin' : ''} size={12} />
                 <span>{updateState?.checking ? '检查中' : '检查更新'}</span>
                 {availableUpdateCount > 0 && <span className="sidebar-update-dot" />}
               </button>
@@ -854,7 +1069,7 @@ export default function App() {
                 <label className="update-pref-check">
                   <input
                     checked={updateState.autoCheckOnStartup}
-                    disabled={Boolean(busy)}
+                    disabled={anyBusy}
                     onChange={(event) =>
                       void execute('update-prefs', async () => {
                         setUpdateState(
@@ -869,7 +1084,7 @@ export default function App() {
                 <label className="update-pref-check">
                   <input
                     checked={updateState.allowFallbackMirror}
-                    disabled={Boolean(busy)}
+                    disabled={anyBusy}
                     onChange={(event) =>
                       void execute('update-prefs', async () => {
                         setUpdateState(
@@ -940,7 +1155,7 @@ export default function App() {
                   {!updateState.base.staged && updateState.base.latestVersion && (
                     <button
                       className="button subtle small-btn"
-                      disabled={Boolean(busy)}
+                      disabled={anyBusy}
                       onClick={() =>
                         void execute('ignore-base-update', async () => {
                           setUpdateState(await IgnoreBaseUpdate(updateState.base.latestVersion))
@@ -954,7 +1169,7 @@ export default function App() {
                   {updateState.base.staged ? (
                     <button
                       className="button primary small-btn"
-                      disabled={Boolean(busy)}
+                      disabled={anyBusy}
                       onClick={handleApplyBaseRestart}
                       type="button"
                     >
@@ -964,12 +1179,12 @@ export default function App() {
                   ) : (
                     <button
                       className="button primary small-btn"
-                      disabled={Boolean(busy) || !updateState.base.writable}
+                      disabled={anyBusy || !updateState.base.writable}
                       onClick={() => void handleDownloadBaseUpdate()}
                       type="button"
                     >
                       <Download size={14} />
-                      {busy === 'download-base-update' ? '正在下载…' : '下载更新'}
+                      {isBusyKey('download-base-update') ? '正在下载…' : '下载更新'}
                     </button>
                   )}
                 </div>
@@ -981,12 +1196,12 @@ export default function App() {
             <LivePage
               auth={snapshot.auth}
               live={snapshot.live}
-              busy={busy === 'save-live'}
-              connectionBusy={busy === 'connect-live' || busy === 'disconnect-live'}
+              busy={isBusyKey('save-live')}
+              connectionBusy={isBusyKey('connect-live') || isBusyKey('disconnect-live')}
               authBusy={
-                busy === 'start-qr' ||
-                busy === 'restore-auth' ||
-                busy === 'logout-bili'
+                isBusyKey('start-qr') ||
+                isBusyKey('restore-auth') ||
+                isBusyKey('logout-bili')
               }
               onStartLogin={() =>
                 execute(
@@ -1066,7 +1281,8 @@ export default function App() {
             <PluginsPage
               plugins={snapshot.plugins}
               selected={selectedPlugin}
-              busy={busy}
+              anyBusy={anyBusy}
+              isBusyKey={isBusyKey}
               onSelect={setSelectedPlugin}
               onEnter={enterPlugin}
               onToggle={(name, enabled) =>
@@ -1210,11 +1426,13 @@ export default function App() {
             <PluginDetailPage
               detail={detail}
               tab={pluginTab}
-              busy={busy}
+              anyBusy={anyBusy}
+              isBusyKey={isBusyKey}
               configDraft={configDraft}
               scanOptions={scanOptions}
               onBack={leaveDetail}
               onTab={setPluginTab}
+              onRefreshDetail={() => void refreshPluginDetail(detail.plugin.name)}
               onOpenGuide={() => setPluginTourOpen(true)}
               onNotice={showNotice}
               onConfigChange={(key, value) =>
@@ -1241,16 +1459,19 @@ export default function App() {
                   '插件配置已保存',
                 )
               }
-              onSaveFile={(path, content) =>
-                execute(
+              onSaveFile={async (path, content) => {
+                let saved = false
+                await execute(
                   `save-file:${path}`,
                   async () => {
                     const next = await SavePluginFile(detail.plugin.name, path, content)
                     setDetail(next)
+                    saved = true
                   },
                   '插件文件已保存',
                 )
-              }
+                return saved
+              }}
               onAction={(action) => {
                 const run = async (value?: number) => {
                   const next =
@@ -1295,7 +1516,7 @@ export default function App() {
           {activePage === 'simulator' && (
             <SimulatorPage
               plugins={snapshot.plugins}
-              busy={busy === 'simulate'}
+              busy={isBusyKey('simulate')}
               onSend={(request) =>
                 execute('simulate', async () => {
                   const result = await SendSimulator(request)
@@ -1308,8 +1529,8 @@ export default function App() {
 
           {activePage === 'logs' && (
             <LogsPage
-              logs={snapshot.logs}
-              busy={busy === 'clear-logs'}
+              logs={logEntries}
+              busy={isBusyKey('clear-logs')}
               onClear={() =>
                 execute(
                   'clear-logs',
@@ -1321,7 +1542,10 @@ export default function App() {
                 )
               }
               onCopy={() => {
-                const latest = snapshot.logs.slice(-20).join('\n')
+                const latest = logEntries
+                  .slice(-20)
+                  .map((entry) => entry.line)
+                  .join('\n')
                 ClipboardSetText(latest)
                   .then((copied) =>
                     showNotice(
@@ -1352,68 +1576,158 @@ export default function App() {
         </div>
       )}
 
-      {closeRequest && (
+      {startupUpdateOpen && updateState && (
         <div className="modal-backdrop" role="presentation">
           <form
-            className="confirm-dialog close-dialog"
-            ref={dialogRef}
+            className="confirm-dialog startup-update-dialog"
+            ref={startupUpdateDialogRef}
             role="dialog"
-            aria-labelledby="close-dialog-title"
+            aria-labelledby="startup-update-title"
             aria-modal="true"
             onSubmit={(event) => {
               event.preventDefault()
-              setCloseRequest(null)
-              void ResolveCloseAction('cancel')
+              void handleOneClickUpdate()
             }}
           >
             <div className="confirm-icon">
-              <Power size={22} />
+              <ArrowUpCircle size={22} />
             </div>
-            <div>
-              <h2 id="close-dialog-title">关闭 {snapshot?.app.name || '应用'}</h2>
+            <div className="startup-update-body">
+              <h2 id="startup-update-title">发现新版本更新</h2>
               <p>
-                {closeRequest.trayAvailable
-                  ? '选择最小化到托盘，或直接退出应用。'
-                  : '系统托盘当前不可用。'}
+                检测到可用的在线更新。点击“一键更新”将自动升级兼容插件与底座，并在重启后恢复运行中插件。
               </p>
+
+              <div className="startup-update-list">
+                {startupBasePending && (
+                  <div className="startup-update-item">
+                    <div className="startup-update-item-head">
+                      <strong>Srelm 直播底座</strong>
+                      <div className="startup-update-meta">
+                        <span className="startup-update-ver">
+                          v{updateState.base.currentVersion} → v{updateState.base.latestVersion}
+                        </span>
+                        {updateState.base.size > 0 && (
+                          <span className="update-size-pill">{formatBytes(updateState.base.size)}</span>
+                        )}
+                        {updateState.base.staged && (
+                          <span className="plugin-update-pill">已就绪</span>
+                        )}
+                      </div>
+                    </div>
+                    {!updateState.base.writable && updateState.base.readOnlyReason && (
+                      <p className="startup-update-note warn">{updateState.base.readOnlyReason}</p>
+                    )}
+                    {updateState.base.changelog && (
+                      <div>
+                        <button
+                          className="button subtle small-btn"
+                          onClick={() => setStartupChangelogOpen((prev) => !prev)}
+                          type="button"
+                        >
+                          {startupChangelogOpen ? '收起底座更新说明' : '查看底座更新说明'}
+                        </button>
+                        {startupChangelogOpen && (
+                          <pre className="update-changelog">{updateState.base.changelog}</pre>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {startupPluginList.map((pl) => (
+                  <div className="startup-update-item" key={pl.name}>
+                    <div className="startup-update-item-head">
+                      <strong>{pl.displayName || pl.name}</strong>
+                      <div className="startup-update-meta">
+                        <span className="startup-update-ver">
+                          v{pl.currentVersion} → v{pl.latestVersion}
+                        </span>
+                        {pl.size > 0 && (
+                          <span className="update-size-pill">{formatBytes(pl.size)}</span>
+                        )}
+                        <span className={`plugin-update-pill ${pl.compatible ? '' : 'blocked'}`}>
+                          {pl.compatible ? '可热更新' : '需升级底座'}
+                        </span>
+                      </div>
+                    </div>
+                    {!pl.compatible && pl.incompatReason && (
+                      <p className="startup-update-note warn">{pl.incompatReason}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {(oneClickRunning || updateProgress) && (
+                <div className="startup-update-progress">
+                  <div className="update-progress-bar">
+                    <div
+                      className="update-progress-fill"
+                      style={{
+                        width: `${Math.min(100, Math.max(8, updateProgress?.percent ?? 15))}%`,
+                      }}
+                    />
+                  </div>
+                  <span className="update-progress-text">
+                    {updateProgress ? formatProgressText(updateProgress) : oneClickStatus}
+                  </span>
+                </div>
+              )}
+
+              {oneClickError && <p className="startup-update-note warn">{oneClickError}</p>}
             </div>
+
             <div className="confirm-actions close-actions">
-              <button
-                className="button secondary"
-                type="button"
-                onClick={() => {
-                  setCloseRequest(null)
-                  void ResolveCloseAction('cancel')
-                }}
-              >
-                取消
-              </button>
-              {closeRequest.trayAvailable && (
+              {startupBasePending &&
+                startupPluginList.length === 0 &&
+                !updateState.base.staged &&
+                updateState.base.latestVersion && (
+                  <button
+                    className="button subtle"
+                    disabled={oneClickRunning}
+                    onClick={() => {
+                      const ver = updateState.base.latestVersion
+                      void execute('ignore-base-update', async () => {
+                        setUpdateState(await IgnoreBaseUpdate(ver))
+                        setStartupUpdateOpen(false)
+                      })
+                    }}
+                    type="button"
+                  >
+                    忽略此版本
+                  </button>
+                )}
+              {startupPluginList.length > 0 && (
                 <button
                   className="button secondary"
-                  type="button"
+                  disabled={oneClickRunning}
                   onClick={() => {
-                    setCloseRequest(null)
-                    void ResolveCloseAction('minimize').catch((error) =>
-                      setNotice({ tone: 'error', text: formatError(error) }),
-                    )
+                    setStartupUpdateOpen(false)
+                    selectPage('plugins')
                   }}
+                  type="button"
                 >
-                  <Minimize2 size={16} />
-                  最小化到托盘
+                  前往插件页
                 </button>
               )}
               <button
-                className="button danger"
+                className="button secondary"
+                disabled={oneClickRunning}
+                onClick={() => setStartupUpdateOpen(false)}
                 type="button"
-                onClick={() => {
-                  setCloseRequest(null)
-                  void ResolveCloseAction('exit')
-                }}
               >
-                <Power size={16} />
-                直接退出
+                稍后提醒
               </button>
+              {canOneClickUpdate && (
+                <button
+                  className="button primary"
+                  disabled={oneClickRunning || anyBusy}
+                  type="submit"
+                >
+                  <Download size={15} />
+                  {oneClickRunning ? '正在更新…' : '一键更新'}
+                </button>
+              )}
             </div>
           </form>
         </div>
@@ -1423,7 +1737,7 @@ export default function App() {
         <div className="modal-backdrop" role="presentation">
           <form
             className="confirm-dialog"
-            ref={dialogRef}
+            ref={confirmDialogRef}
             role="dialog"
             aria-labelledby="confirm-dialog-title"
             aria-modal="true"
@@ -1494,6 +1808,8 @@ export default function App() {
           </form>
         </div>
       )}
+
+      {closeRequestDialog}
 
       <OnboardingTour
         open={baseTourOpen}
@@ -1572,6 +1888,14 @@ function LivePage({
   const activeConnection = ['connecting', 'authenticated', 'reconnecting'].includes(
     live.connectionState,
   )
+
+  useEffect(() => {
+    setRoom(live.room)
+  }, [live.room])
+
+  useEffect(() => {
+    setAutoConnect(live.enabled)
+  }, [live.enabled])
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -1932,7 +2256,8 @@ function LivePage({
 function PluginsPage({
   plugins,
   selected,
-  busy,
+  anyBusy,
+  isBusyKey,
   onSelect,
   onEnter,
   onToggle,
@@ -1955,7 +2280,8 @@ function PluginsPage({
 }: {
   plugins: main.PluginView[]
   selected: string
-  busy: string
+  anyBusy: boolean
+  isBusyKey: (key: string) => boolean
   onSelect: (name: string) => void
   onEnter: (name: string) => void
   onToggle: (name: string, enabled: boolean) => void
@@ -2019,25 +2345,25 @@ function PluginsPage({
           <div className="toolbar-actions">
             <button
               className="icon-text-button"
-              disabled={Boolean(busy) || Boolean(updateState?.checking)}
+              disabled={anyBusy || Boolean(updateState?.checking)}
               onClick={onCheckUpdates}
               type="button"
             >
-              <RotateCw className={busy === 'check-updates' || updateState?.checking ? 'spin' : ''} size={16} />
+              <RotateCw className={isBusyKey('check-updates') || updateState?.checking ? 'spin' : ''} size={16} />
               检查更新
             </button>
             <button
               className="icon-text-button"
-              disabled={Boolean(busy)}
+              disabled={anyBusy}
               onClick={onRefresh}
               type="button"
             >
-              <RefreshCw className={busy === 'refresh-plugins' ? 'spin' : ''} size={16} />
+              <RefreshCw className={isBusyKey('refresh-plugins') ? 'spin' : ''} size={16} />
               刷新
             </button>
             <button
               className="icon-text-button"
-              disabled={Boolean(busy)}
+              disabled={anyBusy}
               onClick={onImportZip}
               type="button"
             >
@@ -2046,7 +2372,7 @@ function PluginsPage({
             </button>
             <button
               className="icon-text-button"
-              disabled={Boolean(busy)}
+              disabled={anyBusy}
               onClick={onImportFolder}
               type="button"
             >
@@ -2055,7 +2381,7 @@ function PluginsPage({
             </button>
             <button
               className="icon-text-button"
-              disabled={!current || Boolean(busy)}
+              disabled={!current || anyBusy}
               onClick={() => current && onUpdateZip(current.name)}
               type="button"
             >
@@ -2064,7 +2390,7 @@ function PluginsPage({
             </button>
             <button
               className="icon-text-button"
-              disabled={!current || Boolean(busy)}
+              disabled={!current || anyBusy}
               onClick={() => current && onUpdateFolder(current.name)}
               type="button"
             >
@@ -2120,7 +2446,7 @@ function PluginsPage({
                   </td>
                   <td className="mono-cell">
                     <div className="plugin-version-cell">
-                      <span>{item.version}</span>
+                      <span className="plugin-version-current">{item.version}</span>
                       {pluginUpdates[item.name]?.updateAvailable && (
                         <span
                           className={`plugin-update-pill ${pluginUpdates[item.name].compatible ? '' : 'blocked'}`}
@@ -2213,20 +2539,20 @@ function PluginsPage({
               currentUpdate.compatible ? (
                 <button
                   className="button primary"
-                  disabled={Boolean(busy)}
+                  disabled={anyBusy}
                   onClick={() => onUpdateOnline(current.name)}
                   title="不断播在线热更新"
                   type="button"
                 >
                   <Download size={15} />
-                  {busy === `online-update:${current.name}`
+                  {isBusyKey(`online-update:${current.name}`)
                     ? '热更新中…'
                     : `热更新 v${currentUpdate.latestVersion}`}
                 </button>
               ) : currentUpdate.requiresBaseUpdate ? (
                 <button
                   className="button primary"
-                  disabled={Boolean(busy)}
+                  disabled={anyBusy}
                   onClick={onUpgradeBase}
                   title={currentUpdate.incompatReason}
                   type="button"
@@ -2248,7 +2574,7 @@ function PluginsPage({
             )}
             <button
               className="button secondary"
-              disabled={!current?.enabled || current.running || Boolean(busy)}
+              disabled={!current?.enabled || current.running || anyBusy}
               onClick={() => current && onStart(current.name)}
               type="button"
             >
@@ -2257,7 +2583,7 @@ function PluginsPage({
             </button>
             <button
               className="button secondary"
-              disabled={!current?.running || Boolean(busy)}
+              disabled={!current?.running || anyBusy}
               onClick={() => current && onStop(current.name)}
               type="button"
             >
@@ -2266,7 +2592,7 @@ function PluginsPage({
             </button>
             <button
               className="button secondary danger-action"
-              disabled={!current || Boolean(busy)}
+              disabled={!current || anyBusy}
               onClick={() => current && onUninstall(current.name)}
               type="button"
             >
@@ -2276,7 +2602,7 @@ function PluginsPage({
             <span className="action-divider" />
             <button
               className="button subtle"
-              disabled={Boolean(busy)}
+              disabled={anyBusy}
               onClick={onStartAll}
               type="button"
             >
@@ -2284,7 +2610,7 @@ function PluginsPage({
             </button>
             <button
               className="button subtle"
-              disabled={runningCount === 0 || Boolean(busy)}
+              disabled={runningCount === 0 || anyBusy}
               onClick={onStopAll}
               type="button"
             >
@@ -2292,7 +2618,7 @@ function PluginsPage({
             </button>
             <button
               className="button primary"
-              disabled={!current?.running || Boolean(busy)}
+              disabled={!current?.running || anyBusy}
               onClick={() => current && onEnter(current.name)}
               type="button"
             >
@@ -2334,17 +2660,17 @@ function PluginsPage({
                   {item.compatible ? (
                     <button
                       className="button primary small-btn"
-                      disabled={Boolean(busy)}
+                      disabled={anyBusy}
                       onClick={() => onInstallOnline(item.name, item.displayName)}
                       type="button"
                     >
                       <Download size={14} />
-                      {busy === `online-install:${item.name}` ? '安装中…' : '在线安装'}
+                      {isBusyKey(`online-install:${item.name}`) ? '安装中…' : '在线安装'}
                     </button>
                   ) : item.requiresBaseUpdate ? (
                     <button
                       className="button primary small-btn"
-                      disabled={Boolean(busy)}
+                      disabled={anyBusy}
                       onClick={onUpgradeBase}
                       title={item.incompatReason}
                       type="button"
@@ -2376,11 +2702,13 @@ function PluginsPage({
 function PluginDetailPage({
   detail,
   tab,
-  busy,
+  anyBusy,
+  isBusyKey,
   configDraft,
   scanOptions,
   onBack,
   onTab,
+  onRefreshDetail,
   onOpenGuide,
   onNotice,
   onConfigChange,
@@ -2391,23 +2719,29 @@ function PluginDetailPage({
 }: {
   detail: main.PluginDetail
   tab: PluginTab
-  busy: string
+  anyBusy: boolean
+  isBusyKey: (key: string) => boolean
   configDraft: Record<string, any>
   scanOptions: Record<string, string[]>
   onBack: () => void
   onTab: (tab: PluginTab) => void
+  onRefreshDetail: () => void
   onOpenGuide: () => void
   onNotice: (text: string, tone?: 'success' | 'error' | 'info') => void
   onConfigChange: (key: string, value: any) => void
   onScan: (key: string) => void
   onSaveConfig: () => void
-  onSaveFile: (path: string, content: string) => void
+  onSaveFile: (path: string, content: string) => Promise<boolean>
   onAction: (action: plugin.Action) => void
 }) {
   const [activeFile, setActiveFile] = useState(detail.files[0]?.path ?? '')
   const [fileDrafts, setFileDrafts] = useState<Record<string, string>>(() =>
     Object.fromEntries(detail.files.map((file) => [file.path, file.content])),
   )
+  const lastServerFilesRef = useRef<Record<string, string>>(
+    Object.fromEntries(detail.files.map((file) => [file.path, file.content])),
+  )
+  const [rulesKeyRevision, setRulesKeyRevision] = useState(0)
   const [configValidation, setConfigValidation] = useState<Record<string, string>>({})
   const fields = configFields(detail.plugin.configSchema)
   const visibleFields = fields.filter(({ property }) =>
@@ -2426,7 +2760,35 @@ function PluginDetailPage({
 
   useEffect(() => {
     setConfigValidation({})
+    const fresh = Object.fromEntries(detail.files.map((file) => [file.path, file.content]))
+    lastServerFilesRef.current = fresh
+    setFileDrafts(fresh)
+    setActiveFile(detail.files[0]?.path ?? '')
+    setRulesKeyRevision(0)
   }, [detail.plugin.name])
+
+  useEffect(() => {
+    const prevServer = lastServerFilesRef.current
+    const nextServer = Object.fromEntries(detail.files.map((file) => [file.path, file.content]))
+    setFileDrafts((current) => {
+      const updated: Record<string, string> = { ...current }
+      for (const file of detail.files) {
+        const wasClean = !(file.path in current) || current[file.path] === prevServer[file.path]
+        if (wasClean) {
+          updated[file.path] = file.content
+        }
+      }
+      return updated
+    })
+    lastServerFilesRef.current = nextServer
+  }, [detail.files])
+
+  const switchDetailTab = (nextTab: PluginTab) => {
+    onTab(nextTab)
+    if (nextTab === 'files' || nextTab === 'rules') {
+      onRefreshDetail()
+    }
+  }
 
   return (
     <div className="page-stack detail-stack">
@@ -2467,8 +2829,8 @@ function PluginDetailPage({
           className={tab === 'overview' ? 'active' : ''}
           data-tab="overview"
           id="plugin-tab-overview"
-          onClick={() => onTab('overview')}
-          onKeyDown={(event) => moveRovingTab(event, onTab)}
+          onClick={() => switchDetailTab('overview')}
+          onKeyDown={(event) => moveRovingTab(event, switchDetailTab)}
           role="tab"
           tabIndex={tab === 'overview' ? 0 : -1}
           type="button"
@@ -2482,8 +2844,8 @@ function PluginDetailPage({
           className={tab === 'config' ? 'active' : ''}
           data-tab="config"
           id="plugin-tab-config"
-          onClick={() => onTab('config')}
-          onKeyDown={(event) => moveRovingTab(event, onTab)}
+          onClick={() => switchDetailTab('config')}
+          onKeyDown={(event) => moveRovingTab(event, switchDetailTab)}
           role="tab"
           tabIndex={tab === 'config' ? 0 : -1}
           type="button"
@@ -2498,8 +2860,8 @@ function PluginDetailPage({
             className={tab === 'rules' ? 'active' : ''}
             data-tab="rules"
             id="plugin-tab-rules"
-            onClick={() => onTab('rules')}
-            onKeyDown={(event) => moveRovingTab(event, onTab)}
+            onClick={() => switchDetailTab('rules')}
+            onKeyDown={(event) => moveRovingTab(event, switchDetailTab)}
             role="tab"
             tabIndex={tab === 'rules' ? 0 : -1}
             type="button"
@@ -2516,8 +2878,8 @@ function PluginDetailPage({
             className={tab === 'files' ? 'active' : ''}
             data-tab="files"
             id="plugin-tab-files"
-            onClick={() => onTab('files')}
-            onKeyDown={(event) => moveRovingTab(event, onTab)}
+            onClick={() => switchDetailTab('files')}
+            onKeyDown={(event) => moveRovingTab(event, switchDetailTab)}
             role="tab"
             tabIndex={tab === 'files' ? 0 : -1}
             type="button"
@@ -2605,7 +2967,7 @@ function PluginDetailPage({
               {detail.plugin.actions.map((action) => (
                 <button
                   className="operation-button"
-                  disabled={Boolean(busy)}
+                  disabled={anyBusy}
                   key={action.id}
                   onClick={() => onAction(action)}
                   type="button"
@@ -2662,14 +3024,14 @@ function PluginDetailPage({
                 property={property}
                 runtimeUrl={String(detail.plugin.state.browserSourceUrl || '')}
                 value={configDraft[key]}
-                disabled={busy === 'save-config'}
+                disabled={isBusyKey('save-config')}
                 onChange={(value) => onConfigChange(key, value)}
                 onScan={() => onScan(key)}
                 onNotice={onNotice}
                 onValidityChange={(message) =>
                   setConfigValidation((current) => ({ ...current, [key]: message }))
                 }
-                scanning={busy === `scan:${key}`}
+                scanning={isBusyKey(`scan:${key}`)}
               />
             ))}
             {visibleFields.length === 0 && (
@@ -2689,7 +3051,7 @@ function PluginDetailPage({
               )}
               <span>
                 {configInvalid
-                  ? '存在无效 JSON，修正后才能保存'
+                  ? '存在无效输入，修正后才能保存'
                   : configDirty
                     ? '保存后将立即应用'
                     : '配置已同步'}
@@ -2698,7 +3060,7 @@ function PluginDetailPage({
             <button
               className="button primary"
               disabled={
-                busy === 'save-config' ||
+                isBusyKey('save-config') ||
                 visibleFields.length === 0 ||
                 !configDirty ||
                 configInvalid
@@ -2706,7 +3068,7 @@ function PluginDetailPage({
               onClick={onSaveConfig}
               type="button"
             >
-              {busy === 'save-config' ? (
+              {isBusyKey('save-config') ? (
                 <RefreshCw className="spin" size={16} />
               ) : (
                 <Save size={16} />
@@ -2725,11 +3087,14 @@ function PluginDetailPage({
           role="tabpanel"
         >
           <EventRulesEditor
-            key={detail.plugin.name}
+            key={`${detail.plugin.name}:${rulesKeyRevision}`}
             pluginName={detail.plugin.name}
             initial={rulesView}
             onDirtyChange={setRulesDirty}
             onNotice={onNotice}
+            onViewSync={() => {
+              onRefreshDetail()
+            }}
           />
         </div>
       )}
@@ -2795,16 +3160,21 @@ function PluginDetailPage({
                 </div>
                 <button
                   className="button primary"
-                  disabled={Boolean(selectedFile.error) || busy === `save-file:${selectedFile.path}`}
-                  onClick={() =>
-                    onSaveFile(
-                      selectedFile.path,
-                      fileDrafts[selectedFile.path] ?? selectedFile.content,
-                    )
-                  }
+                  disabled={Boolean(selectedFile.error) || isBusyKey(`save-file:${selectedFile.path}`)}
+                  onClick={() => {
+                    void (async () => {
+                      const ok = await onSaveFile(
+                        selectedFile.path,
+                        fileDrafts[selectedFile.path] ?? selectedFile.content,
+                      )
+                      if (ok && selectedFile.path.endsWith('.json')) {
+                        setRulesKeyRevision((n) => n + 1)
+                      }
+                    })()
+                  }}
                   type="button"
                 >
-                  {busy === `save-file:${selectedFile.path}` ? (
+                  {isBusyKey(`save-file:${selectedFile.path}`) ? (
                     <RefreshCw className="spin" size={16} />
                   ) : (
                     <Save size={16} />
@@ -2860,13 +3230,16 @@ function ConfigField({
   const copyTemplate = typeof property['x-copyUrlTemplate'] === 'string'
     ? property['x-copyUrlTemplate']
     : ''
-  const copyUrl = runtimeUrl || (copyTemplate ? expandUrlTemplate(copyTemplate, persistedValues) : '')
+  const rawCopyUrl = runtimeUrl || (copyTemplate ? expandUrlTemplate(copyTemplate, persistedValues) : '')
+  const copyUrl = sanitizeBrowserSourceUrl(rawCopyUrl)
   const secret = property['x-secret'] === true
   const keyCapture = property['x-keyCapture'] === true
   const [showSecret, setShowSecret] = useState(false)
   const [capturingKey, setCapturingKey] = useState(false)
   const [jsonDraft, setJsonDraft] = useState(() => formatJSONDraft(value))
   const [jsonError, setJsonError] = useState('')
+  const [numberDraft, setNumberDraft] = useState<string | null>(null)
+  const [numberError, setNumberError] = useState('')
   const lastJSONValue = useRef('')
   const validityChangeRef = useRef(onValidityChange)
   validityChangeRef.current = onValidityChange
@@ -2880,8 +3253,19 @@ function ConfigField({
   }, [value])
 
   useEffect(() => {
-    validityChangeRef.current(type === 'array' || type === 'object' ? jsonError : '')
-  }, [jsonError, type])
+    setNumberDraft(null)
+    setNumberError('')
+  }, [value])
+
+  useEffect(() => {
+    if (type === 'array' || type === 'object') {
+      validityChangeRef.current(jsonError)
+    } else if (type === 'integer' || type === 'number') {
+      validityChangeRef.current(numberError)
+    } else {
+      validityChangeRef.current('')
+    }
+  }, [jsonError, numberError, type])
 
   useEffect(() => {
     if (!capturingKey) return
@@ -2961,22 +3345,44 @@ function ConfigField({
           )}
         </div>
       ) : type === 'integer' || type === 'number' ? (
-        <input
-          disabled={disabled}
-          id={`config-${fieldKey}`}
-          max={property.maximum}
-          min={property.minimum}
-          step={type === 'integer' ? 1 : 0.1}
-          type="number"
-          value={Number(value ?? 0)}
-          onChange={(event) =>
-            onChange(
-              type === 'integer'
-                ? Number.parseInt(event.target.value, 10)
-                : Number(event.target.value),
-            )
-          }
-        />
+        <div className="json-config-field">
+          <input
+            disabled={disabled}
+            id={`config-${fieldKey}`}
+            max={property.maximum}
+            min={property.minimum}
+            step={type === 'integer' ? 1 : 'any'}
+            type="number"
+            value={
+              numberDraft !== null
+                ? numberDraft
+                : value === undefined || value === null || Number.isNaN(Number(value))
+                  ? ''
+                  : String(value)
+            }
+            onChange={(event) => {
+              const raw = event.target.value
+              setNumberDraft(raw)
+              if (raw.trim() === '') {
+                setNumberError('请输入有效数字')
+                return
+              }
+              const parsed = Number(raw)
+              if (!Number.isFinite(parsed) || (type === 'integer' && !Number.isInteger(parsed))) {
+                setNumberError(type === 'integer' ? '请输入有效整数' : '请输入有效数字')
+                return
+              }
+              setNumberError('')
+              onChange(parsed)
+            }}
+            onBlur={() => {
+              if (!numberError) {
+                setNumberDraft(null)
+              }
+            }}
+          />
+          {numberError && <small className="field-error">{numberError}</small>}
+        </div>
       ) : type === 'array' || type === 'object' ? (
         <div className="json-config-field">
           <textarea
@@ -3358,7 +3764,7 @@ function LogsPage({
   onClear,
   onCopy,
 }: {
-  logs: string[]
+  logs: LogEntry[]
   busy: boolean
   onClear: () => void
   onCopy: () => void
@@ -3367,7 +3773,7 @@ function LogsPage({
   const logRef = useRef<HTMLDivElement>(null)
   const followLatestRef = useRef(true)
   const filtered = query
-    ? logs.filter((line) => line.toLowerCase().includes(query.toLowerCase()))
+    ? logs.filter((entry) => entry.line.toLowerCase().includes(query.toLowerCase()))
     : logs
 
   useEffect(() => {
@@ -3429,10 +3835,10 @@ function LogsPage({
           ref={logRef}
         >
           {filtered.length > 0 ? (
-            filtered.map((line, index) => (
-              <div className="log-line" key={`${index}-${line}`}>
+            filtered.map((entry, index) => (
+              <div className="log-line" key={entry.id}>
                 <span className="log-index">{String(index + 1).padStart(3, '0')}</span>
-                <span>{line}</span>
+                <span>{entry.line}</span>
               </div>
             ))
           ) : (

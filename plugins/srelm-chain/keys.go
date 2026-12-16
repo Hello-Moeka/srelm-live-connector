@@ -29,6 +29,23 @@ func IsMouseVK(vk uint32) bool {
 	return vk == VKMouseLeft || vk == VKMouseRight || vk == VKMouseMiddle
 }
 
+// normalizeHookVK maps Win32 WH_KEYBOARD_LL physical modifier codes (left/right
+// Shift, Ctrl, Alt) and numpad digits to the canonical VK codes produced by ParseVK.
+func normalizeHookVK(vk uint32) uint32 {
+	switch vk {
+	case 0xA0, 0xA1: // VK_LSHIFT, VK_RSHIFT
+		return 0x10
+	case 0xA2, 0xA3: // VK_LCONTROL, VK_RCONTROL
+		return 0x11
+	case 0xA4, 0xA5: // VK_LMENU, VK_RMENU
+		return 0x12
+	}
+	if vk >= 0x60 && vk <= 0x69 { // VK_NUMPAD0..VK_NUMPAD9
+		return 0x30 + (vk - 0x60)
+	}
+	return vk
+}
+
 func ParseVK(name string) (uint32, error) {
 	n := strings.ToUpper(strings.TrimSpace(name))
 	// Accept "Mouse Left", "mouse-left" and "MOUSE_LEFT" spellings.

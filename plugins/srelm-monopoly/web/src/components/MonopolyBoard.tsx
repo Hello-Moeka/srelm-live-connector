@@ -28,6 +28,7 @@ interface MonopolyBoardProps {
   onTileClick?: (index: number) => void;
   onTriggerRoll?: () => void;
   onAnimationComplete?: (rollId: string) => void;
+  onAnimationStep?: (override: { playerId: string; position: number } | null) => void;
   onEmptySetupClick?: () => void;
 }
 
@@ -58,6 +59,7 @@ export function MonopolyBoard({
   onTileClick,
   onTriggerRoll,
   onAnimationComplete,
+  onAnimationStep,
   onEmptySetupClick,
 }: MonopolyBoardProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -74,6 +76,12 @@ export function MonopolyBoard({
   const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null);
   const [litArrowFromIndex, setLitArrowFromIndex] = useState<number | null>(null);
   const [effectToast, setEffectToast] = useState<string | null>(null);
+  const onAnimationCompleteRef = useRef(onAnimationComplete);
+  onAnimationCompleteRef.current = onAnimationComplete;
+  const onAnimationStepRef = useRef(onAnimationStep);
+  onAnimationStepRef.current = onAnimationStep;
+  const activeRollRef = useRef(activeRoll);
+  activeRollRef.current = activeRoll;
 
   useEffect(() => {
     const el = containerRef.current;
@@ -91,17 +99,25 @@ export function MonopolyBoard({
   }, []);
 
   useEffect(() => {
-    if (!activeRoll) return;
+    const roll = activeRollRef.current;
+    if (!roll) return;
+
+    const applyStepOverride = (
+      next: { playerId: string; position: number } | null,
+    ) => {
+      setMovingOverride(next);
+      onAnimationStepRef.current?.(next);
+    };
 
     const timers: number[] = [];
     setIsRolling(true);
     setEffectToast(null);
     setLitArrowFromIndex(null);
-    setMovingOverride({
-      playerId: activeRoll.playerId,
-      position: activeRoll.startPosition,
+    applyStepOverride({
+      playerId: roll.playerId,
+      position: roll.startPosition,
     });
-    setHighlightedIndex(activeRoll.startPosition);
+    setHighlightedIndex(roll.startPosition);
 
     const schedule = (ms: number, fn: () => void) => {
       const id = window.setTimeout(fn, ms);
@@ -111,22 +127,22 @@ export function MonopolyBoard({
     let cursorMs = 950;
     schedule(cursorMs, () => {
       setIsRolling(false);
-      setDisplayDiceValue(activeRoll.diceValue);
+      setDisplayDiceValue(roll.diceValue);
     });
 
-    let prevStep = activeRoll.startPosition;
-    activeRoll.stepsPath.forEach((stepIdx) => {
+    let prevStep = roll.startPosition;
+    roll.stepsPath.forEach((stepIdx) => {
       const fromIdx = prevStep;
       prevStep = stepIdx;
       cursorMs += 240;
       schedule(cursorMs, () => {
         setLitArrowFromIndex(fromIdx);
-        setMovingOverride({ playerId: activeRoll.playerId, position: stepIdx });
+        applyStepOverride({ playerId: roll.playerId, position: stepIdx });
         setHighlightedIndex(stepIdx);
       });
     });
 
-    activeRoll.effectTrace.forEach((eff) => {
+    roll.effectTrace.forEach((eff) => {
       cursorMs += 400;
       schedule(cursorMs, () => {
         setLitArrowFromIndex(null);
@@ -134,8 +150,8 @@ export function MonopolyBoard({
       });
       cursorMs += 520;
       schedule(cursorMs, () => {
-        setMovingOverride({
-          playerId: activeRoll.playerId,
+        applyStepOverride({
+          playerId: roll.playerId,
           position: eff.targetIndex,
         });
         setHighlightedIndex(eff.targetIndex);
@@ -144,16 +160,17 @@ export function MonopolyBoard({
 
     cursorMs += 600;
     schedule(cursorMs, () => {
-      setMovingOverride(null);
+      applyStepOverride(null);
       setLitArrowFromIndex(null);
       setEffectToast(null);
-      onAnimationComplete?.(activeRoll.rollId);
+      onAnimationCompleteRef.current?.(roll.rollId);
     });
 
     return () => {
       timers.forEach((t) => window.clearTimeout(t));
+      onAnimationStepRef.current?.(null);
     };
-  }, [activeRoll, onAnimationComplete]);
+  }, [activeRoll?.rollId]);
 
   const layout = useMemo(
     () =>

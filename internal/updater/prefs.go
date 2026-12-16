@@ -38,10 +38,12 @@ func DefaultPrefs() Prefs {
 	}
 }
 
+const maxPrefsFileBytes = 256 * 1024
+
 // LoadPrefs 读取 updater.json；不存在时返回默认值；损坏时返回默认值与错误供上层记录日志。
 func LoadPrefs(path string) (Prefs, error) {
 	def := DefaultPrefs()
-	raw, err := os.ReadFile(path)
+	raw, err := fsutil.ReadFileLimited(path, maxPrefsFileBytes)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return def, nil
@@ -99,7 +101,7 @@ func SaveResumeState(path string, state ResumeState) error {
 
 // LoadResumeState 读取重启恢复标记。
 func LoadResumeState(path string) (ResumeState, bool, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := fsutil.ReadFileLimited(path, maxPrefsFileBytes)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return ResumeState{}, false, nil

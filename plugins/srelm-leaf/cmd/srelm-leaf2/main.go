@@ -23,7 +23,7 @@ import (
 
 const (
 	pluginName    = "捡叶子模拟器"
-	pluginVersion = "1.0.2"
+	pluginVersion = "1.0.3"
 )
 
 type pluginStatus struct {
@@ -209,19 +209,53 @@ func runStandalone(port int, webDir, dataDir string) error {
 	return srv.Close(ctx)
 }
 
+func newWarnLimiter(interval time.Duration) func(string, string) {
+	var mu sync.Mutex
+	last := map[string]time.Time{}
+	suppressed := map[string]int{}
+	return func(key, msg string) {
+		mu.Lock()
+		now := time.Now()
+		prev, seen := last[key]
+		if seen && now.Sub(prev) < interval {
+			suppressed[key]++
+			mu.Unlock()
+			return
+		}
+		count := suppressed[key]
+		suppressed[key] = 0
+		last[key] = now
+		mu.Unlock()
+		if count > 0 {
+			msg = fmt.Sprintf("%s（此前已折叠 %d 条同类日志）", msg, count)
+		}
+		_ = logWarnFn(key, msg)
+	}
+}
+
+var logWarnFn func(key, msg string) error
+
 func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir string) error {
+	writer := ipc.NewWriter(stdout)
+	logWarnFn = func(id, msg string) error {
+		return writer.Log(id, "warn", msg)
+	}
+	warnLimited := newWarnLimiter(time.Second)
+
 	dataDir := os.Getenv("SRELM_PLUGIN_DATA_DIR")
 	cfg, err := pluginconfig.Load(dataDir)
 	if err != nil {
+		_ = writer.Log("log-config", "warn", "加载插件配置失败，已使用默认端口："+err.Error())
 		cfg = pluginconfig.Default()
 	}
 	if portOverride > 0 {
 		if valid, verr := pluginconfig.ValidatePort(portOverride); verr == nil {
 			cfg.BrowserPort = valid
+		} else {
+			_ = writer.Log("log-port-override", "warn", "命令行端口覆盖参数无效已忽略："+verr.Error())
 		}
 	}
 
-	writer := ipc.NewWriter(stdout)
 	status := &pluginStatus{browserPort: cfg.BrowserPort}
 	dedupWin := dedup.NewEventWindow(dedup.DefaultWindowTTL, dedup.DefaultMaxItems)
 	store, storeErr := storage.New(dataDir)
@@ -243,6 +277,9 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 		OnClientsChange: func(clients int) {
 			status.setClients(clients)
 			publishStatus("status-clients")
+		},
+		OnWarn: func(msg string) {
+			warnLimited("log-server-warn", msg)
 		},
 	})
 	if err != nil {
@@ -285,7 +322,7 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 		case "hello":
 			return nil
 		case "event":
-			handlePluginEvent(msg.Payload, dedupWin, srv, status, writer)
+			handlePluginEvent(msg.Payload, dedupWin, srv, status, warnLimited)
 			eventStatusThrottler.Trigger()
 			return nil
 		case "command":
@@ -295,7 +332,7 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 			return nil
 		}
 	}, func(_ []byte, badErr error) {
-		_ = writer.Log("log-badline", "warn", badErr.Error())
+		warnLimited("log-badline", badErr.Error())
 	})
 
 	if scanErr == errStop {
@@ -309,12 +346,12 @@ func handlePluginEvent(
 	dedupWin *dedup.EventWindow,
 	srv *server.Server,
 	status *pluginStatus,
-	writer *ipc.Writer,
+	warnLimited func(string, string),
 ) {
 	kind, leaf, err := bridge.ParseAndMap(raw)
 	if err != nil {
 		status.recordDiscarded("invalid")
-		_ = writer.Log("log-ev-invalid", "warn", err.Error())
+		warnLimited("log-ev-invalid", err.Error())
 		return
 	}
 	if leaf != nil {
@@ -345,6 +382,7 @@ func handlePluginCommand(
 	case "reload-config":
 		newCfg, err := pluginconfig.Load(dataDir)
 		if err != nil {
+			_ = writer.Log("log-reload-config", "warn", "重载插件配置失败："+err.Error())
 			_ = writer.Action(reqID, map[string]any{"applied": false, "error": err.Error()})
 			return
 		}

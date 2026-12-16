@@ -117,7 +117,7 @@ func copyLiveEventText(target, source map[string]any, key string) {
 }
 
 func copyLiveEventNumber(target, source map[string]any, key string) {
-	value, ok := source[key].(float64)
+	value, ok := numericValue(source[key])
 	if ok && value >= 0 {
 		target[key] = value
 	}

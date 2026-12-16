@@ -322,11 +322,27 @@ function triggerFilePicker() {
   props.engine.playUiSfx('highlight');
 }
 
+const MAX_DROP_BYTES = 5 * 1024 * 1024;
+const MAX_DROPS_COUNT = 64;
+
 async function handleFiles(files: FileList | null) {
   if (!files || files.length === 0) return;
   let added = 0;
+  let lastError = '';
   for (const file of Array.from(files)) {
     if (!file.type.startsWith('image/')) continue;
+    if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
+      lastError = '不支持 SVG 图片格式，请上传 PNG/JPG/WebP/GIF';
+      continue;
+    }
+    if (file.size > MAX_DROP_BYTES) {
+      lastError = `图片 ${file.name} 超过 5 MiB 限制`;
+      continue;
+    }
+    if (getCustomDrops().length >= MAX_DROPS_COUNT) {
+      lastError = `自定义掉落图最多保存 ${MAX_DROPS_COUNT} 张`;
+      break;
+    }
     const id = generateDropId();
     try {
       await putDropImage(id, file);
@@ -336,15 +352,20 @@ async function handleFiles(files: FileList | null) {
         triggersRaw: '*',
       });
       added++;
-    } catch {
-      // ignore failed image
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : '导入图片失败';
     }
   }
   if (added > 0) {
     await syncDropTextures();
     await refreshDropsAndThumbs();
-    uploadStatus.value = `成功导入 ${added} 张掉落图标`;
+    uploadStatus.value = lastError
+      ? `已导入 ${added} 张（部分跳过：${lastError}）`
+      : `成功导入 ${added} 张掉落图标`;
     props.engine.playUiSfx('unlock');
+  } else if (lastError) {
+    uploadStatus.value = lastError;
+    props.engine.playUiSfx('warning');
   }
 }
 
@@ -366,11 +387,15 @@ function onDropTriggersInput(id: string, value: string) {
 }
 
 async function deleteDrop(id: string) {
-  removeCustomDrop(id);
-  await deleteDropImage(id);
-  await syncDropTextures();
-  await refreshDropsAndThumbs();
-  props.engine.playUiSfx('sell');
+  try {
+    await deleteDropImage(id);
+    removeCustomDrop(id);
+    await syncDropTextures();
+    await refreshDropsAndThumbs();
+    props.engine.playUiSfx('sell');
+  } catch (err) {
+    console.warn('[SettingsPanel] 删除掉落图失败:', err);
+  }
 }
 
 function replayTutorial() {

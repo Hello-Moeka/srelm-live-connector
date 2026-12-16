@@ -21,10 +21,11 @@ import (
 
 const (
 	appName          = "SrelmB站玩法连接器"
-	appVersion       = "1.2.13"
 	pluginAPIVersion = plugin.CurrentPluginAPIVersion
 	maxLogRows       = 500
 )
+
+var appVersion = "1.2.14"
 
 type App struct {
 	ctxMu sync.RWMutex
@@ -48,7 +49,8 @@ type App struct {
 	logs  []string
 
 	pendingMu sync.Mutex
-	pending   map[string]chan map[string]any
+	pending   map[string]pendingRequest
+	reqSeq    atomic.Uint64
 
 	lifecycleMu       sync.Mutex
 	configMu          sync.Mutex
@@ -58,6 +60,7 @@ type App struct {
 	closing           atomic.Bool
 	quitting          atomic.Bool
 	closePrompt       atomic.Bool
+	frontendReady     atomic.Bool
 
 	configBroken     bool
 	configBackupPath string
@@ -75,15 +78,21 @@ type App struct {
 	liveEvents      []LiveEventView
 	liveDeduper     liveEventDeduper
 
-	dispatchQueue    chan events.Event
-	dispatchStop     chan struct{}
-	dispatchDone     chan struct{}
-	dispatchStart    sync.Once
-	dispatchStopOnce sync.Once
-	dispatchActive   atomic.Bool
+	dispatchQueue  chan events.Event
+	dispatchStop   chan struct{}
+	dispatchDone   chan struct{}
+	dispatchMu     sync.Mutex
+	dispatchActive atomic.Bool
 
-	afterUpdate bool
-	updateMgr   *updateManager
+	afterUpdate          bool
+	updateMgr            *updateManager
+	startupPromptMu      sync.Mutex
+	pendingStartupPrompt *UpdateStateView
+}
+
+type pendingRequest struct {
+	pluginName string
+	ch         chan map[string]any
 }
 
 type AppInfo struct {
@@ -206,7 +215,7 @@ func NewApp() *App {
 		lastError:       map[string]string{},
 		states:          map[string]map[string]any{},
 		restartCounts:   map[string]int{},
-		pending:         map[string]chan map[string]any{},
+		pending:         map[string]pendingRequest{},
 		pluginInstances: map[string]uint64{},
 		dispatchQueue:   make(chan events.Event, 256),
 		dispatchStop:    make(chan struct{}),
@@ -282,9 +291,23 @@ func (a *App) startup(ctx context.Context) {
 		go a.handlePostUpdateStartup()
 		if a.updateMgr.autoCheckEnabled() {
 			go func() {
-				time.Sleep(3 * time.Second)
-				if !a.closing.Load() {
-					_, _ = a.checkUpdatesInternal(false)
+				time.Sleep(2 * time.Second)
+				if a.closing.Load() {
+					return
+				}
+				view, err := a.checkUpdatesInternal(false)
+				if err != nil || a.closing.Load() || !hasActionableStartupUpdate(view) {
+					return
+				}
+				a.startupPromptMu.Lock()
+				ready := a.frontendReady.Load()
+				if !ready {
+					copyView := view
+					a.pendingStartupPrompt = &copyView
+				}
+				a.startupPromptMu.Unlock()
+				if ready && !a.closing.Load() {
+					a.emit("updater:startup-prompt", view)
 				}
 			}()
 		}
@@ -331,13 +354,14 @@ func (a *App) shutdown(context.Context) {
 }
 
 func (a *App) onBeforeClose(ctx context.Context) bool {
-	if a.quitting.Load() {
+	if a.quitting.Load() || !a.frontendReady.Load() {
 		return false
 	}
+	trayAvailable := a.trayActive.Load() && IsSystemTrayAlive()
 	if !a.closePrompt.CompareAndSwap(false, true) {
+		a.emit("app:close-request", map[string]any{"trayAvailable": trayAvailable})
 		return true
 	}
-	trayAvailable := a.trayActive.Load() && IsSystemTrayAlive()
 	a.emit("app:close-request", map[string]any{"trayAvailable": trayAvailable})
 	return true
 }
@@ -414,6 +438,19 @@ func (a *App) stopTray() {
 }
 
 func (a *App) GetSnapshot() (Snapshot, error) {
+	a.startupPromptMu.Lock()
+	a.frontendReady.Store(true)
+	pendingPrompt := a.pendingStartupPrompt
+	a.pendingStartupPrompt = nil
+	a.startupPromptMu.Unlock()
+	if pendingPrompt != nil && !a.closing.Load() {
+		go func(view UpdateStateView) {
+			time.Sleep(100 * time.Millisecond)
+			if !a.closing.Load() {
+				a.emit("updater:startup-prompt", view)
+			}
+		}(*pendingPrompt)
+	}
 	return a.snapshot(), nil
 }
 

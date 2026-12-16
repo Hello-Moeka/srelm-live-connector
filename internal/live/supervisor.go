@@ -24,11 +24,12 @@ var DefaultReconnectBackoff = []time.Duration{
 type ClientFactory func(ClientOptions) (*Client, error)
 
 type SupervisorOptions struct {
-	ClientOptions ClientOptions
-	NewClient     ClientFactory
-	Backoff       []time.Duration
-	OnState       func(ConnectionStatus)
-	OnEvent       func(events.Event)
+	ClientOptions      ClientOptions
+	NewClient          ClientFactory
+	RefreshCredentials func(context.Context) (ClientOptions, error)
+	Backoff            []time.Duration
+	OnState            func(ConnectionStatus)
+	OnEvent            func(events.Event)
 }
 
 // Supervisor owns one active connection at a time and serializes reconnect
@@ -107,9 +108,19 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	var backoffStep atomic.Int32
 	reconnectCount := 0
 	hostOffset := 0
+	needRefreshCreds := false
 	for {
 		if runCtx.Err() != nil {
 			return runCtx.Err()
+		}
+		if needRefreshCreds && s.options.RefreshCredentials != nil {
+			if refreshed, rerr := s.options.RefreshCredentials(runCtx); rerr == nil {
+				s.options.ClientOptions.Cookies = refreshed.Cookies
+				s.options.ClientOptions.UID = refreshed.UID
+				s.options.ClientOptions.ImgURL = refreshed.ImgURL
+				s.options.ClientOptions.SubURL = refreshed.SubURL
+			}
+			needRefreshCreds = false
 		}
 
 		generation := s.nextGeneration()
@@ -150,6 +161,9 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		}
 		if terminalLiveError(err) {
 			return s.finishTerminal(err)
+		}
+		if shouldRefreshCredentials(err) {
+			needRefreshCreds = true
 		}
 
 		reconnectCount++
@@ -329,6 +343,11 @@ func asLiveError(err error) *LiveError {
 		return liveErr
 	}
 	return nil
+}
+
+func shouldRefreshCredentials(err error) bool {
+	code := liveErrorCode(err)
+	return code == CodeWbiInvalid || code == CodeRiskControl || code == CodeWSSAuth || strings.HasPrefix(code, "DANMU_")
 }
 
 func liveErrorCode(err error) string {

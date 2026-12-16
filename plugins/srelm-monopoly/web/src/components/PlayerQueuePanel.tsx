@@ -9,6 +9,7 @@ interface PlayerQueuePanelProps {
   tileCount: number;
   mode: "control" | "overlay";
   isRolling?: boolean;
+  positionOverride?: { playerId: string; position: number } | null;
   strongTextOutline?: boolean;
   overlayScale?: number;
   fontScaleRatio?: number;
@@ -23,6 +24,7 @@ export function PlayerQueuePanel({
   tileCount,
   mode,
   isRolling = false,
+  positionOverride = null,
   strongTextOutline = true,
   overlayScale = 1,
   fontScaleRatio = 1,
@@ -127,7 +129,9 @@ export function PlayerQueuePanel({
                         marginTop: 2,
                       }}
                     >
-                      第 #{Math.min(player.position + 1, tileCount)} 格 · {player.laps} 圈
+                      {tileCount <= 0
+                        ? `待配置棋盘 · ${player.laps} 圈`
+                        : `第 #${Math.min((positionOverride && positionOverride.playerId === player.id ? positionOverride.position : player.position) + 1, tileCount)} 格 · ${player.laps} 圈`}
                     </div>
                   </div>
                 </div>
@@ -190,7 +194,9 @@ export function PlayerQueuePanel({
                   {player.name}
                 </div>
                 <div className="muted-note" style={{ fontSize: 11.5 }}>
-                  第 #{Math.min(player.position + 1, tileCount)} 格 · 第 {player.laps + 1} 轮
+                  {tileCount <= 0
+                    ? `待配置棋盘 · 第 ${player.laps + 1} 轮`
+                    : `第 #${Math.min((positionOverride && positionOverride.playerId === player.id ? positionOverride.position : player.position) + 1, tileCount)} 格 · 第 ${player.laps + 1} 轮`}
                   {player.lastGiftText ? ` · ${player.lastGiftText}` : ""}
                 </div>
               </div>

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"lockchain-base/internal/fsutil"
 )
 
 // StagedPlugin 表示已完成解压、路径安全校验与清单校验的待热替换插件目录。
@@ -102,6 +104,12 @@ func StageZipFor(zipPath, pluginsDir, expectedName string) (StagedPlugin, error)
 	if expectedName != "" && m.Name != expectedName {
 		return zero, fmt.Errorf("更新包属于插件 %s，与当前插件 %s 不一致", m.Name, expectedName)
 	}
+	if _, _, err := validateEntryPaths(m); err != nil {
+		return zero, err
+	}
+	if _, err := LoadOnboarding(tempDir); err != nil {
+		return zero, err
+	}
 	cleanupOnErr = false
 	return StagedPlugin{
 		Dir:        tempDir,
@@ -162,6 +170,11 @@ func ReplaceDirFor(srcDir, pluginsDir, expectedName string) (Manifest, error) {
 
 func replaceDir(srcDir, pluginsDir, expectedName string) (Manifest, error) {
 	var zero Manifest
+	if isReparse, err := fsutil.IsReparseOrSymlink(srcDir); err != nil {
+		return zero, err
+	} else if isReparse {
+		return zero, fmt.Errorf("更新源目录不允许符号链接或目录联接点：%s", srcDir)
+	}
 	m, err := LoadManifest(filepath.Join(srcDir, "plugin.json"))
 	if err != nil {
 		return zero, err
@@ -198,6 +211,14 @@ func replaceDir(srcDir, pluginsDir, expectedName string) (Manifest, error) {
 	if staged.Name != m.Name {
 		_ = os.RemoveAll(tempDir)
 		return zero, fmt.Errorf("更新前后插件名不一致：%s != %s", staged.Name, m.Name)
+	}
+	if _, _, err := validateEntryPaths(staged); err != nil {
+		_ = os.RemoveAll(tempDir)
+		return zero, err
+	}
+	if _, err := LoadOnboarding(tempDir); err != nil {
+		_ = os.RemoveAll(tempDir)
+		return zero, err
 	}
 	installed, err := swapPluginDir(cleanPluginsDir, m.Name, tempDir)
 	if err != nil {

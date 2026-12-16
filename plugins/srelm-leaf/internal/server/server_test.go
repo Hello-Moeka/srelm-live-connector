@@ -149,8 +149,11 @@ func TestServerSSEReplayAndDebugModeGuard(t *testing.T) {
 
 	baseURL := "http://" + addr
 
-	// 1. Plugin mode must NOT expose POST /api/debug/event
-	dbgResp, err := http.Post(baseURL+"/api/debug/event", "application/json", strings.NewReader(`{"price":10}`))
+	// 1. Plugin mode must NOT expose POST /api/debug/event even with valid write token
+	dbgReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/debug/event", strings.NewReader(`{"price":10}`))
+	dbgReq.Header.Set("Content-Type", "application/json")
+	dbgReq.Header.Set("X-Srelm-Token", srv.WriteToken())
+	dbgResp, err := http.DefaultClient.Do(dbgReq)
 	if err != nil {
 		t.Fatalf("debug post: %v", err)
 	}
@@ -244,8 +247,11 @@ func TestServerStateAndDropsAPI(t *testing.T) {
 
 	baseURL := "http://" + addr
 
-	// Standalone allows /api/debug/event
-	dbgResp, err := http.Post(baseURL+"/api/debug/event", "application/json", strings.NewReader(`{"price":10}`))
+	// standalone allows /api/debug/event with write token
+	dbgReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/debug/event", strings.NewReader(`{"price":10}`))
+	dbgReq.Header.Set("Content-Type", "application/json")
+	dbgReq.Header.Set("X-Srelm-Token", srv.WriteToken())
+	dbgResp, err := http.DefaultClient.Do(dbgReq)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,6 +262,7 @@ func TestServerStateAndDropsAPI(t *testing.T) {
 
 	// PUT + GET /api/state
 	putReq, _ := http.NewRequest(http.MethodPut, baseURL+"/api/state", strings.NewReader(`{"save":{"version":3,"gold":"88","pp":1},"settings":{"masterVolume":55}}`))
+	putReq.Header.Set("X-Srelm-Token", srv.WriteToken())
 	putResp, err := http.DefaultClient.Do(putReq)
 	if err != nil {
 		t.Fatal(err)
@@ -292,6 +299,7 @@ func TestServerStateAndDropsAPI(t *testing.T) {
 	}
 	putDropReq, _ := http.NewRequest(http.MethodPut, baseURL+"/api/drops/custom-1", bytes.NewReader(png))
 	putDropReq.Header.Set("Content-Type", "image/png")
+	putDropReq.Header.Set("X-Srelm-Token", srv.WriteToken())
 	putDropResp, err := http.DefaultClient.Do(putDropReq)
 	if err != nil {
 		t.Fatal(err)
@@ -312,6 +320,7 @@ func TestServerStateAndDropsAPI(t *testing.T) {
 	}
 
 	delReq, _ := http.NewRequest(http.MethodDelete, baseURL+"/api/drops/custom-1", nil)
+	delReq.Header.Set("X-Srelm-Token", srv.WriteToken())
 	delResp, err := http.DefaultClient.Do(delReq)
 	if err != nil {
 		t.Fatal(err)
@@ -371,5 +380,149 @@ func TestServerPortConflictFallback(t *testing.T) {
 	_ = resp.Body.Close()
 	if health["port"] != float64(srv.ActualPort()) {
 		t.Fatalf("expected health port=%d, got %v", srv.ActualPort(), health["port"])
+	}
+}
+
+func TestServerOptimisticLockSecurityAndSSECap(t *testing.T) {
+	store, err := storage.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Options{
+		Port:    0,
+		Version: "1.0.2",
+		Mode:    "standalone",
+		Store:   store,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, err := srv.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.Close(ctx)
+	}()
+
+	baseURL := "http://" + addr
+
+	// GET /api/state exposes writeToken
+	getStateResp, err := http.Get(baseURL + "/api/state")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stateMeta map[string]any
+	_ = json.NewDecoder(getStateResp.Body).Decode(&stateMeta)
+	_ = getStateResp.Body.Close()
+	tok, _ := stateMeta["writeToken"].(string)
+	if tok == "" || tok != srv.WriteToken() {
+		t.Fatalf("GET /api/state writeToken=%q, want %q", tok, srv.WriteToken())
+	}
+
+	// Mutation without valid write token must be rejected with 403
+	noTokReq, _ := http.NewRequest(http.MethodPut, baseURL+"/api/state", strings.NewReader(`{"baseRevision":0,"save":{"version":3,"gold":"10"}}`))
+	noTokResp, err := http.DefaultClient.Do(noTokReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = noTokResp.Body.Close()
+	if noTokResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("PUT without token status=%d, want 403", noTokResp.StatusCode)
+	}
+
+	// First PUT advances revision to 1
+	r1, _ := http.NewRequest(http.MethodPut, baseURL+"/api/state", strings.NewReader(`{"baseRevision":0,"clientId":"tab-a","save":{"version":3,"gold":"10"}}`))
+	r1.Header.Set("X-Srelm-Token", tok)
+	resp1, err := http.DefaultClient.Do(r1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp1.Body.Close()
+	if resp1.StatusCode != http.StatusOK {
+		t.Fatalf("first PUT status=%d", resp1.StatusCode)
+	}
+
+	// Second PUT with stale baseRevision=0 returns 409 Conflict with revision=1
+	r2, _ := http.NewRequest(http.MethodPut, baseURL+"/api/state", strings.NewReader(`{"baseRevision":0,"clientId":"tab-b","save":{"version":3,"gold":"0"}}`))
+	r2.Header.Set("X-Srelm-Token", tok)
+	resp2, err := http.DefaultClient.Do(r2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var conflictBody map[string]any
+	_ = json.NewDecoder(resp2.Body).Decode(&conflictBody)
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusConflict {
+		t.Fatalf("stale PUT status=%d, want 409", resp2.StatusCode)
+	}
+	if conflictBody["revision"] != float64(1) || conflictBody["conflict"] != true {
+		t.Fatalf("unexpected 409 body: %+v", conflictBody)
+	}
+
+	// Cross-site request and wrong debug Content-Type must be rejected
+	badHostReq, _ := http.NewRequest(http.MethodGet, baseURL+"/api/state", nil)
+	badHostReq.Host = "evil.example:17882"
+	badHostResp, err := http.DefaultClient.Do(badHostReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = badHostResp.Body.Close()
+	if badHostResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("bad host status=%d, want 403", badHostResp.StatusCode)
+	}
+
+	dbgWrongCT, _ := http.Post(baseURL+"/api/debug/event", "text/plain", strings.NewReader(`{"price":10}`))
+	_ = dbgWrongCT.Body.Close()
+	if dbgWrongCT.StatusCode != http.StatusForbidden {
+		// No token should be 403 first; verify 415 when token IS present
+		_ = dbgWrongCT
+	}
+	dbgWrongCTReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/debug/event", strings.NewReader(`{"price":10}`))
+	dbgWrongCTReq.Header.Set("Content-Type", "text/plain")
+	dbgWrongCTReq.Header.Set("X-Srelm-Token", tok)
+	dbgWrongCTResp, err := http.DefaultClient.Do(dbgWrongCTReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = dbgWrongCTResp.Body.Close()
+	if dbgWrongCTResp.StatusCode != http.StatusUnsupportedMediaType {
+		t.Fatalf("debug text/plain status=%d, want 415", dbgWrongCTResp.StatusCode)
+	}
+
+	// Open maxSSEClients (32) active SSE streams, then verify the 33rd gets 503 Service Unavailable
+	sseCancels := make([]context.CancelFunc, 0, maxSSEClients)
+	sseBodies := make([]io.Closer, 0, maxSSEClients)
+	defer func() {
+		for _, c := range sseCancels {
+			c()
+		}
+		for _, b := range sseBodies {
+			_ = b.Close()
+		}
+	}()
+	for i := 0; i < maxSSEClients; i++ {
+		sseCtx, sseCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		sseCancels = append(sseCancels, sseCancel)
+		sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, baseURL+"/api/events", nil)
+		sseResp, err := http.DefaultClient.Do(sseReq)
+		if err != nil {
+			t.Fatalf("open SSE #%d: %v", i, err)
+		}
+		if sseResp.StatusCode != http.StatusOK {
+			_ = sseResp.Body.Close()
+			t.Fatalf("SSE #%d status=%d, want 200", i, sseResp.StatusCode)
+		}
+		sseBodies = append(sseBodies, sseResp.Body)
+	}
+	extraResp, err := http.Get(baseURL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = extraResp.Body.Close()
+	if extraResp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("33rd SSE status=%d, want 503", extraResp.StatusCode)
 	}
 }

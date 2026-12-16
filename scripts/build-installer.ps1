@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = "1.2.13",
+    [string]$Version = "1.2.14",
     [string]$LeafPluginDir = "",
     [string]$MonopolyPluginDir = "",
     [string]$ISCCPath = ""
@@ -144,7 +144,7 @@ function Copy-GenericPluginFiles {
     )
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
     foreach ($item in Get-ChildItem -LiteralPath $SourceDir -Force) {
-        if ($item.Name -match '^(plugin-data|logs|session\.dat|rules\.json(?:\.bak)?)$') {
+        if ($item.Name -match '^(\.git|node_modules|plugin-data|logs|session\.dat|config\.json|state\.json|event-rules\.draft\.json|rules\.json(?:\.bak)?|.*\.corrupt-.*)$') {
             continue
         }
         Copy-Item -LiteralPath $item.FullName -Destination $Destination -Recurse -Force
@@ -174,8 +174,12 @@ if ($appSource -notmatch 'appVersion\s*=\s*"([^"]+)"' -or $Matches[1] -ne $Versi
     throw "app.go 版本 $found 与打包版本 $Version 不一致"
 }
 $processSource = Get-Content -LiteralPath $processSourcePath -Raw
-if ($processSource -notmatch '"base"\s*:\s*"([^"]+)"' -or $Matches[1] -ne $Version) {
-    $found = if ($Matches.Count -gt 1) { $Matches[1] } else { "未找到" }
+$matchedBaseVersion = $null
+if ($processSource -match 'var\s+BaseVersion\s*=\s*"([^"]+)"' -or $processSource -match '"base"\s*:\s*"([^"]+)"') {
+    $matchedBaseVersion = $Matches[1]
+}
+if ($matchedBaseVersion -ne $Version) {
+    $found = if ($matchedBaseVersion) { $matchedBaseVersion } else { "未找到" }
     throw "插件握手版本 $found 与打包版本 $Version 不一致"
 }
 

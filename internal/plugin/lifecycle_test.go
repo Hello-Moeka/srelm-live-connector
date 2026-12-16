@@ -7,14 +7,10 @@ import (
 )
 
 func manifestWithCleanup(name string, cleanups []string) Manifest {
-	items := make([]any, 0, len(cleanups))
-	for _, c := range cleanups {
-		items = append(items, c)
-	}
 	return Manifest{
 		Name:      name,
 		Version:   "1.0.0",
-		Lifecycle: map[string]any{"uninstallCleanup": items},
+		Lifecycle: &Lifecycle{UninstallCleanup: append([]string(nil), cleanups...)},
 	}
 }
 
@@ -94,9 +90,15 @@ func TestUninstallRejectsTraversal(t *testing.T) {
 }
 
 func TestUninstallRejectsBadLifecycleType(t *testing.T) {
-	root := t.TempDir()
-	m := Manifest{Name: "demo", Lifecycle: map[string]any{"uninstallCleanup": "not-a-list"}}
-	if err := Uninstall(filepath.Join(root, "plugins"), filepath.Join(root, "plugin-data", "demo"), m); err == nil {
+	if _, err := parseManifest([]byte(`{
+		"name": "demo",
+		"version": "1.0.0",
+		"pluginApiVersion": 1,
+		"eventSchemaVersion": 1,
+		"entry": {"command": ["demo.exe"]},
+		"subscribe": [],
+		"lifecycle": {"uninstallCleanup": "not-a-list"}
+	}`), "."); err == nil {
 		t.Fatal("bad lifecycle type should fail")
 	}
 }

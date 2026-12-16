@@ -106,48 +106,48 @@ func validateSchemaValue(value any, schema map[string]any, path string) error {
 	case "string":
 		text, ok := value.(string)
 		if !ok {
-			return schemaError(path, "需要文本")
+			return schemaErrorWithTitle(path, schema, "需要文本")
 		}
 		if minimum, ok := numberConstraint(schema, "minLength"); ok &&
 			float64(len([]rune(text))) < minimum {
-			return schemaError(path, fmt.Sprintf("至少需要 %d 个字符", int(minimum)))
+			return schemaErrorWithTitle(path, schema, fmt.Sprintf("至少需要 %d 个字符", int(minimum)))
 		}
 		if maximum, ok := numberConstraint(schema, "maxLength"); ok &&
 			float64(len([]rune(text))) > maximum {
-			return schemaError(path, fmt.Sprintf("不能超过 %d 个字符", int(maximum)))
+			return schemaErrorWithTitle(path, schema, fmt.Sprintf("不能超过 %d 个字符", int(maximum)))
 		}
 		if pattern := valueString(schema["pattern"]); pattern != "" {
 			matched, err := regexp.MatchString(pattern, text)
 			if err != nil {
-				return schemaError(path, "格式规则无效")
+				return schemaErrorWithTitle(path, schema, "格式规则无效")
 			}
 			if !matched {
-				return schemaError(path, "格式不符合要求")
+				return schemaErrorWithTitle(path, schema, "格式不符合要求")
 			}
 		}
 	case "integer", "number":
 		number, ok := numericValue(value)
 		if !ok || math.IsNaN(number) || math.IsInf(number, 0) {
-			return schemaError(path, "需要数字")
+			return schemaErrorWithTitle(path, schema, "需要数字")
 		}
 		if kind == "integer" && math.Trunc(number) != number {
-			return schemaError(path, "需要整数")
+			return schemaErrorWithTitle(path, schema, "需要整数")
 		}
 		if minimum, ok := numberConstraint(schema, "minimum"); ok && number < minimum {
-			return schemaError(path, fmt.Sprintf("不能小于 %s", valueString(minimum)))
+			return schemaErrorWithTitle(path, schema, fmt.Sprintf("不能小于 %s", valueString(minimum)))
 		}
 		if maximum, ok := numberConstraint(schema, "maximum"); ok && number > maximum {
-			return schemaError(path, fmt.Sprintf("不能大于 %s", valueString(maximum)))
+			return schemaErrorWithTitle(path, schema, fmt.Sprintf("不能大于 %s", valueString(maximum)))
 		}
 		if minimum, ok := numberConstraint(schema, "exclusiveMinimum"); ok && number <= minimum {
-			return schemaError(path, fmt.Sprintf("必须大于 %s", valueString(minimum)))
+			return schemaErrorWithTitle(path, schema, fmt.Sprintf("必须大于 %s", valueString(minimum)))
 		}
 		if maximum, ok := numberConstraint(schema, "exclusiveMaximum"); ok && number >= maximum {
-			return schemaError(path, fmt.Sprintf("必须小于 %s", valueString(maximum)))
+			return schemaErrorWithTitle(path, schema, fmt.Sprintf("必须小于 %s", valueString(maximum)))
 		}
 	case "boolean":
 		if _, ok := value.(bool); !ok {
-			return schemaError(path, "需要布尔值")
+			return schemaErrorWithTitle(path, schema, "需要布尔值")
 		}
 	case "array":
 		items, ok := value.([]any)
@@ -178,7 +178,8 @@ func validateSchemaValue(value any, schema map[string]any, path string) error {
 		for _, key := range required {
 			fieldValue, exists := object[key]
 			if !exists || fieldValue == nil || valueString(fieldValue) == "" {
-				return schemaError(joinSchemaPath(path, key), "不能为空")
+				prop, _ := properties[key].(map[string]any)
+				return schemaErrorWithTitle(joinSchemaPath(path, key), prop, "不能为空")
 			}
 		}
 		for key, fieldValue := range object {
@@ -225,6 +226,20 @@ func joinSchemaPath(parent, child string) string {
 func schemaError(path, message string) error {
 	if path == "" {
 		return fmt.Errorf("%s", message)
+	}
+	return fmt.Errorf("%s：%s", path, message)
+}
+
+func schemaErrorWithTitle(path string, schema map[string]any, message string) error {
+	title := strings.TrimSpace(valueString(schema["title"]))
+	if path == "" {
+		if title != "" {
+			return fmt.Errorf("%s：%s", title, message)
+		}
+		return fmt.Errorf("%s", message)
+	}
+	if title != "" && title != path {
+		return fmt.Errorf("%s（%s）：%s", title, path, message)
 	}
 	return fmt.Errorf("%s：%s", path, message)
 }

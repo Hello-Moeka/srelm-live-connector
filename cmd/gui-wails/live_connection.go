@@ -87,6 +87,25 @@ func (a *App) ConnectLive(room string) (LiveConnectionView, error) {
 			Buvid:      sessionBuvid(cookies),
 			Cookies:    cookies,
 		},
+		RefreshCredentials: func(ctx context.Context) (live.ClientOptions, error) {
+			if a.auth == nil {
+				return live.ClientOptions{}, fmt.Errorf("B站登录组件未初始化")
+			}
+			freshNav, rerr := a.auth.RefreshNav(ctx)
+			if rerr != nil {
+				return live.ClientOptions{}, rerr
+			}
+			freshCookies := a.auth.CookiesForURLs([]string{
+				"https://api.live.bilibili.com/",
+				"https://live.bilibili.com/",
+			})
+			return live.ClientOptions{
+				UID:     freshNav.UID,
+				ImgURL:  freshNav.ImgURL,
+				SubURL:  freshNav.SubURL,
+				Cookies: freshCookies,
+			}, nil
+		},
 		OnState: func(status live.ConnectionStatus) {
 			a.onLiveState(generation, status)
 		},

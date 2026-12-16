@@ -113,6 +113,26 @@ func TestPopularityPacketSkippedCompression(t *testing.T) {
 	}
 }
 
+func TestSplitPacketsSharedDecompressionBudget(t *testing.T) {
+	// 构造两个同帧粘连包，每个各解压 9 MiB（单包 < 16 MiB），累计 18 MiB > 16 MiB 共享预算
+	chunk := bytes.Repeat([]byte{'a'}, 9<<20)
+	var c1, c2 bytes.Buffer
+	w1 := zlib.NewWriter(&c1)
+	_, _ = w1.Write(chunk)
+	_ = w1.Close()
+	w2 := zlib.NewWriter(&c2)
+	_, _ = w2.Write(chunk)
+	_ = w2.Close()
+
+	var frame bytes.Buffer
+	frame.Write(EncodePacket(2, 5, c1.Bytes()))
+	frame.Write(EncodePacket(2, 5, c2.Bytes()))
+
+	if _, _, err := SplitPackets(frame.Bytes()); err == nil {
+		t.Fatal("cumulative decompression exceeding shared budget must fail")
+	}
+}
+
 func TestDispatchUnknownToSystem(t *testing.T) {
 	e, err := DispatchOp5([]byte(`{"cmd":"SOME_NEW_CMD","data":{}}`), "1")
 	if err != nil || e.Kind != "system" {

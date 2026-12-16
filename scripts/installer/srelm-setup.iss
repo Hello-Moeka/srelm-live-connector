@@ -86,15 +86,15 @@ Source: "{#StageDir}\OFL.txt"; DestDir: "{app}"; Components: core; Flags: ignore
 Source: "{#StageDir}\contracts\*"; DestDir: "{app}\contracts"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\docs\*"; DestDir: "{app}\docs"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\assets\*"; DestDir: "{app}\assets"; Components: core; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#StageDir}\plugins\README.txt"; DestDir: "{app}\plugins"; Components: core; Flags: onlyifdoesntexist
+Source: "{#StageDir}\plugins\README.txt"; DestDir: "{app}\plugins"; Components: core; Flags: onlyifdoesntexist uninsneveruninstall
 
 ; 首次安装默认开启全部 3 个插件；覆盖升级绝不覆盖用户已有 config.json
-Source: "{#StageDir}\config.json"; DestDir: "{app}"; Components: core; Flags: onlyifdoesntexist
+Source: "{#StageDir}\config.json"; DestDir: "{app}"; Components: core; Flags: onlyifdoesntexist uninsneveruninstall
 
-; 3 个内置插件（按组件安装或升级，绝不触碰 plugin-data、logs、session.dat 与第三方插件）
-Source: "{#StageDir}\plugins\Srelm锁链整蛊\*"; DestDir: "{app}\plugins\Srelm锁链整蛊"; Components: plugins\chain; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#StageDir}\plugins\捡叶子模拟器\*"; DestDir: "{app}\plugins\捡叶子模拟器"; Components: plugins\leaf; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#StageDir}\plugins\srelm-monopoly\*"; DestDir: "{app}\plugins\srelm-monopoly"; Components: plugins\monopoly; Flags: ignoreversion recursesubdirs createallsubdirs
+; 3 个内置插件（按组件安装或升级，绝不触碰 plugin-data、logs、session.dat 与第三方插件，且不降级线上已热更新的高版本）
+Source: "{#StageDir}\plugins\Srelm锁链整蛊\*"; DestDir: "{app}\plugins\Srelm锁链整蛊"; Components: plugins\chain; Flags: ignoreversion recursesubdirs createallsubdirs; Check: ShouldInstallPlugin('Srelm锁链整蛊', '{#ChainPluginVersion}')
+Source: "{#StageDir}\plugins\捡叶子模拟器\*"; DestDir: "{app}\plugins\捡叶子模拟器"; Components: plugins\leaf; Flags: ignoreversion recursesubdirs createallsubdirs; Check: ShouldInstallPlugin('捡叶子模拟器', '{#LeafPluginVersion}')
+Source: "{#StageDir}\plugins\srelm-monopoly\*"; DestDir: "{app}\plugins\srelm-monopoly"; Components: plugins\monopoly; Flags: ignoreversion recursesubdirs createallsubdirs; Check: ShouldInstallPlugin('srelm-monopoly', '{#MonopolyPluginVersion}')
 
 [Icons]
 Name: "{autoprograms}\Srelm B站玩法连接器"; Filename: "{app}\SrelmB站玩法连接器.exe"
@@ -145,12 +145,127 @@ begin
   );
 end;
 
+function ParseVersionTuple(const Ver: string; var Major, Minor, Patch: Integer): Boolean;
+var
+  Clean, Part: string;
+  Dot1, Dot2, DashPos: Integer;
+begin
+  Result := False;
+  Major := 0; Minor := 0; Patch := 0;
+  Clean := Trim(Ver);
+  if (Length(Clean) > 0) and ((Clean[1] = 'v') or (Clean[1] = 'V')) then
+    Delete(Clean, 1, 1);
+  DashPos := Pos('-', Clean);
+  if DashPos > 0 then
+    Clean := Copy(Clean, 1, DashPos - 1);
+  Dot1 := Pos('.', Clean);
+  if Dot1 = 0 then Exit;
+  Part := Copy(Clean, 1, Dot1 - 1);
+  Major := StrToIntDef(Part, -1);
+  Delete(Clean, 1, Dot1);
+  Dot2 := Pos('.', Clean);
+  if Dot2 > 0 then
+  begin
+    Minor := StrToIntDef(Copy(Clean, 1, Dot2 - 1), -1);
+    Patch := StrToIntDef(Copy(Clean, Dot2 + 1, Length(Clean) - Dot2), -1);
+  end
+  else
+  begin
+    Minor := StrToIntDef(Clean, -1);
+    Patch := 0;
+  end;
+  Result := (Major >= 0) and (Minor >= 0) and (Patch >= 0);
+end;
+
+function CompareVersionTuples(const A, B: string): Integer;
+var
+  AMaj, AMin, APatch, BMaj, BMin, BPatch: Integer;
+begin
+  Result := 0;
+  if (not ParseVersionTuple(A, AMaj, AMin, APatch)) or
+     (not ParseVersionTuple(B, BMaj, BMin, BPatch)) then
+    Exit;
+  if AMaj <> BMaj then begin if AMaj > BMaj then Result := 1 else Result := -1; Exit; end;
+  if AMin <> BMin then begin if AMin > BMin then Result := 1 else Result := -1; Exit; end;
+  if APatch <> BPatch then begin if APatch > BPatch then Result := 1 else Result := -1; Exit; end;
+end;
+
+function ExtractJsonStringField(const Content, Key: string): string;
+var
+  Pattern, Rest: string;
+  P, Q1, Q2: Integer;
+begin
+  Result := '';
+  Pattern := '"' + Key + '"';
+  P := Pos(Pattern, Content);
+  if P = 0 then Exit;
+  Rest := Copy(Content, P + Length(Pattern), Length(Content));
+  P := Pos(':', Rest);
+  if P = 0 then Exit;
+  Rest := Copy(Rest, P + 1, Length(Rest));
+  Q1 := Pos('"', Rest);
+  if Q1 = 0 then Exit;
+  Rest := Copy(Rest, Q1 + 1, Length(Rest));
+  Q2 := Pos('"', Rest);
+  if Q2 = 0 then Exit;
+  Result := Copy(Rest, 1, Q2 - 1);
+end;
+
+function ShouldInstallPlugin(const PluginDirName, BundledVersion: string): Boolean;
+var
+  ManifestPath, InstalledVer: string;
+  RawAnsi: AnsiString;
+begin
+  Result := True;
+  ManifestPath := AddBackslash(ExpandConstant('{app}')) + 'plugins\' + PluginDirName + '\plugin.json';
+  if not FileExists(ManifestPath) then Exit;
+  if not LoadStringFromFile(ManifestPath, RawAnsi) then Exit;
+  InstalledVer := ExtractJsonStringField(string(RawAnsi), 'version');
+  if (InstalledVer <> '') and (CompareVersionTuples(InstalledVer, BundledVersion) > 0) then
+    Result := False;
+end;
+
 procedure KillAllTargetProcesses();
 begin
   KillTargetProcess('SrelmB站玩法连接器.exe');
   KillTargetProcess('Srelm锁链整蛊.exe');
   KillTargetProcess('捡叶子模拟器.exe');
   KillTargetProcess('srelm-monopoly.exe');
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := True;
+  if AnyTargetProcessRunning() then
+  begin
+    if not UninstallSilent() then
+    begin
+      if MsgBox(
+        '检测到 Srelm 底座或插件仍在运行。' + #13#10 + #13#10 +
+        '点击“确定”将停止相关进程并继续卸载（您的 config.json、session.dat 与 plugin-data 将保留，不会被删除）。',
+        mbConfirmation,
+        MB_OKCANCEL
+      ) = IDCANCEL then
+      begin
+        Result := False;
+        Exit;
+      end;
+    end;
+    KillAllTargetProcesses();
+    Sleep(600);
+    if AnyTargetProcessRunning() then
+    begin
+      KillAllTargetProcesses();
+      Sleep(800);
+    end;
+    if AnyTargetProcessRunning() then
+    begin
+      if not UninstallSilent() then
+        MsgBox('无法自动关闭正在运行的 Srelm 进程，请手动退出后再卸载。', mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

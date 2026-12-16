@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"lockchain-base/internal/appdirs"
 	"lockchain-base/internal/config"
 	"lockchain-base/internal/events"
 	"lockchain-base/internal/plugin"
 )
 
-// baseVersion/basePluginAPIVersion 必须与桌面端（cmd/gui-wails/app.go 的
-// appVersion/pluginAPIVersion）和 contracts/protocol.md 保持一致。
+// basePluginAPIVersion 必须与桌面端（cmd/gui-wails/app.go 的 pluginAPIVersion）一致。
 const basePluginAPIVersion = plugin.CurrentPluginAPIVersion
 
 func main() {
@@ -84,8 +84,18 @@ func main() {
 			running.Stop()
 		}
 	}()
+	dirs := appdirs.New(*dir)
 	for _, m := range mans {
-		r, err := plugin.Start(m)
+		dataDir := dirs.PluginDataDir(m.Name)
+		if err := os.MkdirAll(dataDir, 0700); err != nil {
+			fmt.Printf("插件 %s 数据目录创建失败（已隔离）：%v\n", m.Name, err)
+			continue
+		}
+		r, err := plugin.StartWithOptions(m, plugin.Options{
+			ExtraEnv: map[string]string{
+				"SRELM_PLUGIN_DATA_DIR": dataDir,
+			},
+		}, nil, nil)
 		if err != nil {
 			fmt.Printf("插件 %s 启动失败（已隔离）：%v\n", m.Name, err)
 			continue
@@ -138,8 +148,28 @@ func importPluginPackage(baseDir, src string, saveConfig configSaveFunc) (plugin
 	var manifest plugin.Manifest
 	var importErr error
 	if strings.HasSuffix(strings.ToLower(src), ".zip") {
+		inspectM, ierr := plugin.InspectZipManifest(src)
+		if ierr != nil {
+			return zero, fmt.Errorf("导入失败：%w", ierr)
+		}
+		if cerr := plugin.ValidateContract(inspectM, basePluginAPIVersion, events.SchemaVersion); cerr != nil {
+			return zero, fmt.Errorf("导入失败：%w", cerr)
+		}
+		if berr := plugin.ValidateMinBaseVersion(inspectM, plugin.BaseVersion); berr != nil {
+			return zero, fmt.Errorf("导入失败：%w", berr)
+		}
 		manifest, importErr = plugin.ImportZip(src, pluginsDir)
 	} else {
+		inspectM, ierr := plugin.LoadManifest(filepath.Join(src, "plugin.json"))
+		if ierr != nil {
+			return zero, fmt.Errorf("导入失败：%w", ierr)
+		}
+		if cerr := plugin.ValidateContract(inspectM, basePluginAPIVersion, events.SchemaVersion); cerr != nil {
+			return zero, fmt.Errorf("导入失败：%w", cerr)
+		}
+		if berr := plugin.ValidateMinBaseVersion(inspectM, plugin.BaseVersion); berr != nil {
+			return zero, fmt.Errorf("导入失败：%w", berr)
+		}
 		manifest, importErr = plugin.ImportDir(src, pluginsDir)
 	}
 	if importErr != nil {
@@ -177,11 +207,15 @@ func isRootDir(dir string) bool {
 	return rest == "" || rest == string(os.PathSeparator)
 }
 
-// filterCurrentContract 与桌面端保持一致：接口版本不一致的插件不启动。
+// filterCurrentContract 与桌面端保持一致：接口版本或最低底座版本不一致的插件不启动。
 func filterCurrentContract(mans []plugin.Manifest) []plugin.Manifest {
 	current := make([]plugin.Manifest, 0, len(mans))
 	for _, m := range mans {
 		if err := plugin.ValidateContract(m, basePluginAPIVersion, events.SchemaVersion); err != nil {
+			fmt.Fprintln(os.Stderr, "插件已跳过：", err)
+			continue
+		}
+		if err := plugin.ValidateMinBaseVersion(m, plugin.BaseVersion); err != nil {
 			fmt.Fprintln(os.Stderr, "插件已跳过：", err)
 			continue
 		}

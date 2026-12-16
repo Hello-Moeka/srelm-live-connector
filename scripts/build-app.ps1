@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = "1.2.13"
+    [string]$Version = "1.2.14"
 )
 
 $ErrorActionPreference = "Stop"
@@ -31,7 +31,8 @@ try {
 
     Push-Location $wailsDir
     try {
-        wails build -clean -trimpath -nopackage
+        $ldflags = "-X main.appVersion=$Version -X lockchain-base/internal/plugin.BaseVersion=$Version"
+        wails build -clean -trimpath -nopackage -ldflags $ldflags
         if ($LASTEXITCODE -ne 0) {
             throw "Wails 构建失败"
         }

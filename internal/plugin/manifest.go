@@ -7,14 +7,18 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"lockchain-base/internal/eventrules"
 	"lockchain-base/internal/events"
+	"lockchain-base/internal/fsutil"
 	"lockchain-base/internal/updater"
 )
 
 const CurrentPluginAPIVersion = 1
+
+var strictMinBaseVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
 type Entry struct {
 	Command []string `json:"command"`
@@ -65,6 +69,10 @@ type EventRules struct {
 	DefaultRules  []eventrules.Rule `json:"defaultRules,omitempty"`
 }
 
+type Lifecycle struct {
+	UninstallCleanup []string `json:"uninstallCleanup,omitempty"`
+}
+
 type Manifest struct {
 	Name                string          `json:"name"`
 	DisplayName         string          `json:"displayName,omitempty"`
@@ -77,7 +85,7 @@ type Manifest struct {
 	Actions             []Action        `json:"actions,omitempty"`
 	Status              Status          `json:"status,omitempty"`
 	EditableFiles       []EditableFile  `json:"editableFiles,omitempty"`
-	Lifecycle           map[string]any  `json:"lifecycle,omitempty"`
+	Lifecycle           *Lifecycle      `json:"lifecycle,omitempty"`
 	Enabled             *bool           `json:"enabled,omitempty"`
 	PluginApiVersion    int             `json:"pluginApiVersion"`
 	EventSchemaVersion  int             `json:"eventSchemaVersion"`
@@ -87,6 +95,13 @@ type Manifest struct {
 }
 
 func LoadManifest(path string) (Manifest, error) {
+	if isReparse, err := fsutil.IsReparseOrSymlink(path); err == nil && isReparse {
+		return Manifest{}, fmt.Errorf("plugin.json 不允许符号链接或目录联接点")
+	}
+	dirReparse, dirErr := fsutil.IsReparseOrSymlink(filepath.Dir(path))
+	if dirErr == nil && dirReparse {
+		return Manifest{}, fmt.Errorf("插件目录不允许符号链接或目录联接点")
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return Manifest{}, err
@@ -96,6 +111,9 @@ func LoadManifest(path string) (Manifest, error) {
 	info, err := file.Stat()
 	if err != nil {
 		return Manifest{}, err
+	}
+	if fsutil.IsFileInfoReparseOrSymlink(info) || !info.Mode().IsRegular() {
+		return Manifest{}, fmt.Errorf("plugin.json 必须是常规文件")
 	}
 	if info.Size() > maxManifestBytes {
 		return Manifest{}, fmt.Errorf("plugin.json 超过大小上限 %d MB", maxManifestBytes>>20)
@@ -134,8 +152,19 @@ func parseManifest(b []byte, dir string) (Manifest, error) {
 	if m.Version == "" {
 		return m, fmt.Errorf("清单缺少 version")
 	}
+	if m.Subscribe == nil {
+		return m, fmt.Errorf("清单缺少 subscribe")
+	}
+	if err := ValidatePermissionDeclarations(m); err != nil {
+		return m, err
+	}
 	if len(m.Entry.Command) == 0 || m.Entry.Command[0] == "" {
 		return m, fmt.Errorf("清单缺少 entry.command")
+	}
+	for _, field := range m.Status.Fields {
+		if strings.TrimSpace(field.Key) == "" || strings.TrimSpace(field.Label) == "" {
+			return m, fmt.Errorf("status.fields 必须同时包含 key 和 label")
+		}
 	}
 	for _, action := range m.Actions {
 		if action.ID == "" || action.Label == "" {
@@ -157,6 +186,25 @@ func parseManifest(b []byte, dir string) (Manifest, error) {
 		if file.Path == "" || file.Label == "" {
 			return m, fmt.Errorf("editableFiles 必须同时包含 path 和 label")
 		}
+		if isAbsoluteLike(file.Path) {
+			return m, fmt.Errorf("editableFiles.path 必须是插件数据目录内的安全相对路径")
+		}
+		if _, err := safeJoin(filepath.Join(dir, "_data"), filepath.FromSlash(file.Path)); err != nil {
+			return m, fmt.Errorf("editableFiles.path 路径越界：%s", file.Path)
+		}
+	}
+	if m.Lifecycle != nil {
+		for _, p := range m.Lifecycle.UninstallCleanup {
+			if strings.TrimSpace(p) == "" {
+				return m, fmt.Errorf("lifecycle.uninstallCleanup 含空路径")
+			}
+			if isAbsoluteLike(p) {
+				return m, fmt.Errorf("lifecycle.uninstallCleanup 路径越界：%s", p)
+			}
+			if _, err := safeJoin(filepath.Join(dir, "_data"), filepath.FromSlash(p)); err != nil {
+				return m, fmt.Errorf("lifecycle.uninstallCleanup 路径越界：%s", p)
+			}
+		}
 	}
 	if m.PluginApiVersion != CurrentPluginAPIVersion {
 		return m, fmt.Errorf("pluginApiVersion 必须为 %d", CurrentPluginAPIVersion)
@@ -166,7 +214,10 @@ func parseManifest(b []byte, dir string) (Manifest, error) {
 	}
 	m.MinBaseVersion = strings.TrimSpace(m.MinBaseVersion)
 	if m.MinBaseVersion != "" {
-		sv, err := updater.ParseSemVer(m.MinBaseVersion, true)
+		if !strictMinBaseVersionPattern.MatchString(m.MinBaseVersion) {
+			return m, fmt.Errorf("minBaseVersion 格式无效（%q）：必须为 x.y.z", m.MinBaseVersion)
+		}
+		sv, err := updater.ParseSemVer(m.MinBaseVersion, false)
 		if err != nil {
 			return m, fmt.Errorf("minBaseVersion 格式无效（%q）：%w", m.MinBaseVersion, err)
 		}
@@ -179,8 +230,11 @@ func parseManifest(b []byte, dir string) (Manifest, error) {
 		if strings.TrimSpace(m.EventRules.Path) == "" {
 			return m, fmt.Errorf("eventRules.path 不能为空")
 		}
-		if filepath.IsAbs(m.EventRules.Path) || strings.Contains(m.EventRules.Path, "..") {
+		if isAbsoluteLike(m.EventRules.Path) {
 			return m, fmt.Errorf("eventRules.path 必须是插件数据目录内的安全相对路径")
+		}
+		if _, err := safeJoin(filepath.Join(dir, "_data"), filepath.FromSlash(m.EventRules.Path)); err != nil {
+			return m, fmt.Errorf("eventRules.path 路径越界：%s", m.EventRules.Path)
 		}
 		if strings.TrimSpace(m.EventRules.ResultTitle) == "" {
 			return m, fmt.Errorf("eventRules.resultTitle 不能为空")

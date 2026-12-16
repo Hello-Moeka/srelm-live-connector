@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +21,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+)
+
+const (
+	maxSSEClients       = 32
+	fontRefreshCooldown = 10 * time.Second
 )
 
 //go:embed all:webdist
@@ -48,6 +55,7 @@ var cjkFontKeywords = []string{
 type sseHub struct {
 	mu          sync.Mutex
 	nextID      uint64
+	closed      bool
 	subscribers map[uint64]chan []byte
 }
 
@@ -55,9 +63,12 @@ func newSSEHub() *sseHub {
 	return &sseHub{subscribers: make(map[uint64]chan []byte)}
 }
 
-func (h *sseHub) Subscribe() (<-chan []byte, func()) {
+func (h *sseHub) Subscribe() (<-chan []byte, func(), bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.closed || len(h.subscribers) >= maxSSEClients {
+		return nil, nil, false
+	}
 	h.nextID++
 	id := h.nextID
 	ch := make(chan []byte, 64)
@@ -70,7 +81,17 @@ func (h *sseHub) Subscribe() (<-chan []byte, func()) {
 			close(existing)
 		}
 	}
-	return ch, cancel
+	return ch, cancel, true
+}
+
+func (h *sseHub) CloseAll() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closed = true
+	for id, ch := range h.subscribers {
+		delete(h.subscribers, id)
+		close(ch)
+	}
 }
 
 func (h *sseHub) ClientCount() int {
@@ -86,6 +107,9 @@ func (h *sseHub) Broadcast(payload any) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
 	for id, ch := range h.subscribers {
 		select {
 		case ch <- data:
@@ -103,9 +127,11 @@ type monopolyServer struct {
 	avatars     *avatarProxy
 	onStatePush func()
 
-	fontMu      sync.Mutex
-	systemFonts []string
-	webFS       fs.FS
+	fontFetchMu     sync.Mutex
+	fontMu          sync.Mutex
+	systemFonts     []string
+	lastFontRefresh time.Time
+	webFS           fs.FS
 }
 
 func newMonopolyServer(dataDir string, store *stateStore, onStatePush func()) *monopolyServer {
@@ -136,6 +162,56 @@ func (s *monopolyServer) Listen(startPort int) (net.Listener, int, error) {
 	return nil, 0, fmt.Errorf("no free local port starting from %d", startPort)
 }
 
+func isLoopbackHost(hostPort string) bool {
+	trimmed := strings.TrimSpace(hostPort)
+	if trimmed == "" {
+		return false
+	}
+	host := trimmed
+	if h, _, err := net.SplitHostPort(trimmed); err == nil {
+		host = h
+	}
+	host = strings.TrimPrefix(strings.TrimSuffix(host, "]"), "[")
+	return host == "127.0.0.1" || strings.EqualFold(host, "localhost") || host == "::1"
+}
+
+func localSecurityMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackHost(r.Host) {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+			if strings.EqualFold(origin, "null") {
+				http.Error(w, "forbidden origin", http.StatusForbidden)
+				return
+			}
+			parsed, err := url.Parse(origin)
+			if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || !isLoopbackHost(parsed.Host) {
+				http.Error(w, "forbidden origin", http.StatusForbidden)
+				return
+			}
+		}
+		if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" {
+			if sfs != "same-origin" && sfs != "same-site" && sfs != "none" {
+				http.Error(w, "forbidden cross-site request", http.StatusForbidden)
+				return
+			}
+		}
+		switch r.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+			if r.URL.Path != "/api/font" {
+				ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+				if !strings.HasPrefix(ct, "application/json") {
+					http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *monopolyServer) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/state", s.handleState)
@@ -148,14 +224,14 @@ func (s *monopolyServer) Handler() http.Handler {
 	mux.Handle("/api/avatar", s.avatars)
 	mux.HandleFunc("/api/health", s.handleHealth)
 	mux.HandleFunc("/", s.handleStatic)
-	return mux
+	return localSecurityMiddleware(mux)
 }
 
 func setNoCacheHeaders(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate")
 	w.Header().Set("Pragma", "no-cache")
 	w.Header().Set("Expires", "0")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -216,7 +292,7 @@ func (s *monopolyServer) handleState(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if len(body.State) > 0 && string(body.State) != "null" {
-			force := body.Force || (body.BaseConfigRevision == 0 && body.BaseSessionRev == 0)
+			force := body.Force
 			saved, err := s.store.SetStateRawChecked(body.State, body.BaseConfigRevision, body.BaseSessionRev, force)
 			if err != nil {
 				if errors.Is(err, ErrRevisionConflict) {
@@ -438,7 +514,11 @@ func (s *monopolyServer) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	updates, cancel := s.hub.Subscribe()
+	updates, cancel, ok := s.hub.Subscribe()
+	if !ok {
+		http.Error(w, "too many active event subscribers", http.StatusServiceUnavailable)
+		return
+	}
 	defer func() {
 		cancel()
 		s.hub.Broadcast(map[string]any{
@@ -604,9 +684,10 @@ func (s *monopolyServer) handleSystemFonts(w http.ResponseWriter, r *http.Reques
 
 	s.fontMu.Lock()
 	cached := s.systemFonts
+	lastRefresh := s.lastFontRefresh
 	s.fontMu.Unlock()
 
-	if !forceRefresh && cached != nil {
+	if cached != nil && (!forceRefresh || (!lastRefresh.IsZero() && time.Since(lastRefresh) < fontRefreshCooldown)) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":    true,
 			"total": len(cached),
@@ -620,14 +701,34 @@ func (s *monopolyServer) handleSystemFonts(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	s.fontFetchMu.Lock()
+	defer s.fontFetchMu.Unlock()
+
+	s.fontMu.Lock()
+	cached = s.systemFonts
+	lastRefresh = s.lastFontRefresh
+	s.fontMu.Unlock()
+	if cached != nil && (!forceRefresh || (!lastRefresh.IsZero() && time.Since(lastRefresh) < fontRefreshCooldown)) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":    true,
+			"total": len(cached),
+			"fonts": cached,
+		})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
 	psCmd := "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Drawing; (New-Object System.Drawing.Text.InstalledFontCollection).Families | ForEach-Object { $_.Name }"
-	out, err := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", psCmd).Output()
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", psCmd)
+	configureHiddenCmd(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{
 			"ok":    false,
 			"total": 0,
 			"fonts": []string{},
-			"error": err.Error(),
+			"error": "扫描系统字体失败",
 		})
 		return
 	}
@@ -655,6 +756,7 @@ func (s *monopolyServer) handleSystemFonts(w http.ResponseWriter, r *http.Reques
 
 	s.fontMu.Lock()
 	s.systemFonts = sorted
+	s.lastFontRefresh = time.Now()
 	s.fontMu.Unlock()
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -722,6 +824,7 @@ func (s *monopolyServer) handleStatic(w http.ResponseWriter, r *http.Request) {
 	} else {
 		w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
 	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Type", ctype)
 	if r.Method == http.MethodHead {
 		return

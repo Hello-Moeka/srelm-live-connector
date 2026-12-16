@@ -251,18 +251,17 @@ func giftUnitPriceYuan(totalCoin, fallbackTotalCoin, unitCoin, quantity int64, c
 	}
 	if totalCoin <= 0 && fallbackTotalCoin > 0 {
 		if unitCoin > 0 && fallbackTotalCoin <= unitCoin {
-			totalCoin = fallbackTotalCoin * quantity
-		} else {
-			totalCoin = fallbackTotalCoin
+			return float64(fallbackTotalCoin) / 1000
 		}
+		totalCoin = fallbackTotalCoin
 	}
-	if totalCoin <= 0 && unitCoin > 0 {
-		totalCoin = unitCoin * quantity
+	if totalCoin > 0 {
+		return float64(totalCoin) / 1000 / float64(quantity)
 	}
-	if totalCoin <= 0 {
-		return 0
+	if unitCoin > 0 {
+		return float64(unitCoin) / 1000
 	}
-	return float64(totalCoin) / 1000 / float64(quantity)
+	return 0
 }
 
 func mapGuard(e *events.Event, raw map[string]any) {
@@ -307,6 +306,9 @@ func mapGuard(e *events.Event, raw map[string]any) {
 	}
 
 	setEventUserWithFace(e, uid, uname, face)
+	if guardLevel < 0 || guardLevel > 3 {
+		guardLevel = 0
+	}
 	e.Data["guardLevel"] = float64(guardLevel)
 	if num <= 0 {
 		num = 1
@@ -462,7 +464,7 @@ func setEventUser(e *events.Event, uid int64, uname string) {
 
 func setEventUserWithFace(e *events.Event, uid int64, uname, face string) {
 	uname = strings.TrimSpace(uname)
-	if uid <= 0 && uname == "" {
+	if uid <= 0 || uname == "" {
 		return
 	}
 	e.User = &events.User{

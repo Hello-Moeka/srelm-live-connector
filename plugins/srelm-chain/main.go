@@ -38,7 +38,10 @@ type pluginCommand struct {
 	Value *int                 `json:"value"`
 }
 
-const liveStateQueueSize = 256
+const (
+	liveStateQueueSize      = 256
+	liveStateMaxSubscribers = 32
+)
 
 type browserStateSnapshot struct {
 	Revision          uint64 `json:"revision"`
@@ -80,7 +83,7 @@ var (
 func (h *liveStateHub) subscribe() (<-chan []byte, func(), bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closed {
+	if h.closed || len(h.subscribers) >= liveStateMaxSubscribers {
 		return nil, func() {}, false
 	}
 	h.nextID++
@@ -194,6 +197,32 @@ func authorized(r *http.Request) bool {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+}
+
+func isLoopbackHost(hostHeader string) bool {
+	host := strings.TrimSpace(hostHeader)
+	if host == "" {
+		return false
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	return host == "127.0.0.1" || strings.EqualFold(host, "localhost") || host == "::1"
+}
+
+func localOverlayMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackHost(r.Host) {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		if site := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); site == "cross-site" {
+			http.Error(w, "forbidden cross-site request", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func browserSourceURL() string {
@@ -341,20 +370,6 @@ func serveStateEvents(w http.ResponseWriter, r *http.Request, hub *liveStateHub)
 func writeStateSSE(w io.Writer, payload []byte) error {
 	_, err := fmt.Fprintf(w, "event: state\ndata: %s\n\n", payload)
 	return err
-}
-
-func windowsHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if !authorized(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(listWindows())
 }
 
 const pageHTML = `<!doctype html>
@@ -957,11 +972,11 @@ func main() {
 		}
 	}
 
-	http.HandleFunc("/overlay", overlayHandler)
-	http.HandleFunc("/assets/", overlayAssetHandler)
-	http.HandleFunc("/state", stateHandler)
-	http.HandleFunc("/events", stateEventsHandler)
-	http.HandleFunc("/windows", windowsHandler)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/overlay", overlayHandler)
+	mux.HandleFunc("/assets/", overlayAssetHandler)
+	mux.HandleFunc("/state", stateHandler)
+	mux.HandleFunc("/events", stateEventsHandler)
 	configuredPort, _ := strconv.Atoi(c.OverlayPort)
 	ln, actualPort, err := listenOverlay(configuredPort)
 	if err != nil {
@@ -978,6 +993,7 @@ func main() {
 		protocolLog("warn", fmt.Sprintf("浏览器源端口 %d 已占用，自动改用 %d", configuredPort, actualPort))
 	}
 	srv := &http.Server{
+		Handler:           localOverlayMiddleware(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       5 * time.Second,
 		// SSE responses are intentionally long-lived. Handler cancellation and
@@ -1005,7 +1021,7 @@ func main() {
 	_ = emit(ipc.Message{
 		Type:    "ready",
 		ID:      "r1",
-		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.10"}),
+		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.11"}),
 	})
 	go emitStateChanges()
 
@@ -1019,23 +1035,34 @@ func main() {
 			}
 			if err := validateIncomingEvent(e); err != nil {
 				protocolLog("warn", "收到不合法事件已忽略："+err.Error())
-				return emitState(m.ID)
+				return nil
 			}
-			if seenEventID(e.ID) {
+			if isSeenEventID(e.ID) {
 				protocolLog("debug", "重复事件已忽略："+e.ID)
-				return emitState(m.ID)
+				return nil
 			}
 			changed := false
+			nextCount := 0
 			st.UpdateCount(func(current int) int {
 				next := eventrules.ApplyRules(rs, e, int64(current))
+				if next > math.MaxInt32 {
+					next = math.MaxInt32
+				} else if next < math.MinInt32 {
+					next = math.MinInt32
+				}
 				changed = next != int64(current)
+				nextCount = int(next)
 				return int(next)
 			})
 			if changed {
-				scheduleRuntimeStateSave()
+				recordSeenEventID(e.ID)
+				if nextCount <= 0 {
+					cancelResumeCountdown()
+				}
 				syncHooks()
+				return emitState(m.ID)
 			}
-			return emitState(m.ID)
+			return nil
 		case "ping":
 			return emit(ipc.Message{Type: "pong", ID: m.ID})
 		case "command":
@@ -1065,6 +1092,9 @@ func main() {
 							"error": message,
 						}),
 					})
+				}
+				if value <= 0 {
+					cancelResumeCountdown()
 				}
 				st.SetCount(value)
 				scheduleRuntimeStateSave()
@@ -1117,8 +1147,15 @@ func main() {
 			case "reload-config":
 				next, err := readPluginConfig(pluginDataPath("config.json"))
 				if err != nil {
+					msg := "配置校验失败：" + err.Error()
 					protocolLog("error", "reload config failed: "+err.Error())
-					break
+					return emit(ipc.Message{
+						Type: "action",
+						ID:   m.ID,
+						Payload: ipc.MustPayload(map[string]any{
+							"error": msg,
+						}),
+					})
 				}
 				current := configSnapshot()
 				restartRequired := next.OverlayPort != current.OverlayPort
@@ -1142,16 +1179,44 @@ func main() {
 			}
 			return emitState(m.ID)
 		case "shutdown":
+			hooksOn.Store(false)
 			cancelResumeCountdown()
-			flushRuntimeState()
 			liveStateEvents.close()
-			shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), 800*time.Millisecond)
-			if err := srv.Shutdown(shutdownContext); err != nil {
-				protocolLog("warn", "浏览器源 HTTP 服务停止超时："+err.Error())
+			var wg sync.WaitGroup
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), 350*time.Millisecond)
+				if err := srv.Shutdown(shutdownContext); err != nil {
+					protocolLog("warn", "浏览器源 HTTP 服务停止超时："+err.Error())
+				}
+				cancelShutdown()
+			}()
+			if os.Getenv("CHAIN_NATIVE") != "0" {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					if !stopHookThread(350 * time.Millisecond) {
+						protocolLog("warn", "键鼠钩子线程未在超时内退出")
+					}
+				}()
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					if !requestOverlayShutdown(350 * time.Millisecond) {
+						protocolLog("warn", "覆盖层线程未在超时内退出")
+					}
+				}()
 			}
-			cancelShutdown()
-			if os.Getenv("CHAIN_NATIVE") != "0" && !requestOverlayShutdown(800*time.Millisecond) {
-				protocolLog("warn", "覆盖层线程未在超时内退出")
+			flushRuntimeState()
+			doneCh := make(chan struct{})
+			go func() {
+				wg.Wait()
+				close(doneCh)
+			}()
+			select {
+			case <-doneCh:
+			case <-time.After(450 * time.Millisecond):
 			}
 			os.Exit(0)
 		}

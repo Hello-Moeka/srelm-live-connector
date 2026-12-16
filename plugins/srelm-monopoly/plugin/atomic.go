@@ -40,11 +40,18 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		_ = os.Remove(tempPath)
 		return err
 	}
-	if err := os.Rename(tempPath, path); err != nil {
-		_ = os.Remove(tempPath)
-		return fmt.Errorf("替换 %s 失败：%w", filepath.Base(path), err)
+	var renameErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		renameErr = os.Rename(tempPath, path)
+		if renameErr == nil {
+			return nil
+		}
+		if attempt < 4 {
+			time.Sleep(15 * time.Millisecond)
+		}
 	}
-	return nil
+	_ = os.Remove(tempPath)
+	return fmt.Errorf("替换 %s 失败：%w", filepath.Base(path), renameErr)
 }
 
 // backupCorruptFile preserves an unreadable or invalid persisted file next to

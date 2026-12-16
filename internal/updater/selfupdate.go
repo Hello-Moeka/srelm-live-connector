@@ -194,10 +194,21 @@ func ApplyStagedBaseAndLaunch(
 		return fmt.Errorf("替换新主程序失败（已回滚）: %w", err)
 	}
 
-	if err := syncStagedSupportFiles(staged.Dir, cleanAppDir, exeName); err != nil {
+	// 先保存配套文件，并在失败或后续拉起新进程失败时同步回滚配套文件与主程序，
+	// 避免出现“旧 .exe + 新配套文件”混合状态。
+	backupDir, err := os.MkdirTemp(cleanAppDir, ".base-rollback-")
+	if err != nil {
 		_ = renameWithRetry(liveExe, stagedExe, 5, 100*time.Millisecond)
 		_ = renameWithRetry(oldExe, liveExe, 5, 100*time.Millisecond)
-		return fmt.Errorf("同步配套文件失败（已回滚主程序）: %w", err)
+		return fmt.Errorf("创建配套文件回滚目录失败（已回滚主程序）: %w", err)
+	}
+	rollbackSupport, err := syncStagedSupportFiles(staged.Dir, cleanAppDir, backupDir, exeName)
+	if err != nil {
+		rollbackSupport()
+		_ = os.RemoveAll(backupDir)
+		_ = renameWithRetry(liveExe, stagedExe, 5, 100*time.Millisecond)
+		_ = renameWithRetry(oldExe, liveExe, 5, 100*time.Millisecond)
+		return fmt.Errorf("同步配套文件失败（已回滚）: %w", err)
 	}
 
 	args := []string{"--after-update"}
@@ -205,11 +216,14 @@ func ApplyStagedBaseAndLaunch(
 		args = append(args, "--wait-pid", strconv.Itoa(currentPID))
 	}
 	if err := launchFn(liveExe, args); err != nil {
+		rollbackSupport()
+		_ = os.RemoveAll(backupDir)
 		_ = renameWithRetry(liveExe, stagedExe, 5, 100*time.Millisecond)
 		_ = renameWithRetry(oldExe, liveExe, 5, 100*time.Millisecond)
 		return fmt.Errorf("启动新版主程序失败（已自动回滚）: %w", err)
 	}
 
+	_ = os.RemoveAll(backupDir)
 	_ = os.RemoveAll(staged.Dir)
 	return nil
 }
@@ -227,7 +241,7 @@ func CleanupAfterUpdate(appDir, exeName string) {
 	entries, err := os.ReadDir(cleanAppDir)
 	if err == nil {
 		for _, entry := range entries {
-			if entry.IsDir() && strings.HasPrefix(entry.Name(), ".base-update-staging-") {
+			if entry.IsDir() && (strings.HasPrefix(entry.Name(), ".base-update-staging-") || strings.HasPrefix(entry.Name(), ".base-rollback-")) {
 				_ = os.RemoveAll(filepath.Join(cleanAppDir, entry.Name()))
 			}
 			if !entry.IsDir() && strings.HasPrefix(entry.Name(), ".update-write-test-") {
@@ -254,8 +268,27 @@ func CleanupAfterUpdate(appDir, exeName string) {
 	}
 }
 
-func syncStagedSupportFiles(stagedDir, appDir, exeName string) error {
-	return filepath.WalkDir(stagedDir, func(srcPath string, d os.DirEntry, walkErr error) error {
+func syncStagedSupportFiles(stagedDir, appDir, backupDir, exeName string) (func(), error) {
+	type backedUpFile struct {
+		backupPath string
+		destPath   string
+	}
+	var backedUp []backedUpFile
+	var createdFiles []string
+
+	rollback := func() {
+		for i := len(createdFiles) - 1; i >= 0; i-- {
+			_ = os.Remove(createdFiles[i])
+		}
+		for i := len(backedUp) - 1; i >= 0; i-- {
+			b := backedUp[i]
+			if raw, rerr := os.ReadFile(b.backupPath); rerr == nil {
+				_ = fsutil.WriteFileAtomic(b.destPath, raw, 0644)
+			}
+		}
+	}
+
+	err := filepath.WalkDir(stagedDir, func(srcPath string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -284,8 +317,24 @@ func syncStagedSupportFiles(stagedDir, appDir, exeName string) error {
 		if err != nil {
 			return err
 		}
+		if prevRaw, rerr := os.ReadFile(destPath); rerr == nil {
+			bakPath, jerr := safeJoinDir(backupDir, rel)
+			if jerr != nil {
+				return jerr
+			}
+			if merr := os.MkdirAll(filepath.Dir(bakPath), 0755); merr != nil {
+				return merr
+			}
+			if werr := os.WriteFile(bakPath, prevRaw, 0600); werr != nil {
+				return werr
+			}
+			backedUp = append(backedUp, backedUpFile{backupPath: bakPath, destPath: destPath})
+		} else if os.IsNotExist(rerr) {
+			createdFiles = append(createdFiles, destPath)
+		}
 		return fsutil.WriteFileAtomic(destPath, data, 0644)
 	})
+	return rollback, err
 }
 
 func detectSingleRootPrefix(files []*zip.File, exeName string) string {
@@ -295,12 +344,18 @@ func detectSingleRootPrefix(files []*zip.File, exeName string) string {
 		if err != nil || cleaned == "" {
 			continue
 		}
+		isDirEntry := f.FileInfo().IsDir() || strings.HasSuffix(f.Name, "/") || strings.HasSuffix(f.Name, `\`)
 		parts := strings.Split(cleaned, "/")
 		if len(parts) == 1 {
-			// 根目录直接存在文件（例如 exeName 就在顶层）
-			if strings.EqualFold(parts[0], exeName) {
-				return ""
+			if isDirEntry {
+				if top == "" {
+					top = parts[0]
+				} else if top != parts[0] {
+					return ""
+				}
+				continue
 			}
+			// 根目录直接存在文件（例如 exeName 就在顶层）
 			return ""
 		}
 		if top == "" {

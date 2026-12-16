@@ -186,7 +186,7 @@ func (c *Client) FetchManifest(ctx context.Context, etag string, lastGeneratedAt
 		return ManifestResult{}, fmt.Errorf("更新清单大小超过限制 (%d MiB)", maxManifestBytes>>20)
 	}
 
-	env, payload, err := DecodeAndVerifyEnvelope(raw, c.publicKeys)
+	env, payload, err := DecodeAndVerifyEnvelope(raw, c.publicKeys, c.appID)
 	if err != nil {
 		return ManifestResult{}, err
 	}
@@ -516,9 +516,11 @@ func (c *Client) downloadWithRangeOnce(
 	var offset int64
 	if info, err := os.Stat(partPath); err == nil {
 		if info.Size() == asset.Size {
-			return nil
-		}
-		if info.Size() > 0 && info.Size() < asset.Size {
+			if ok, _ := verifyFileSizeAndSHA256(partPath, asset.Size, asset.SHA256); ok {
+				return nil
+			}
+			_ = os.Remove(partPath)
+		} else if info.Size() > 0 && info.Size() < asset.Size {
 			offset = info.Size()
 		} else {
 			_ = os.Remove(partPath)
@@ -549,6 +551,9 @@ func (c *Client) downloadWithRangeOnce(
 
 	openFlags := os.O_CREATE | os.O_WRONLY
 	if resp.StatusCode == http.StatusPartialContent && offset > 0 {
+		if !validContentRangeStart(resp.Header.Get("Content-Range"), offset, asset.Size) {
+			return fmt.Errorf("服务端 Content-Range 与断点偏移 %d 不一致", offset)
+		}
 		openFlags |= os.O_APPEND
 	} else {
 		offset = 0
@@ -561,7 +566,11 @@ func (c *Client) downloadWithRangeOnce(
 	}
 
 	remaining := asset.Size - offset
-	limited := io.LimitReader(resp.Body, remaining+1)
+	limited := io.LimitReader(&stallTimeoutReader{
+		ctx:     ctx,
+		body:    resp.Body,
+		timeout: 20 * time.Second,
+	}, remaining+1)
 	written := offset
 	buf := make([]byte, 32*1024)
 	lastTick := time.Now()
@@ -703,6 +712,73 @@ func calcPercent(done, total int64) float64 {
 		return 100
 	}
 	return p
+}
+
+// stallTimeoutReader 对单次 Read 施加空闲超时（Stall Timeout），防止 TCP 半开挂起下载协程。
+type stallTimeoutReader struct {
+	ctx     context.Context
+	body    io.ReadCloser
+	timeout time.Duration
+}
+
+func (r *stallTimeoutReader) Read(p []byte) (int, error) {
+	if r.ctx.Err() != nil {
+		return 0, r.ctx.Err()
+	}
+	type readResult struct {
+		n   int
+		err error
+	}
+	ch := make(chan readResult, 1)
+	go func() {
+		n, err := r.body.Read(p)
+		ch <- readResult{n: n, err: err}
+	}()
+	timer := time.NewTimer(r.timeout)
+	defer timer.Stop()
+	select {
+	case res := <-ch:
+		return res.n, res.err
+	case <-r.ctx.Done():
+		_ = r.body.Close()
+		return 0, r.ctx.Err()
+	case <-timer.C:
+		_ = r.body.Close()
+		return 0, fmt.Errorf("下载流读取空闲超时 (%s)", r.timeout)
+	}
+}
+
+func validContentRangeStart(header string, expectedOffset, totalSize int64) bool {
+	trimmed := strings.TrimSpace(header)
+	if !strings.HasPrefix(strings.ToLower(trimmed), "bytes ") {
+		return false
+	}
+	rest := strings.TrimSpace(trimmed[len("bytes "):])
+	slash := strings.IndexByte(rest, '/')
+	if slash <= 0 {
+		return false
+	}
+	rangePart := strings.TrimSpace(rest[:slash])
+	totalPart := strings.TrimSpace(rest[slash+1:])
+	dash := strings.IndexByte(rangePart, '-')
+	if dash <= 0 {
+		return false
+	}
+	start, err := strconv.ParseInt(strings.TrimSpace(rangePart[:dash]), 10, 64)
+	if err != nil || start != expectedOffset {
+		return false
+	}
+	end, err := strconv.ParseInt(strings.TrimSpace(rangePart[dash+1:]), 10, 64)
+	if err != nil || end < start {
+		return false
+	}
+	if totalPart != "*" {
+		total, err := strconv.ParseInt(totalPart, 10, 64)
+		if err != nil || total != totalSize {
+			return false
+		}
+	}
+	return true
 }
 
 func readBriefBody(r io.Reader) string {

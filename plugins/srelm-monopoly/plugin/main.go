@@ -19,7 +19,7 @@ import (
 
 const (
 	pluginName    = "srelm-monopoly"
-	pluginVersion = "1.0.3"
+	pluginVersion = "1.0.4"
 )
 
 type pluginConfig struct {
@@ -45,6 +45,18 @@ func (c pluginConfig) shouldAutoOpen() bool {
 func (c pluginConfig) parsedPort() int {
 	p, err := strconv.Atoi(strings.TrimSpace(c.BrowserPort))
 	if err != nil || p < 1024 || p > 65535 {
+		return 17890
+	}
+	return p
+}
+
+func (c pluginConfig) parsedPortWithWarn(logFn func(level, msg string)) int {
+	raw := strings.TrimSpace(c.BrowserPort)
+	p, err := strconv.Atoi(raw)
+	if err != nil || p < 1024 || p > 65535 {
+		if raw != "" && logFn != nil {
+			logFn("warn", fmt.Sprintf("配置的浏览器源端口 %q 无效（需在 1024~65535 之间），已回退使用默认端口 17890", raw))
+		}
 		return 17890
 	}
 	return p
@@ -77,7 +89,9 @@ func openBrowserURL(targetURL string) {
 		return
 	}
 	if runtime.GOOS == "windows" {
-		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL).Start()
+		cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL)
+		configureHiddenCmd(cmd)
+		_ = cmd.Start()
 		return
 	}
 	_ = exec.Command("xdg-open", targetURL).Start()
@@ -155,7 +169,7 @@ func main() {
 		pushStatus("")
 	})
 
-	listener, actualPort, err := srvRef.Listen(cfg.parsedPort())
+	listener, actualPort, err := srvRef.Listen(cfg.parsedPortWithWarn(emitLog))
 	if err != nil {
 		emitLog("error", "大富翁本地服务启动失败: "+err.Error())
 		os.Exit(1)
@@ -173,6 +187,37 @@ func main() {
 			emitLog("error", "HTTP 服务异常: "+err.Error())
 		}
 	}()
+
+	flushStop := make(chan struct{})
+	flushTicker := time.NewTicker(30 * time.Second)
+	go func() {
+		defer flushTicker.Stop()
+		for {
+			select {
+			case <-flushTicker.C:
+				if err := store.Flush(); err != nil {
+					emitLog("warn", "定时保存已见事件去重状态失败: "+err.Error())
+				}
+			case <-flushStop:
+				return
+			}
+		}
+	}()
+
+	var shutdownOnce sync.Once
+	gracefulShutdown := func() {
+		shutdownOnce.Do(func() {
+			closing.Store(true)
+			close(flushStop)
+			if err := store.Flush(); err != nil {
+				emitLog("warn", "退出保存去重状态失败: "+err.Error())
+			}
+			srvRef.hub.CloseAll()
+			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			_ = httpServer.Shutdown(ctx)
+			cancel()
+		})
+	}
 
 	if err := emitReady(pluginName, pluginVersion); err != nil {
 		os.Exit(1)
@@ -228,15 +273,16 @@ func main() {
 						srvRef.BroadcastStateSync("srelm-base", nextState)
 					}
 				}
+				pushStatus(msg.ID)
 			case "danmu":
 				if ev.User != nil {
 					nextState, changed, err := store.RefreshPlayerIdentity(ev.User.UID, ev.User.Uname, ev.User.Face)
 					if err == nil && changed {
 						srvRef.BroadcastStateSync("srelm-base", nextState)
+						pushStatus(msg.ID)
 					}
 				}
 			}
-			pushStatus(msg.ID)
 		case "command":
 			var cmd pluginCommand
 			if err := json.Unmarshal(msg.Payload, &cmd); err != nil {
@@ -258,7 +304,7 @@ func main() {
 				}
 			case "reload-config":
 				nextCfg := loadPluginConfig(configPath)
-				if nextCfg.parsedPort() != actualPort {
+				if nextCfg.parsedPortWithWarn(emitLog) != actualPort {
 					emitLog("warn", "浏览器源端口已修改，重启插件后生效")
 					_ = emitAction(msg.ID, map[string]any{
 						"restartRequired": true,
@@ -270,20 +316,11 @@ func main() {
 			}
 			pushStatus(msg.ID)
 		case "shutdown":
-			closing.Store(true)
-			if err := store.Flush(); err != nil {
-				emitLog("warn", "退出保存去重状态失败: "+err.Error())
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = httpServer.Shutdown(ctx)
-			cancel()
+			gracefulShutdown()
 			os.Exit(0)
 		}
 		return nil
 	})
 
-	closing.Store(true)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	_ = httpServer.Shutdown(ctx)
-	cancel()
+	gracefulShutdown()
 }

@@ -1,7 +1,9 @@
 package live
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -427,17 +429,21 @@ func GetDanmuInfo(
 	case 0:
 	case -101:
 		return DanmuInfo{}, NewLiveError(CodeLoginRequired, "B站登录已失效，请重新扫码", true)
+	case -111:
+		return DanmuInfo{}, NewLiveError(CodeLoginRequired, "B站登录校验失效，请重新扫码", true)
+	case -403:
+		return DanmuInfo{}, NewLiveError(CodeDanmuInfo, "无权访问该直播间弹幕服务", true)
 	case -352:
-		return DanmuInfo{}, NewLiveError(CodeRiskControl, "弹幕服务触发风控，请稍后重试", true)
+		return DanmuInfo{}, NewLiveError(CodeRiskControl, "弹幕服务触发风控（WBI 或请求频控），将尝试刷新凭据重连", false)
 	default:
 		return DanmuInfo{}, NewLiveError(
 			fmt.Sprintf("DANMU_%d", payload.Code),
-			fmt.Sprintf("弹幕服务返回错误（%d）", payload.Code),
-			true,
+			fmt.Sprintf("弹幕服务返回错误（%d），将重试连接", payload.Code),
+			false,
 		)
 	}
 	if payload.Data.Token == "" || len(payload.Data.HostList) == 0 {
-		return DanmuInfo{}, NewLiveError(CodeDanmuInfo, "弹幕服务未返回可用参数", true)
+		return DanmuInfo{}, NewLiveError(CodeDanmuInfo, "弹幕服务未返回可用参数", false)
 	}
 	return DanmuInfo{
 		Token:      payload.Data.Token,
@@ -535,9 +541,25 @@ func (c *Client) readLoop(
 		for index, body := range bodies {
 			switch headers[index].Op {
 			case 8:
+				var authErr error
+				if len(bytes.TrimSpace(body)) > 0 {
+					var authResp struct {
+						Code int `json:"code"`
+					}
+					if uerr := json.Unmarshal(body, &authResp); uerr == nil && authResp.Code != 0 {
+						authErr = NewLiveError(
+							CodeWSSAuth,
+							fmt.Sprintf("弹幕认证被拒绝（code=%d）", authResp.Code),
+							false,
+						)
+					}
+				}
 				select {
-				case authResult <- nil:
+				case authResult <- authErr:
 				default:
+				}
+				if authErr != nil {
+					return authErr
 				}
 				select {
 				case <-authReady:

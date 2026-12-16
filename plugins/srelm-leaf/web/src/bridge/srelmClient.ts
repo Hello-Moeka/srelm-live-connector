@@ -1,6 +1,8 @@
 import { resolveDropPoolForEvent } from '../game/customDrops';
 import { leafQueue } from '../game/state';
 import { uiState } from '../game/uiBridge';
+import { applyRemoteSyncState } from './hydrate';
+import { fetchBackendState, getClientId, getServerRevision } from './persistence';
 
 export interface SrelmLeafEvent {
   id: string;
@@ -72,6 +74,24 @@ export function connectSrelmEvents(endpoint = '/api/events'): () => void {
       processIncomingLeafEvent(payload);
     } catch {
       // ignore malformed SSE event payload
+    }
+  });
+  source.addEventListener('state_sync', (evt: MessageEvent<string>) => {
+    try {
+      const info = JSON.parse(evt.data) as { clientId?: string; revision?: number };
+      if (
+        info.clientId !== getClientId() &&
+        typeof info.revision === 'number' &&
+        info.revision > getServerRevision()
+      ) {
+        void fetchBackendState(1500).then((remote) => {
+          if (remote && !remote.transientError) {
+            applyRemoteSyncState(remote);
+          }
+        });
+      }
+    } catch {
+      // ignore malformed state_sync frame
     }
   });
   return () => {

@@ -75,7 +75,7 @@ func TestEventRulesRoundTripThroughChainPlugin(t *testing.T) {
 		runnings:  map[string]*plugin.Running{manifest.Name: running},
 		lastError: map[string]string{},
 		states:    map[string]map[string]any{},
-		pending:   map[string]chan map[string]any{},
+		pending:   map[string]pendingRequest{},
 	}
 	running.OnAction = app.onPluginAction
 	running.OnLog = app.onPluginLog

@@ -30,7 +30,7 @@ func TestLoadProductionManifest(t *testing.T) {
 func TestLoadManifestAcceptsUTF8BOM(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "plugin.json")
-	data := append([]byte{0xEF, 0xBB, 0xBF}, []byte(`{"name":"sample","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`)...)
+	data := append([]byte{0xEF, 0xBB, 0xBF}, []byte(`{"name":"sample","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["run.exe"]}}`)...)
 	if err := os.WriteFile(p, data, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestDiscoverRejectsManifestDirectoryMismatch(t *testing.T) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	data := []byte(`{"name":"declared-name","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]}}`)
+	data := []byte(`{"name":"declared-name","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["run.exe"]}}`)
 	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), data, 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -164,11 +164,11 @@ func TestLoadManifestRejectsSourceDirField(t *testing.T) {
 
 func TestLoadManifestRejectsAbsoluteEntry(t *testing.T) {
 	for _, manifest := range []string{
-		`{"name":"demo","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["C:\\Windows\\notepad.exe"]}}`,
-		`{"name":"demo","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["/usr/bin/evil"]}}`,
-		`{"name":"demo","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["../escape.exe"]}}`,
-		`{"name":"demo","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"],"workdir":"C:\\Temp"}}`,
-		`{"name":"demo","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"],"workdir":"../escape"}}`,
+		`{"name":"demo","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["C:\\Windows\\notepad.exe"]}}`,
+		`{"name":"demo","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["/usr/bin/evil"]}}`,
+		`{"name":"demo","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["../escape.exe"]}}`,
+		`{"name":"demo","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["run.exe"],"workdir":"C:\\Temp"}}`,
+		`{"name":"demo","version":"1","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["run.exe"],"workdir":"../escape"}}`,
 	} {
 		dir := t.TempDir()
 		p := filepath.Join(dir, "plugin.json")
@@ -207,6 +207,7 @@ func TestLoadManifestActionInput(t *testing.T) {
 		"pluginApiVersion":1,
 		"eventSchemaVersion":1,
 		"entry":{"command":["run.exe"]},
+		"subscribe":[],
 		"actions":[{
 			"id":"set-count",
 			"label":"设置数量",
@@ -242,6 +243,7 @@ func TestLoadManifestRejectsInvalidActionInput(t *testing.T) {
 			"pluginApiVersion":1,
 			"eventSchemaVersion":1,
 			"entry":{"command":["run.exe"]},
+			"subscribe":[],
 			"actions":[{"id":"set-count","label":"设置数量","input":` + input + `}]
 		}`)
 		if err := os.WriteFile(path, data, 0600); err != nil {

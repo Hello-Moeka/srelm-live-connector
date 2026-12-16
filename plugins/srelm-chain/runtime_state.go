@@ -80,7 +80,7 @@ func configureRuntimeState(path string) (int, error) {
 		return 0, err
 	}
 	restoreSeenEventIDs(state.SeenEventIDs)
-	if state.Count > 0 {
+	if state.Count != 0 {
 		st.RestorePersisted(state.Count)
 		return state.Count, nil
 	}
@@ -171,6 +171,13 @@ func (s *runtimeStateStore) flush(closeAfter bool) error {
 
 	s.mu.Lock()
 	s.dirty = true
+	if !closeAfter && !s.closed && s.timer == nil && s.path != "" {
+		s.timer = time.AfterFunc(5*time.Second, func() {
+			if retryErr := s.flush(false); retryErr != nil {
+				protocolLog("error", "保存运行状态失败："+retryErr.Error())
+			}
+		})
+	}
 	s.mu.Unlock()
 	return fmt.Errorf("写入 %s：%w", path, err)
 }

@@ -3,6 +3,7 @@ package eventrules
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	"lockchain-base/internal/events"
@@ -209,15 +210,33 @@ func int64Value(value any) int64 {
 	case int64:
 		return typed
 	case float64:
-		return int64(typed)
+		return clampFloatToInt64(typed)
 	case float32:
-		return int64(typed)
+		return clampFloatToInt64(float64(typed))
 	case json.Number:
-		number, _ := typed.Int64()
-		return number
+		if number, err := typed.Int64(); err == nil {
+			return number
+		}
+		if f, err := typed.Float64(); err == nil {
+			return clampFloatToInt64(f)
+		}
+		return 0
 	default:
 		return 0
 	}
+}
+
+func clampFloatToInt64(f float64) int64 {
+	if math.IsNaN(f) {
+		return 0
+	}
+	if math.IsInf(f, 1) || f >= float64(math.MaxInt64) {
+		return math.MaxInt64
+	}
+	if math.IsInf(f, -1) || f <= float64(math.MinInt64) {
+		return math.MinInt64
+	}
+	return int64(f)
 }
 
 func guardLevelName(level int) string {

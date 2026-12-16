@@ -195,7 +195,6 @@ dist/SHA256SUMS.txt
 
 ```text
 cmd/base/                 CLI 入口
-cmd/gui/                  原生 GUI 实验入口
 cmd/gui-wails/            Wails 桌面应用与 React 前端
 internal/                 配置、直播、插件宿主和事件规则
 plugins/srelm-chain/      官方插件：Srelm锁链整蛊

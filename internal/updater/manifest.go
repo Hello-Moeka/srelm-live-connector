@@ -118,7 +118,7 @@ func (p PluginRelease) AssetSpec(name string) AssetSpec {
 }
 
 // DecodeAndVerifyEnvelope 解析签名信封、执行 Fail-Closed Ed25519 验签并校验 Payload。
-func DecodeAndVerifyEnvelope(raw []byte, pubKeys map[string]ed25519.PublicKey) (Envelope, ManifestPayload, error) {
+func DecodeAndVerifyEnvelope(raw []byte, pubKeys map[string]ed25519.PublicKey, expectedAppID ...string) (Envelope, ManifestPayload, error) {
 	var env Envelope
 	var payload ManifestPayload
 
@@ -152,7 +152,11 @@ func DecodeAndVerifyEnvelope(raw []byte, pubKeys map[string]ed25519.PublicKey) (
 	if err := decodeSingleJSON(payloadBytes, &payload); err != nil {
 		return env, payload, fmt.Errorf("解析 payload JSON 失败: %w", err)
 	}
-	if err := payload.Validate(); err != nil {
+	targetAppID := DefaultAppID
+	if len(expectedAppID) > 0 && strings.TrimSpace(expectedAppID[0]) != "" {
+		targetAppID = strings.TrimSpace(expectedAppID[0])
+	}
+	if err := payload.ValidateForApp(targetAppID); err != nil {
 		return env, payload, err
 	}
 	return env, payload, nil
@@ -210,13 +214,21 @@ func validateAssetMeta(assetID, filename string, size int64, sha string, fallbac
 	return nil
 }
 
-// Validate 校验 ManifestPayload 完整性与安全约束。
+// Validate 校验 ManifestPayload 完整性与安全约束（默认校验 DefaultAppID）。
 func (p *ManifestPayload) Validate() error {
+	return p.ValidateForApp(DefaultAppID)
+}
+
+// ValidateForApp 按指定的 expectedAppID 校验 ManifestPayload 完整性与安全约束。
+func (p *ManifestPayload) ValidateForApp(expectedAppID string) error {
+	if strings.TrimSpace(expectedAppID) == "" {
+		expectedAppID = DefaultAppID
+	}
 	if p.SchemaVersion != CurrentSchemaVersion {
 		return fmt.Errorf("不支持的 schemaVersion=%d", p.SchemaVersion)
 	}
-	if !appIDPattern.MatchString(p.AppID) || p.AppID != DefaultAppID {
-		return fmt.Errorf("appId %q 与预期 %q 不一致", p.AppID, DefaultAppID)
+	if !appIDPattern.MatchString(p.AppID) || p.AppID != expectedAppID {
+		return fmt.Errorf("appId %q 与预期 %q 不一致", p.AppID, expectedAppID)
 	}
 	if strings.TrimSpace(p.DisplayName) == "" {
 		return fmt.Errorf("displayName 不能为空")
@@ -240,6 +252,12 @@ func (p *ManifestPayload) Validate() error {
 		if _, err := ParseSemVer(p.Base.Version, false); err != nil {
 			return fmt.Errorf("base.version 无效: %w", err)
 		}
+		if p.Base.PluginAPIVersion <= 0 {
+			return fmt.Errorf("base.pluginApiVersion 必须大于 0")
+		}
+		if p.Base.EventSchemaVersion <= 0 {
+			return fmt.Errorf("base.eventSchemaVersion 必须大于 0")
+		}
 		if err := validateAssetMeta(p.Base.AssetID, p.Base.Filename, p.Base.Size, p.Base.SHA256, p.Base.FallbackURLs); err != nil {
 			return fmt.Errorf("base 资产校验失败: %w", err)
 		}
@@ -256,6 +274,12 @@ func (p *ManifestPayload) Validate() error {
 		}
 		if _, err := ParseSemVer(pl.Version, false); err != nil {
 			return fmt.Errorf("插件 %s 版本无效: %w", name, err)
+		}
+		if pl.PluginAPIVersion <= 0 {
+			return fmt.Errorf("插件 %s pluginApiVersion 必须大于 0", name)
+		}
+		if pl.EventSchemaVersion <= 0 {
+			return fmt.Errorf("插件 %s eventSchemaVersion 必须大于 0", name)
 		}
 		if strings.TrimSpace(pl.MinBaseVersion) != "" {
 			if _, err := ParseSemVer(pl.MinBaseVersion, true); err != nil {

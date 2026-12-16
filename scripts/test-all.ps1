@@ -25,12 +25,27 @@ function Invoke-Step {
     }
 }
 
-Invoke-Step -Name "底座 Go 测试 (go test)" -WorkDir $root -Action {
-    go test -count=1 ./...
+$embedDistDir = Join-Path $root "cmd\gui-wails\frontend\dist"
+$createdEmbedPlaceholder = $false
+if (-not (Test-Path -LiteralPath $embedDistDir)) {
+    New-Item -ItemType Directory -Path $embedDistDir -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $embedDistDir "index.html"), "<!doctype html><html><body></body></html>`n", (New-Object System.Text.UTF8Encoding($false)))
+    $createdEmbedPlaceholder = $true
 }
 
-Invoke-Step -Name "底座 Go 静态检查 (go vet)" -WorkDir $root -Action {
-    go vet ./...
+try {
+    Invoke-Step -Name "底座 Go 测试 (go test)" -WorkDir $root -Action {
+        go test -count=1 ./...
+    }
+
+    Invoke-Step -Name "底座 Go 静态检查 (go vet)" -WorkDir $root -Action {
+        go vet ./...
+    }
+}
+finally {
+    if ($createdEmbedPlaceholder -and (Test-Path -LiteralPath $embedDistDir)) {
+        Remove-Item -LiteralPath $embedDistDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 if (-not $SkipFrontend) {
@@ -60,11 +75,25 @@ Invoke-Step -Name "最小示例插件 Go 静态检查 (go vet)" -WorkDir $minima
 }
 
 $monopolyGoDir = Join-Path $root "plugins\srelm-monopoly\plugin"
-Invoke-Step -Name "直播间大富翁 Go 测试 (go test)" -WorkDir $monopolyGoDir -Action {
-    go test -count=1 ./...
+$monopolyEmbedDir = Join-Path $monopolyGoDir "webdist"
+$createdMonopolyPlaceholder = $false
+if (-not (Test-Path -LiteralPath $monopolyEmbedDir)) {
+    New-Item -ItemType Directory -Path $monopolyEmbedDir -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $monopolyEmbedDir "index.html"), "<!doctype html><html><body></body></html>`n", (New-Object System.Text.UTF8Encoding($false)))
+    $createdMonopolyPlaceholder = $true
 }
-Invoke-Step -Name "直播间大富翁 Go 静态检查 (go vet)" -WorkDir $monopolyGoDir -Action {
-    go vet ./...
+try {
+    Invoke-Step -Name "直播间大富翁 Go 测试 (go test)" -WorkDir $monopolyGoDir -Action {
+        go test -count=1 ./...
+    }
+    Invoke-Step -Name "直播间大富翁 Go 静态检查 (go vet)" -WorkDir $monopolyGoDir -Action {
+        go vet ./...
+    }
+}
+finally {
+    if ($createdMonopolyPlaceholder -and (Test-Path -LiteralPath $monopolyEmbedDir)) {
+        Remove-Item -LiteralPath $monopolyEmbedDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 if (-not $SkipFrontend) {
@@ -72,14 +101,31 @@ if (-not $SkipFrontend) {
     Invoke-Step -Name "直播间大富翁前端类型检查 (typecheck)" -WorkDir $monopolyWebDir -Action {
         npm run typecheck
     }
+    Invoke-Step -Name "直播间大富翁前端单元测试 (test)" -WorkDir $monopolyWebDir -Action {
+        npm test
+    }
 }
 
 $leafDir = Join-Path $root "plugins\srelm-leaf"
-Invoke-Step -Name "捡叶子模拟器 Go 测试 (go test)" -WorkDir $leafDir -Action {
-    go test -count=1 ./...
+$leafEmbedDir = Join-Path $leafDir "internal\server\dist"
+$createdLeafPlaceholder = $false
+if (-not (Test-Path -LiteralPath $leafEmbedDir)) {
+    New-Item -ItemType Directory -Path $leafEmbedDir -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $leafEmbedDir "index.html"), "<!doctype html><html><body></body></html>`n", (New-Object System.Text.UTF8Encoding($false)))
+    $createdLeafPlaceholder = $true
 }
-Invoke-Step -Name "捡叶子模拟器 Go 静态检查 (go vet)" -WorkDir $leafDir -Action {
-    go vet ./...
+try {
+    Invoke-Step -Name "捡叶子模拟器 Go 测试 (go test)" -WorkDir $leafDir -Action {
+        go test -count=1 ./...
+    }
+    Invoke-Step -Name "捡叶子模拟器 Go 静态检查 (go vet)" -WorkDir $leafDir -Action {
+        go vet ./...
+    }
+}
+finally {
+    if ($createdLeafPlaceholder -and (Test-Path -LiteralPath $leafEmbedDir)) {
+        Remove-Item -LiteralPath $leafEmbedDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 if (-not $SkipFrontend) {

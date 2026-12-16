@@ -2,8 +2,14 @@ package storage
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -142,5 +148,84 @@ func TestStoreDropsCRUDAndSecurity(t *testing.T) {
 	// Idempotent delete
 	if err := s.DeleteDrop("flower-1_a"); err != nil {
 		t.Fatalf("idempotent DeleteDrop failed: %v", err)
+	}
+}
+
+func TestStoreRevisionConflictCorruptBackupAndImageBounds(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var p1 StatePatch
+	_ = json.Unmarshal([]byte(`{"save":{"version":3,"gold":"10"}}`), &p1)
+	doc1, err := s.PatchState(p1)
+	if err != nil || doc1.Revision != 1 {
+		t.Fatalf("p1 doc=%+v err=%v", doc1, err)
+	}
+
+	// Stale baseRevision=0 must fail with RevisionConflictError
+	var pStale StatePatch
+	_ = json.Unmarshal([]byte(`{"baseRevision":0,"save":{"version":3,"gold":"5"}}`), &pStale)
+	if _, err := s.PatchState(pStale); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("expected ErrRevisionConflict, got %v", err)
+	}
+
+	// Corrupt state file must be quarantined to .corrupt-*.bak on LoadState
+	if err := os.WriteFile(filepath.Join(dir, StateFileName), []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.LoadState(); !errors.Is(err, ErrCorruptState) {
+		t.Fatalf("expected ErrCorruptState, got %v", err)
+	}
+	baks, _ := filepath.Glob(filepath.Join(dir, StateFileName+".corrupt-*.bak"))
+	if len(baks) != 1 {
+		t.Fatalf("expected 1 corrupt backup, got %v", baks)
+	}
+
+	// Oversized image dimensions (>4096) must be rejected cleanly
+	img := image.NewNRGBA(image.Rect(0, 0, MaxDropDimension+1, 1))
+	img.Set(0, 0, color.NRGBA{R: 255, A: 255})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PutDrop("huge-dims", "image/png", buf.Bytes()); !errors.Is(err, ErrInvalidImage) {
+		t.Fatalf("expected ErrInvalidImage for oversized dimensions, got %v", err)
+	}
+
+	// AVIF ispe dimension check (valid vs oversized)
+	makeAVIF := func(w, h uint32) []byte {
+		var ispe [20]byte
+		binary.BigEndian.PutUint32(ispe[0:4], 20)
+		copy(ispe[4:8], "ispe")
+		binary.BigEndian.PutUint32(ispe[12:16], w)
+		binary.BigEndian.PutUint32(ispe[16:20], h)
+
+		ipco := make([]byte, 8+len(ispe))
+		binary.BigEndian.PutUint32(ipco[0:4], uint32(len(ipco)))
+		copy(ipco[4:8], "ipco")
+		copy(ipco[8:], ispe[:])
+
+		iprp := make([]byte, 8+len(ipco))
+		binary.BigEndian.PutUint32(iprp[0:4], uint32(len(iprp)))
+		copy(iprp[4:8], "iprp")
+		copy(iprp[8:], ipco)
+
+		meta := make([]byte, 12+len(iprp))
+		binary.BigEndian.PutUint32(meta[0:4], uint32(len(meta)))
+		copy(meta[4:8], "meta")
+		copy(meta[12:], iprp)
+
+		ftyp := []byte{0, 0, 0, 20, 'f', 't', 'y', 'p', 'a', 'v', 'i', 'f', 0, 0, 0, 0, 'm', 'i', 'f', '1'}
+		return append(ftyp, meta...)
+	}
+
+	if _, err := s.PutDrop("ok-avif", "image/avif", makeAVIF(128, 128)); err != nil {
+		t.Fatalf("expected valid AVIF PutDrop to succeed, got %v", err)
+	}
+	if _, err := s.PutDrop("huge-avif", "image/avif", makeAVIF(MaxDropDimension+10, 128)); !errors.Is(err, ErrInvalidImage) {
+		t.Fatalf("expected ErrInvalidImage for huge AVIF, got %v", err)
 	}
 }

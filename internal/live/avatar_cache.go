@@ -130,20 +130,54 @@ func (r *AvatarResolver) Resolve(ctx context.Context, uid int64) string {
 	r.inflight[uid] = call
 	r.mu.Unlock()
 
-	face := r.fetchCardFace(ctx, uid)
-	ttl := r.failTTL
-	if face != "" {
-		ttl = r.successTTL
+	type lookupOut struct {
+		face string
+		err  error
 	}
+	resCh := make(chan lookupOut, 1)
+	go func() {
+		// 使用独立后台超时执行实际拉取，避免首个调用方取消 ctx 污染并发等待者及负缓存。
+		reqCtx, cancel := context.WithTimeout(context.Background(), defaultAvatarTimeout)
+		defer cancel()
+		face := r.fetchCardFace(reqCtx, uid)
+		resCh <- lookupOut{face: face, err: reqCtx.Err()}
+	}()
 
-	r.mu.Lock()
-	r.putLocked(uid, face, r.now().Add(ttl))
-	delete(r.inflight, uid)
-	call.url = face
-	close(call.done)
-	r.mu.Unlock()
-
-	return face
+	var out lookupOut
+	select {
+	case out = <-resCh:
+		ttl := r.failTTL
+		if out.face != "" {
+			ttl = r.successTTL
+		}
+		r.mu.Lock()
+		if out.face != "" || out.err == nil {
+			r.putLocked(uid, out.face, r.now().Add(ttl))
+		}
+		delete(r.inflight, uid)
+		call.url = out.face
+		close(call.done)
+		r.mu.Unlock()
+		return out.face
+	case <-ctx.Done():
+		// 当前调用方提前退出，由后台 goroutine 完成收尾并解除其他等待者。
+		go func() {
+			bgOut := <-resCh
+			ttl := r.failTTL
+			if bgOut.face != "" {
+				ttl = r.successTTL
+			}
+			r.mu.Lock()
+			if bgOut.face != "" || bgOut.err == nil {
+				r.putLocked(uid, bgOut.face, r.now().Add(ttl))
+			}
+			delete(r.inflight, uid)
+			call.url = bgOut.face
+			close(call.done)
+			r.mu.Unlock()
+		}()
+		return ""
+	}
 }
 
 func (r *AvatarResolver) putLocked(uid int64, face string, expiresAt time.Time) {

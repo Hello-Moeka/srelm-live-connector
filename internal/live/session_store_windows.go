@@ -94,14 +94,43 @@ func (s *SessionStore) Save(session StoredSession) error {
 	payload := make([]byte, 0, len(sessionFileMagic)+len(protected))
 	payload = append(payload, sessionFileMagic...)
 	payload = append(payload, protected...)
-	if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
+	dir := filepath.Dir(s.Path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("create session directory: %w", err)
 	}
-	if err := fsutil.WriteFileAtomic(s.Path, payload, 0600); err != nil {
-		return fmt.Errorf("write session: %w", err)
+	// 先写入同目录临时文件并施加当前用户专属 DACL 后再原子重命名，消除落盘后 ACL 窗口。
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(s.Path)+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("create session temp: %w", err)
 	}
-	if err := restrictSessionFileToCurrentUser(s.Path); err != nil {
+	tempPath := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tempPath)
+	}
+	if err := tmp.Chmod(0600); err != nil {
+		cleanup()
+		return fmt.Errorf("chmod session temp: %w", err)
+	}
+	if _, err := tmp.Write(payload); err != nil {
+		cleanup()
+		return fmt.Errorf("write session temp: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return fmt.Errorf("sync session temp: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tempPath)
+		return fmt.Errorf("close session temp: %w", err)
+	}
+	if err := restrictSessionFileToCurrentUser(tempPath); err != nil {
+		_ = os.Remove(tempPath)
 		return fmt.Errorf("restrict session ACL: %w", err)
+	}
+	if err := os.Rename(tempPath, s.Path); err != nil {
+		_ = os.Remove(tempPath)
+		return fmt.Errorf("write session: %w", err)
 	}
 	return nil
 }
@@ -111,7 +140,7 @@ func (s *SessionStore) Load() (StoredSession, error) {
 	if s == nil || s.Path == "" {
 		return session, fmt.Errorf("session path is empty")
 	}
-	payload, err := os.ReadFile(s.Path)
+	payload, err := fsutil.ReadFileLimited(s.Path, maxSessionFile)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return session, ErrSessionNotFound

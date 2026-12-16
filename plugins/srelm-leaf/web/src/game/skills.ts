@@ -405,8 +405,8 @@ export const SKILL_METAS: Record<string, SkillMeta> = {
     id: 'agility',
     name: '敏捷',
     desc: '提升捡叶子的速度',
-    effectText: (lv) => `${(2 + lv * 0.6).toFixed(2)} 次/秒`,
-    nextText: (lv) => `${(2 + lv * 0.6).toFixed(2)} → ${(2 + (lv + 1) * 0.6).toFixed(2)} 次/秒`,
+    effectText: (lv) => `${(2 + lv * 0.5).toFixed(2)} 次/秒`,
+    nextText: (lv) => `${(2 + lv * 0.5).toFixed(2)} → ${(2 + (lv + 1) * 0.5).toFixed(2)} 次/秒`,
   },
   repeat: {
     id: 'repeat',
@@ -470,8 +470,8 @@ export const SKILL_METAS: Record<string, SkillMeta> = {
     id: 'link',
     name: '电爆',
     desc: '闪电与爆炸可以互相触发',
-    effectText: (lv) => (lv > 0 ? `链式 +${lv * 15}%` : '未解锁'),
-    nextText: (lv) => (lv > 0 ? `+${lv * 15}% → +${(lv + 1) * 15}%` : '未解锁 → 链式 +15%'),
+    effectText: (lv) => (lv > 0 ? '已解锁' : '未解锁'),
+    nextText: (lv) => (lv > 0 ? '已解锁' : '未解锁 → 已解锁'),
   },
   lush1: {
     id: 'lush1',

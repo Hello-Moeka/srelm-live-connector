@@ -5,7 +5,12 @@ import {
   validateEditorRule,
   type ErRule,
 } from './EventRulesEditor'
-import { formatError, shouldFollowLogs } from './uiUtils'
+import {
+  formatError,
+  reconcileLogEntries,
+  sanitizeBrowserSourceUrl,
+  shouldFollowLogs,
+} from './uiUtils'
 
 function rule(overrides: Partial<ErRule> = {}): ErRule {
   return {
@@ -71,5 +76,34 @@ describe('frontend utilities', () => {
   it('formats common error shapes', () => {
     expect(formatError(new Error('boom'))).toBe('boom')
     expect(formatError({ message: 'wails' })).toBe('wails')
+  })
+
+  it('allows only http and https browser source URLs', () => {
+    expect(sanitizeBrowserSourceUrl('http://127.0.0.1:17880/overlay')).toBe(
+      'http://127.0.0.1:17880/overlay',
+    )
+    expect(sanitizeBrowserSourceUrl('https://localhost:8443/view')).toBe(
+      'https://localhost:8443/view',
+    )
+    expect(sanitizeBrowserSourceUrl('javascript:alert(1)')).toBe('')
+    expect(sanitizeBrowserSourceUrl('file:///C:/Windows/win.ini')).toBe('')
+  })
+
+  it('reconciles log entries preserving monotonic IDs across ring shifts', () => {
+    let nextId = 1
+    const alloc = () => nextId++
+    const first = reconcileLogEntries([], ['a', 'b', 'c'], alloc)
+    expect(first).toEqual([
+      { id: 1, line: 'a' },
+      { id: 2, line: 'b' },
+      { id: 3, line: 'c' },
+    ])
+    const second = reconcileLogEntries(first, ['b', 'c', 'd'], alloc)
+    expect(second).toEqual([
+      { id: 2, line: 'b' },
+      { id: 3, line: 'c' },
+      { id: 4, line: 'd' },
+    ])
+    expect(reconcileLogEntries(second, [], alloc)).toEqual([])
   })
 })

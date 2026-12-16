@@ -39,6 +39,7 @@ func TestLoadPluginConfigMergesDefaultsAndSavedValues(t *testing.T) {
 
 func TestValidateConfigSchemaUsesEnumAndRequiredRules(t *testing.T) {
 	schema := map[string]any{
+		"type":     "object",
 		"required": []any{"mode", "port"},
 		"properties": map[string]any{
 			"mode": map[string]any{
@@ -52,13 +53,13 @@ func TestValidateConfigSchemaUsesEnumAndRequiredRules(t *testing.T) {
 			},
 		},
 	}
-	if err := validateConfigSchema(schema, map[string]any{"mode": "window", "port": "17880"}); err != nil {
+	if err := validateConfigSchemaFull(schema, map[string]any{"mode": "window", "port": "17880"}); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
 	}
-	if err := validateConfigSchema(schema, map[string]any{"mode": "incorrect", "port": "17880"}); err == nil {
+	if err := validateConfigSchemaFull(schema, map[string]any{"mode": "incorrect", "port": "17880"}); err == nil {
 		t.Fatal("invalid enum value was accepted")
 	}
-	if err := validateConfigSchema(schema, map[string]any{"mode": "window"}); err == nil {
+	if err := validateConfigSchemaFull(schema, map[string]any{"mode": "window"}); err == nil {
 		t.Fatal("missing required field was accepted")
 	}
 }
@@ -98,7 +99,7 @@ func TestFinishPluginImportDisablesPlugin(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifestPath := filepath.Join(pluginDir, "plugin.json")
-	manifestData := []byte(`{"name":"sample","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["sample.exe"]}}`)
+	manifestData := []byte(`{"name":"sample","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["sample.exe"]}}`)
 	if err := os.WriteFile(manifestPath, manifestData, 0600); err != nil {
 		t.Fatal(err)
 	}

@@ -9,10 +9,17 @@ import type {
   UIStyleId,
 } from "../types/monopoly";
 import { createInitialGameState } from "./presets";
-import { normalizeHex } from "./themeEngine";
+import { normalizeHex, sanitizeUploadedFontUrl } from "./themeEngine";
 
 const STORAGE_KEY = "srelm-monopoly-state-v6";
 const CHANNEL_NAME = "srelm-monopoly-sync-v6";
+const MAX_SEEN_ROLL_IDS = 128;
+
+export interface SyncOptions {
+  fetchImpl?: typeof fetch;
+  skipAutoConnect?: boolean;
+  throttleMs?: number;
+}
 
 export type SyncRole = "control" | "overlay";
 
@@ -120,10 +127,11 @@ function sanitizeAppearance(
       typeof raw?.customFontName === "string"
         ? raw.customFontName
         : fallback.customFontName,
-    uploadedFontUrl:
+    uploadedFontUrl: sanitizeUploadedFontUrl(
       typeof raw?.uploadedFontUrl === "string"
         ? raw.uploadedFontUrl
         : fallback.uploadedFontUrl,
+    ),
     uploadedFontFileName:
       typeof raw?.uploadedFontFileName === "string"
         ? raw.uploadedFontFileName
@@ -158,6 +166,9 @@ export function sanitizeState(raw: Partial<GameState> | null | undefined): GameS
 
 export function loadPersistedState(): GameState {
   try {
+    if (typeof window === "undefined" || !("localStorage" in window)) {
+      return createInitialGameState();
+    }
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialGameState();
     return sanitizeState(JSON.parse(raw) as Partial<GameState>);
@@ -168,6 +179,9 @@ export function loadPersistedState(): GameState {
 
 export function persistState(state: GameState): void {
   try {
+    if (typeof window === "undefined" || !("localStorage" in window)) {
+      return;
+    }
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     // ignore
@@ -177,25 +191,44 @@ export function persistState(state: GameState): void {
 export class CrossWindowSync {
   private channel: BroadcastChannel | null = null;
   private eventSource: EventSource | null = null;
-  private reconnectTimer: number | null = null;
-  private configThrottleTimer: number | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private configThrottleTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingConfigState: GameState | null = null;
   private inFlightConfigPost = false;
+  private pendingSessionState: GameState | null = null;
+  private inFlightSessionPost = false;
+  private pendingFullState: { state: GameState; force: boolean } | null = null;
+  private bootstrapped = false;
+  private serverConfigRevision = 0;
+  private serverSessionRevision = 0;
+  private seenRollIds: string[] = [];
+  private seenRollIdSet = new Set<string>();
   private closed = false;
   private readonly role: SyncRole;
   private readonly onMessage: (msg: SyncMessage) => void;
+  private readonly fetchImpl: typeof fetch;
+  private readonly throttleMs: number;
   readonly clientId: string;
 
   constructor(
     role: SyncRole,
     onMessage: (msg: SyncMessage) => void,
     _initialLocalState?: GameState,
+    options?: SyncOptions,
   ) {
     this.role = role;
     this.onMessage = onMessage;
+    this.fetchImpl =
+      options?.fetchImpl ??
+      ((...args: Parameters<typeof fetch>) => globalThis.fetch(...args));
+    this.throttleMs = options?.throttleMs ?? 50;
     this.clientId = `${role}-${Math.random().toString(36).slice(2, 9)}`;
 
-    if (typeof window !== "undefined" && "BroadcastChannel" in window) {
+    if (
+      !options?.skipAutoConnect &&
+      typeof window !== "undefined" &&
+      "BroadcastChannel" in window
+    ) {
       this.channel = new BroadcastChannel(CHANNEL_NAME);
       this.channel.onmessage = (event: MessageEvent<SyncMessage>) => {
         const msg = event.data;
@@ -204,8 +237,10 @@ export class CrossWindowSync {
       };
     }
 
-    this.connectSse();
-    void this.bootstrapFromServer();
+    if (!options?.skipAutoConnect) {
+      this.connectSse();
+      void this.bootstrapFromServer();
+    }
   }
 
   hasPendingConfigSync(): boolean {
@@ -216,18 +251,67 @@ export class CrossWindowSync {
     );
   }
 
+  hasPendingSessionSync(): boolean {
+    return this.pendingSessionState !== null || this.inFlightSessionPost;
+  }
+
+  private recordServerRevisions(clean: GameState): void {
+    if (typeof clean.configRevision === "number" && clean.configRevision > this.serverConfigRevision) {
+      this.serverConfigRevision = clean.configRevision;
+    }
+    if (typeof clean.sessionRevision === "number" && clean.sessionRevision > this.serverSessionRevision) {
+      this.serverSessionRevision = clean.sessionRevision;
+    }
+  }
+
+  private isStaleSnapshot(clean: GameState): boolean {
+    const cRev = clean.configRevision ?? 0;
+    const sRev = clean.sessionRevision ?? 0;
+    if (cRev <= 0 || sRev <= 0) {
+      return false;
+    }
+    return cRev < this.serverConfigRevision || sRev < this.serverSessionRevision;
+  }
+
+  private markRollSeen(rollId: string | undefined): boolean {
+    if (!rollId) return true;
+    if (this.seenRollIdSet.has(rollId)) {
+      return false;
+    }
+    this.seenRollIdSet.add(rollId);
+    this.seenRollIds.push(rollId);
+    if (this.seenRollIds.length > MAX_SEEN_ROLL_IDS) {
+      const removed = this.seenRollIds.shift();
+      if (removed) {
+        this.seenRollIdSet.delete(removed);
+      }
+    }
+    return true;
+  }
+
   private deliverMessage(msg: SyncMessage) {
     if (msg.type === "STATE_SYNC") {
       const clean = sanitizeState(msg.state);
-      if (!this.hasPendingConfigSync() || msg.conflict) {
+      if (!msg.conflict && this.isStaleSnapshot(clean)) {
+        return;
+      }
+      this.recordServerRevisions(clean);
+      if ((!this.hasPendingConfigSync() && !this.hasPendingSessionSync()) || msg.conflict) {
         persistState(clean);
       }
       this.onMessage({ ...msg, state: clean });
       return;
     }
     if (msg.type === "ROLL_TRIGGER") {
+      if (!this.markRollSeen(msg.rollEvent?.rollId)) {
+        return;
+      }
       const clean = sanitizeState(msg.state);
-      if (!this.hasPendingConfigSync()) {
+      if (this.isStaleSnapshot(clean)) {
+        return;
+      }
+      this.recordServerRevisions(clean);
+      if (!this.hasPendingConfigSync() && !this.hasPendingSessionSync()) {
         persistState(clean);
       }
       this.onMessage({ ...msg, state: clean });
@@ -266,7 +350,7 @@ export class CrossWindowSync {
         es.close();
         this.eventSource = null;
         if (!this.closed && this.reconnectTimer === null) {
-          this.reconnectTimer = window.setTimeout(() => {
+          this.reconnectTimer = globalThis.setTimeout(() => {
             this.reconnectTimer = null;
             this.connectSse();
           }, 1500);
@@ -277,9 +361,9 @@ export class CrossWindowSync {
     }
   }
 
-  private async bootstrapFromServer() {
+  async bootstrapFromServer(): Promise<void> {
     try {
-      const res = await fetch(`/api/state?t=${Date.now()}`, {
+      const res = await this.fetchImpl(`/api/state?t=${Date.now()}`, {
         cache: "no-store",
       });
       if (!res.ok) return;
@@ -296,7 +380,10 @@ export class CrossWindowSync {
 
       if (data.initialized && data.state) {
         const clean = sanitizeState(data.state);
-        persistState(clean);
+        this.recordServerRevisions(clean);
+        if (!this.hasPendingConfigSync() && !this.hasPendingSessionSync()) {
+          persistState(clean);
+        }
         this.onMessage({
           type: "STATE_SYNC",
           senderId: "server-bootstrap",
@@ -306,57 +393,125 @@ export class CrossWindowSync {
       }
     } catch {
       // ignore offline
+    } finally {
+      this.bootstrapped = true;
+      if (!this.closed) {
+        this.flushPendingAfterBootstrap();
+      }
     }
   }
 
-  private async postConfigNow(state: GameState) {
+  private flushPendingAfterBootstrap(): void {
+    if (this.pendingFullState) {
+      const full = this.pendingFullState;
+      this.pendingFullState = null;
+      void this.postFullStateNow(
+        {
+          ...full.state,
+          configRevision: Math.max(full.state.configRevision ?? 0, this.serverConfigRevision),
+          sessionRevision: Math.max(full.state.sessionRevision ?? 0, this.serverSessionRevision),
+        },
+        full.force,
+      );
+    }
+    if (this.pendingConfigState && this.configThrottleTimer === null && !this.inFlightConfigPost) {
+      this.scheduleConfigFlush(0);
+    }
+    if (this.pendingSessionState && !this.inFlightSessionPost) {
+      void this.flushSessionQueue();
+    }
+  }
+
+  private scheduleConfigFlush(delayMs = this.throttleMs): void {
+    if (this.closed || this.configThrottleTimer !== null) return;
+    this.configThrottleTimer = globalThis.setTimeout(() => {
+      this.configThrottleTimer = null;
+      if (!this.closed && !this.inFlightConfigPost && this.pendingConfigState) {
+        void this.flushConfigQueue();
+      }
+    }, delayMs);
+  }
+
+  private async flushConfigQueue(): Promise<void> {
+    if (this.inFlightConfigPost || !this.bootstrapped || this.closed) {
+      return;
+    }
     this.inFlightConfigPost = true;
     try {
-      const res = await fetch(`/api/config`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        cache: "no-store",
-        body: JSON.stringify({
-          senderId: this.clientId,
-          baseConfigRevision: state.configRevision ?? 0,
-          config: {
-            tiles: state.tiles,
-            giftRules: state.giftRules,
-            appearance: state.appearance,
-          },
-        }),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        conflict?: boolean;
-        state?: Partial<GameState>;
-        clients?: number;
-      };
-      if (this.closed) return;
-      if (typeof data.clients === "number") {
-        this.onMessage({ type: "CLIENTS_COUNT", clients: data.clients });
-      }
-      if (data.state) {
-        const clean = sanitizeState(data.state);
-        if (data.conflict && this.pendingConfigState) {
-          this.pendingConfigState = {
-            ...this.pendingConfigState,
-            configRevision: clean.configRevision,
-            sessionRevision: clean.sessionRevision,
-          };
-        }
-        const stillEditing =
-          this.pendingConfigState !== null || this.configThrottleTimer !== null;
-        if (!stillEditing || data.conflict) {
-          persistState(clean);
-        }
-        this.onMessage({
-          type: "STATE_SYNC",
-          senderId: data.conflict ? "server-conflict" : "server-ack",
-          state: clean,
-          clients: data.clients,
-          conflict: Boolean(data.conflict),
+      while (this.pendingConfigState && !this.closed) {
+        const state = this.pendingConfigState;
+        this.pendingConfigState = null;
+        const baseConfigRevision = Math.max(
+          state.configRevision ?? 0,
+          this.serverConfigRevision,
+        );
+        const res = await this.fetchImpl(`/api/config`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({
+            senderId: this.clientId,
+            baseConfigRevision,
+            config: {
+              tiles: state.tiles,
+              giftRules: state.giftRules,
+              appearance: state.appearance,
+            },
+          }),
         });
+        let data: {
+          ok?: boolean;
+          conflict?: boolean;
+          state?: Partial<GameState>;
+          clients?: number;
+        } = {};
+        try {
+          data = (await res.json()) as typeof data;
+        } catch {
+          data = {};
+        }
+        if (this.closed) return;
+        if (typeof data.clients === "number") {
+          this.onMessage({ type: "CLIENTS_COUNT", clients: data.clients });
+        }
+        const isConflict = res.status === 409 || Boolean(data.conflict);
+        if (data.state) {
+          const clean = sanitizeState(data.state);
+          this.recordServerRevisions(clean);
+          if (isConflict) {
+            this.pendingConfigState = null;
+            persistState(clean);
+            this.onMessage({
+              type: "STATE_SYNC",
+              senderId: "server-conflict",
+              state: clean,
+              clients: data.clients,
+              conflict: true,
+            });
+            break;
+          }
+          const queuedConfig = this.pendingConfigState as GameState | null;
+          if (queuedConfig) {
+            this.pendingConfigState = {
+              ...queuedConfig,
+              configRevision: this.serverConfigRevision,
+              sessionRevision: this.serverSessionRevision,
+            };
+          } else {
+            if (!this.hasPendingSessionSync()) {
+              persistState(clean);
+            }
+            this.onMessage({
+              type: "STATE_SYNC",
+              senderId: "server-ack",
+              state: clean,
+              clients: data.clients,
+              conflict: false,
+            });
+          }
+        } else if (!res.ok) {
+          break;
+        }
       }
     } catch {
       // ignore offline
@@ -365,84 +520,143 @@ export class CrossWindowSync {
     }
   }
 
-  private async postSessionNow(state: GameState) {
+  private async flushSessionQueue(): Promise<void> {
+    if (this.inFlightSessionPost || !this.bootstrapped || this.closed) {
+      return;
+    }
+    this.inFlightSessionPost = true;
     try {
-      const res = await fetch(`/api/session`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        cache: "no-store",
-        body: JSON.stringify({
-          senderId: this.clientId,
-          baseSessionRevision: state.sessionRevision ?? 0,
-          session: {
-            players: state.players,
-            selectedPlayerId: state.selectedPlayerId,
-            logs: state.logs,
-            lastRoll: state.lastRoll,
-          },
-        }),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        conflict?: boolean;
-        state?: Partial<GameState>;
-        clients?: number;
-      };
-      if (this.closed) return;
-      if (typeof data.clients === "number") {
-        this.onMessage({ type: "CLIENTS_COUNT", clients: data.clients });
-      }
-      if (data.state) {
-        const clean = sanitizeState(data.state);
-        if (!this.hasPendingConfigSync() || data.conflict) {
-          persistState(clean);
-        }
-        this.onMessage({
-          type: "STATE_SYNC",
-          senderId: data.conflict ? "server-conflict" : "server-ack",
-          state: clean,
-          clients: data.clients,
-          conflict: Boolean(data.conflict),
+      while (this.pendingSessionState && !this.closed) {
+        const state = this.pendingSessionState;
+        this.pendingSessionState = null;
+        const baseSessionRevision = Math.max(
+          state.sessionRevision ?? 0,
+          this.serverSessionRevision,
+        );
+        const res = await this.fetchImpl(`/api/session`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({
+            senderId: this.clientId,
+            baseSessionRevision,
+            session: {
+              players: state.players,
+              selectedPlayerId: state.selectedPlayerId,
+              logs: state.logs,
+              lastRoll: state.lastRoll,
+            },
+          }),
         });
+        let data: {
+          ok?: boolean;
+          conflict?: boolean;
+          state?: Partial<GameState>;
+          clients?: number;
+        } = {};
+        try {
+          data = (await res.json()) as typeof data;
+        } catch {
+          data = {};
+        }
+        if (this.closed) return;
+        if (typeof data.clients === "number") {
+          this.onMessage({ type: "CLIENTS_COUNT", clients: data.clients });
+        }
+        const isConflict = res.status === 409 || Boolean(data.conflict);
+        if (data.state) {
+          const clean = sanitizeState(data.state);
+          this.recordServerRevisions(clean);
+          if (isConflict) {
+            this.pendingSessionState = null;
+            persistState(clean);
+            this.onMessage({
+              type: "STATE_SYNC",
+              senderId: "server-conflict",
+              state: clean,
+              clients: data.clients,
+              conflict: true,
+            });
+            break;
+          }
+          const queuedSession = this.pendingSessionState as GameState | null;
+          if (queuedSession) {
+            this.pendingSessionState = {
+              ...queuedSession,
+              configRevision: this.serverConfigRevision,
+              sessionRevision: this.serverSessionRevision,
+            };
+          } else {
+            if (!this.hasPendingConfigSync()) {
+              persistState(clean);
+            }
+            this.onMessage({
+              type: "STATE_SYNC",
+              senderId: "server-ack",
+              state: clean,
+              clients: data.clients,
+              conflict: false,
+            });
+          }
+        } else if (!res.ok) {
+          break;
+        }
       }
     } catch {
       // ignore offline
+    } finally {
+      this.inFlightSessionPost = false;
     }
   }
 
   private async postFullStateNow(state: GameState, force: boolean) {
     try {
-      const res = await fetch(`/api/state`, {
+      const baseConfigRevision = Math.max(
+        state.configRevision ?? 0,
+        this.serverConfigRevision,
+      );
+      const baseSessionRevision = Math.max(
+        state.sessionRevision ?? 0,
+        this.serverSessionRevision,
+      );
+      const res = await this.fetchImpl(`/api/state`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         cache: "no-store",
         body: JSON.stringify({
           senderId: this.clientId,
-          baseConfigRevision: state.configRevision ?? 0,
-          baseSessionRevision: state.sessionRevision ?? 0,
+          baseConfigRevision,
+          baseSessionRevision,
           force,
           state,
         }),
       });
-      const data = (await res.json()) as {
+      let data: {
         ok?: boolean;
         conflict?: boolean;
         state?: Partial<GameState>;
         clients?: number;
-      };
+      } = {};
+      try {
+        data = (await res.json()) as typeof data;
+      } catch {
+        data = {};
+      }
       if (this.closed) return;
       if (typeof data.clients === "number") {
         this.onMessage({ type: "CLIENTS_COUNT", clients: data.clients });
       }
+      const isConflict = res.status === 409 || Boolean(data.conflict);
       if (data.state) {
         const clean = sanitizeState(data.state);
+        this.recordServerRevisions(clean);
         persistState(clean);
         this.onMessage({
           type: "STATE_SYNC",
-          senderId: data.conflict ? "server-conflict" : "server-ack",
+          senderId: isConflict ? "server-conflict" : "server-ack",
           state: clean,
           clients: data.clients,
-          conflict: Boolean(data.conflict),
+          conflict: isConflict,
         });
       }
     } catch {
@@ -451,49 +665,63 @@ export class CrossWindowSync {
   }
 
   broadcastConfig(state: GameState): void {
-    persistState(state);
+    const stamped: GameState = {
+      ...state,
+      configRevision: Math.max(state.configRevision ?? 0, this.serverConfigRevision),
+      sessionRevision: Math.max(state.sessionRevision ?? 0, this.serverSessionRevision),
+    };
+    persistState(stamped);
     this.channel?.postMessage({
       type: "STATE_SYNC",
       senderId: this.clientId,
-      state,
+      state: stamped,
     } satisfies SyncMessage);
 
-    // 50ms 尾包节流，避免高频滑块/取色拖动淹没本地接口
-    this.pendingConfigState = state;
-    if (this.configThrottleTimer === null) {
-      this.configThrottleTimer = window.setTimeout(() => {
-        this.configThrottleTimer = null;
-        const latest = this.pendingConfigState;
-        this.pendingConfigState = null;
-        if (latest && !this.closed) {
-          void this.postConfigNow(latest);
-        }
-      }, 50);
+    // 单飞串行 + 尾包节流，避免高频滑块/取色拖动自我触发 409
+    this.pendingConfigState = stamped;
+    if (!this.bootstrapped || this.inFlightConfigPost) {
+      return;
     }
+    this.scheduleConfigFlush(this.throttleMs);
   }
 
   broadcastSession(state: GameState): void {
-    persistState(state);
+    const stamped: GameState = {
+      ...state,
+      configRevision: Math.max(state.configRevision ?? 0, this.serverConfigRevision),
+      sessionRevision: Math.max(state.sessionRevision ?? 0, this.serverSessionRevision),
+    };
+    persistState(stamped);
     this.channel?.postMessage({
       type: "STATE_SYNC",
       senderId: this.clientId,
-      state,
+      state: stamped,
     } satisfies SyncMessage);
-    void this.postSessionNow(state);
+
+    this.pendingSessionState = stamped;
+    if (!this.bootstrapped || this.inFlightSessionPost) {
+      return;
+    }
+    void this.flushSessionQueue();
   }
 
   broadcastFullState(state: GameState, force = true): void {
     persistState(state);
     if (this.configThrottleTimer !== null) {
-      window.clearTimeout(this.configThrottleTimer);
+      globalThis.clearTimeout(this.configThrottleTimer);
       this.configThrottleTimer = null;
-      this.pendingConfigState = null;
     }
+    this.pendingConfigState = null;
+    this.pendingSessionState = null;
     this.channel?.postMessage({
       type: "STATE_SYNC",
       senderId: this.clientId,
       state,
     } satisfies SyncMessage);
+    if (!this.bootstrapped && !force) {
+      this.pendingFullState = { state, force };
+      return;
+    }
     void this.postFullStateNow(state, force);
   }
 
@@ -514,13 +742,18 @@ export class CrossWindowSync {
     rollEvent: RollAnimationEvent,
   ): Promise<RollSyncResult> {
     try {
-      const res = await fetch(`/api/roll`, {
+      this.markRollSeen(rollEvent.rollId);
+      const baseSessionRevision = Math.max(
+        state.sessionRevision ?? 0,
+        this.serverSessionRevision,
+      );
+      const res = await this.fetchImpl(`/api/roll`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         cache: "no-store",
         body: JSON.stringify({
           senderId: this.clientId,
-          baseSessionRevision: state.sessionRevision ?? 0,
+          baseSessionRevision,
           session: {
             players: state.players,
             selectedPlayerId: state.selectedPlayerId,
@@ -542,6 +775,7 @@ export class CrossWindowSync {
       if (res.status === 409 || data.conflict) {
         const clean = data.state ? sanitizeState(data.state) : undefined;
         if (clean) {
+          this.recordServerRevisions(clean);
           persistState(clean);
         }
         return { ok: false, conflict: true, state: clean };
@@ -550,7 +784,8 @@ export class CrossWindowSync {
         return { ok: false };
       }
       const clean = data.state ? sanitizeState(data.state) : state;
-      if (!this.hasPendingConfigSync()) {
+      this.recordServerRevisions(clean);
+      if (!this.hasPendingConfigSync() && !this.hasPendingSessionSync()) {
         persistState(clean);
       }
       this.channel?.postMessage({
@@ -576,13 +811,16 @@ export class CrossWindowSync {
   close(): void {
     this.closed = true;
     if (this.reconnectTimer !== null) {
-      window.clearTimeout(this.reconnectTimer);
+      globalThis.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
     if (this.configThrottleTimer !== null) {
-      window.clearTimeout(this.configThrottleTimer);
+      globalThis.clearTimeout(this.configThrottleTimer);
       this.configThrottleTimer = null;
     }
+    this.pendingConfigState = null;
+    this.pendingSessionState = null;
+    this.pendingFullState = null;
     this.eventSource?.close();
     this.eventSource = null;
     this.channel?.close();

@@ -1,6 +1,19 @@
 package main
 
-import "sync"
+import (
+	"math"
+	"sync"
+)
+
+func clampChainCount(n int) int {
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if n < math.MinInt32 {
+		return math.MinInt32
+	}
+	return n
+}
 
 // Round states: idle, locked, hidden (emergency).
 type State struct {
@@ -14,15 +27,20 @@ type State struct {
 func (s *State) Add(n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.Count += n
-	if s.Count < 0 {
-		s.Count = 0
+	sum := int64(s.Count) + int64(n)
+	if sum > math.MaxInt32 {
+		sum = math.MaxInt32
 	}
+	if sum <= 0 {
+		sum = 0
+	}
+	s.Count = int(sum)
 	if s.Count > 0 && !s.Hidden {
 		s.Locked = true
 	}
 	if s.Count == 0 {
 		s.Locked = false
+		s.Hidden = false
 	}
 	s.revision++
 }
@@ -30,7 +48,7 @@ func (s *State) Add(n int) {
 // SetCount replaces the absolute count with n.
 // Unlike Add it keeps negative values so allowNegative rules can go below zero.
 // Locking follows the same policy as Add: positive + visible => locked,
-// zero or negative => unlocked; hidden positive leaves Locked untouched.
+// zero or negative => unlocked; non-positive clears Hidden so future rounds lock cleanly.
 func (s *State) SetCount(n int) {
 	s.UpdateCount(func(int) int { return n })
 }
@@ -38,12 +56,13 @@ func (s *State) SetCount(n int) {
 func (s *State) UpdateCount(update func(current int) int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.Count = update(s.Count)
+	s.Count = clampChainCount(update(s.Count))
 	if s.Count > 0 && !s.Hidden {
 		s.Locked = true
 	}
 	if s.Count <= 0 {
 		s.Locked = false
+		s.Hidden = false
 	}
 	s.revision++
 }
@@ -109,12 +128,13 @@ func (s *State) SnapshotWithRevision() (count int, locked, hidden bool, revision
 func (s *State) RestorePersisted(count int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	count = clampChainCount(count)
 	if count > 0 {
 		s.Count = count
 		s.Locked = false
 		s.Hidden = true
 	} else {
-		s.Count = 0
+		s.Count = count
 		s.Locked = false
 		s.Hidden = false
 	}

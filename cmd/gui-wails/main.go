@@ -23,7 +23,7 @@ var assets embed.FS
 func main() {
 	waitPID, afterUpdate := parseLaunchFlags(os.Args[1:])
 	if waitPID > 0 {
-		_ = updater.WaitForProcessExit(waitPID, 5*time.Second)
+		_ = updater.WaitForProcessExit(waitPID, 15*time.Second)
 	}
 
 	app := NewApp()
@@ -83,6 +83,9 @@ func singleInstanceIDForDir(dir string) string {
 	}
 	if absolute, err := filepath.Abs(dir); err == nil {
 		dir = absolute
+	}
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
 	}
 	dir = strings.ToLower(filepath.Clean(dir))
 	sum := sha256.Sum256([]byte(dir))

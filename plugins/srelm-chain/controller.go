@@ -178,6 +178,8 @@ func applyPluginConfig(c pluginConfig) {
 	vkUnlock.Store(unlock)
 	vkEmergency.Store(emergency)
 	hookFullscreen.Store(captureInputForMode(c.Mode))
+	hookWindowCaptureAllowed.Store(c.Mode == "window" && strings.TrimSpace(c.TargetTitle) != "")
+	hookEpoch.Add(1)
 }
 
 func onlyOverlayPortChanged(previous, next pluginConfig) bool {
@@ -252,29 +254,61 @@ func loadPluginConfigOrFallback() (pluginConfig, bool, error) {
 		return c, false, nil
 	}
 	var corrupt []byte
+	var rawParsed pluginConfig
+	var rawDecoded bool
 	if b, rerr := os.ReadFile(path); rerr == nil {
 		corrupt = b
+		if json.Unmarshal(b, &rawParsed) == nil {
+			rawDecoded = true
+		}
 		backup := fmt.Sprintf("%s.corrupt-%d.bak", path, time.Now().UnixNano())
 		_ = os.WriteFile(backup, b, 0600)
 	}
-	fresh := defaultPluginConfig()
-	if len(corrupt) != 0 {
-		if token := recoverOverlayToken(corrupt); token != "" {
-			fresh.OverlayToken = token
-		} else {
-			fresh.OverlayToken = newRandomOverlayToken()
-		}
-	} else {
-		fresh.OverlayToken = newRandomOverlayToken()
-	}
+	fresh := sanitizeFallbackConfig(rawParsed, rawDecoded, corrupt)
 	applyPluginConfig(fresh)
 	_ = savePluginConfig(path, fresh)
 	return fresh, true, err
 }
 
+func sanitizeFallbackConfig(raw pluginConfig, decoded bool, corrupt []byte) pluginConfig {
+	fresh := defaultPluginConfig()
+	if decoded {
+		switch raw.Mode {
+		case "fullscreen", "window", "browser":
+			fresh.Mode = raw.Mode
+		}
+		fresh.TargetTitle = raw.TargetTitle
+		if port, err := strconv.Atoi(raw.OverlayPort); err == nil && port >= 1024 && port <= 65535 {
+			fresh.OverlayPort = raw.OverlayPort
+		}
+		if uk, err := ParseVK(raw.UnlockKey); err == nil {
+			if ek, err2 := ParseVK(fresh.EmergencyKey); err2 != nil || uk != ek {
+				fresh.UnlockKey = raw.UnlockKey
+			}
+		}
+		if ek, err := ParseVK(raw.EmergencyKey); err == nil {
+			if uk, err2 := ParseVK(fresh.UnlockKey); err2 != nil || uk != ek {
+				fresh.EmergencyKey = raw.EmergencyKey
+			}
+		}
+	}
+	if decoded && strings.TrimSpace(raw.OverlayToken) != "" && raw.OverlayToken != "srelm-chain" {
+		fresh.OverlayToken = raw.OverlayToken
+	} else if len(corrupt) != 0 {
+		if token := recoverOverlayToken(corrupt); token != "" {
+			fresh.OverlayToken = token
+		}
+	}
+	return fresh
+}
+
 func syncHooks() {
 	_, locked, hidden, revision := st.SnapshotWithRevision()
-	hooksOn.Store(hooksActiveForRound(locked, hidden))
+	if hookEmergencyPending.Load() {
+		hooksOn.Store(false)
+	} else {
+		hooksOn.Store(hooksActiveForRound(locked, hidden))
+	}
 	hookFullscreen.Store(captureInputForMode(configSnapshot().Mode))
 	if overlayWakeRevision.Swap(revision) != revision {
 		wakeOverlay()
