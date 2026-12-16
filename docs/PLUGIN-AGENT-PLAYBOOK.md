@@ -19,7 +19,7 @@
   "version": "1.0.0",
   "pluginApiVersion": 1,
   "eventSchemaVersion": 1,
-  "minBaseVersion": "1.2.14",
+  "minBaseVersion": "1.3.0",
   "entry": {
     "command": ["my-plugin.exe"],
     "workdir": ""
@@ -79,7 +79,7 @@
 }
 ```
 
-- 若插件不依赖 `1.2.9+` 的 `user.face`、`1.2.10+` 的 `onboarding.json` 或 `1.2.14` 特性，**建议省略 `minBaseVersion`** 以兼容所有 `API 1` 底座。
+- 若插件不依赖 `1.2.9+` 的 `user.face`、`1.2.10+` 的 `onboarding.json` 或 `1.3.0+` 特性，**建议省略 `minBaseVersion`** 以兼容所有 `API 1` 底座。
 - `subscribe` 只能包含实际消费的类型（从 `danmu`、`gift`、`guard`、`superchat`、`interact`、`system` 中选取）。
 
 ### 1.2 `configSchema` 全部 8 个受支持的 `x-*` UI 扩展
@@ -108,7 +108,7 @@
 **底座 → 插件**：
 
 ```json
-{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.2.14","protocol":1}}
+{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.3.0","protocol":1}}
 {"v":1,"type":"ping","id":"ping-42"}
 {"v":1,"type":"command","id":"reset","payload":{"cmd":"reset"}}
 {"v":1,"type":"command","id":"action:my-plugin:set-num:1734320000:1","payload":{"cmd":"set-num","value":12}}

@@ -2,17 +2,17 @@
 gsd_state_version: '1.0'
 milestone: v2.0
 milestone_name: 通用声明式插件授权协议与底座 v1.3.0
-status: planning
-stopped_at: Milestone v2.0 initialized; Phase 4 ready to plan
-last_updated: "2026-12-17T04:15:00+08:00"
+status: milestone_complete
+stopped_at: Milestone v2.0 (Phases 4-5) complete and verified
+last_updated: "2026-12-17T05:00:00+08:00"
 last_activity: 2026-12-17
 progress:
   total_phases: 2
-  completed_phases: 0
+  completed_phases: 2
   total_plans: 3
-  completed_plans: 0
-  percent: 0
-current_phase: 4
+  completed_plans: 3
+  percent: 100
+current_phase: 5
 ---
 
 # Project State
@@ -22,29 +22,29 @@ current_phase: 4
 See: `.planning/PROJECT.md` (updated 2026-12-17)
 
 **Core value:** 真实 B 站直播事件必须稳定、可辨识、无凭据泄露地送达插件，并通过通用声明式宿主协议驱动各类独立插件安全运行。
-**Current focus:** Phase 4 — 通用声明式授权契约、清单门禁与宿主 IPC 转发
+**Current focus:** Milestone v2.0 (`v1.3.0`) 已开发并全量验证完成（Phases 4–5）
 
 ## Current Position
 
-Phase: 4 of 5 (通用声明式授权契约、清单门禁与宿主 IPC 转发)
-Plan: 0 of 2 in current phase
-Status: Ready to plan
-Last activity: 2026-12-17 — Milestone v2.0 initialized (Phases 4-5)
+Phase: 5 of 5 (底座统一激活卡片 UI、在线列表付费标识与全量兼容验证)
+Plan: 3 of 3 in milestone v2.0 complete
+Status: Milestone v2.0 complete (`test-all.ps1` 与竞态测试全部通过)
+Last activity: 2026-12-17 — Completed Phases 4 & 5 (`v1.3.0` declarative license protocol & UI)
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
 **Velocity:**
 - Total plans completed (v1): 6
-- Total plans completed (v2.0): 0
+- Total plans completed (v2.0): 3/3
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| 4 | 0/2 | - | - |
-| 5 | 0/1 | - | - |
+| 4 | 2/2 | Complete | - |
+| 5 | 1/1 | Complete | - |
 
 ## Accumulated Context
 
@@ -53,6 +53,7 @@ Progress: [░░░░░░░░░░] 0%
 - [v1]: B 站会话和连接属于底座，插件只接收归一化事件，严禁泄露 Cookie/Token。
 - [v1]: 底座与插件彻底解耦，禁止在底座硬编码任何具体插件 ID。
 - [v2.0]: 底座仅通过通用声明式 `license` 清单字段与 `license-*` IPC 转发提供统一激活 UI，绝不参与授权真伪判断。
+- [v2.0]: `action.payload.license` 与 `status.fields` 隔离追踪，通过独立 `"plugin:license"` 运行时事件推送前端。
 
 ### Pending Todos
 
@@ -60,7 +61,7 @@ None yet.
 
 ### Blockers/Concerns
 
-- B 站直播接口来自第三方逆向资料，协议变化需持续通过回归测试核验。
+- 远端 GitHub 推送及阿里云发版须等待全量项目完成并获用户明确确认后执行。
 
 ## Deferred Items
 
@@ -71,6 +72,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-17 04:15
-Stopped at: Milestone v2.0 initialized; ready for `$gsd-plan-phase 4`
+Last session: 2026-12-17 05:00
+Stopped at: Milestone v2.0 (v1.3.0) completed and verified; awaiting release confirmation
 Resume file: None

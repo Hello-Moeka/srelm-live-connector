@@ -398,3 +398,93 @@ func TestOnlineHotUpdateKeepsRunningPluginAndData(t *testing.T) {
 		t.Fatalf("expected %s to auto-resume after base update restart", pluginName)
 	}
 }
+
+func TestBuildUpdateStateViewExposesPluginLicenseMetadata(t *testing.T) {
+	baseDir := t.TempDir()
+	app := newTestAppWithDir(t, baseDir)
+
+	localDir := filepath.Join(app.pluginsDir(), "installed-licensed")
+	if err := os.MkdirAll(localDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(localDir, "plugin.json"), []byte(`{"name":"installed-licensed","displayName":"已装授权插件","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"minBaseVersion":"1.3.0","license":{"required":true,"purchaseUrl":"https://example.com/buy"},"subscribe":[],"entry":{"command":["run.exe"]}}`), 0644)
+	if err := app.refreshPluginManifests(); err != nil {
+		t.Fatalf("refreshPluginManifests failed: %v", err)
+	}
+
+	app.updateMgr.mu.Lock()
+	app.updateMgr.manifest = &updater.ManifestPayload{
+		SchemaVersion: 1,
+		AppID:         updater.DefaultAppID,
+		DisplayName:   "Srelm",
+		AppType:       updater.AppTypeDesktopModular,
+		Channel:       "stable",
+		GeneratedAt:   "2026-12-17T05:00:00Z",
+		Plugins: map[string]updater.PluginRelease{
+			"installed-licensed": {
+				DisplayName:        "已装授权插件",
+				Version:            "1.0.1",
+				PluginAPIVersion:   1,
+				EventSchemaVersion: 1,
+				MinBaseVersion:     "1.3.0",
+				AssetID:            "plugin:installed-licensed:1.0.1",
+				Filename:           "installed-licensed-v1.0.1.zip",
+				Size:               512,
+				SHA256:             strings.Repeat("a", 64),
+				LicenseRequired:    true,
+				PurchaseURL:        " https://example.com/buy-v2 ",
+			},
+			"remote-licensed": {
+				DisplayName:        "未装授权插件",
+				Version:            "1.0.0",
+				PluginAPIVersion:   1,
+				EventSchemaVersion: 1,
+				MinBaseVersion:     "1.3.0",
+				AssetID:            "plugin:remote-licensed:1.0.0",
+				Filename:           "remote-licensed-v1.0.0.zip",
+				Size:               256,
+				SHA256:             strings.Repeat("b", 64),
+				LicenseRequired:    true,
+				PurchaseURL:        "https://example.com/buy-remote",
+			},
+			"remote-free": {
+				DisplayName:        "未装免费插件",
+				Version:            "1.0.0",
+				PluginAPIVersion:   1,
+				EventSchemaVersion: 1,
+				AssetID:            "plugin:remote-free:1.0.0",
+				Filename:           "remote-free-v1.0.0.zip",
+				Size:               128,
+				SHA256:             strings.Repeat("c", 64),
+			},
+		},
+	}
+	app.updateMgr.mu.Unlock()
+
+	view := app.GetUpdateState()
+	if view.Base.CurrentVersion != "1.3.0" {
+		t.Fatalf("Base.CurrentVersion = %q, want 1.3.0", view.Base.CurrentVersion)
+	}
+	upd := view.Plugins["installed-licensed"]
+	if !upd.LicenseRequired || upd.PurchaseURL != "https://example.com/buy-v2" || !upd.Compatible {
+		t.Fatalf("unexpected PluginUpdateView: %+v", upd)
+	}
+	var foundLicensed, foundFree bool
+	for _, item := range view.InstallablePlugins {
+		switch item.Name {
+		case "remote-licensed":
+			foundLicensed = true
+			if !item.LicenseRequired || item.PurchaseURL != "https://example.com/buy-remote" || !item.Compatible {
+				t.Fatalf("unexpected remote-licensed view: %+v", item)
+			}
+		case "remote-free":
+			foundFree = true
+			if item.LicenseRequired || item.PurchaseURL != "" {
+				t.Fatalf("unexpected remote-free license fields: %+v", item)
+			}
+		}
+	}
+	if !foundLicensed || !foundFree {
+		t.Fatalf("missing installable plugins: licensed=%v free=%v", foundLicensed, foundFree)
+	}
+}

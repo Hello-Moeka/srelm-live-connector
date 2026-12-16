@@ -81,6 +81,8 @@ type PluginRelease struct {
 	SHA256             string   `json:"sha256"`
 	Changelog          string   `json:"changelog,omitempty"`
 	FallbackURLs       []string `json:"fallbackUrls,omitempty"`
+	LicenseRequired    bool     `json:"licenseRequired,omitempty"`
+	PurchaseURL        string   `json:"purchaseUrl,omitempty"`
 }
 
 // AssetSpec 表示下载器统一消费的受保护资产信息。
@@ -289,6 +291,24 @@ func (p *ManifestPayload) ValidateForApp(expectedAppID string) error {
 		if err := validateAssetMeta(pl.AssetID, pl.Filename, pl.Size, pl.SHA256, pl.FallbackURLs); err != nil {
 			return fmt.Errorf("插件 %s 资产校验失败: %w", name, err)
 		}
+		if err := validateOptionalHTTPURL(fmt.Sprintf("插件 %s purchaseUrl", name), pl.PurchaseURL); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateOptionalHTTPURL(fieldName, raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	if strings.ContainsAny(trimmed, " \t\r\n") {
+		return fmt.Errorf("%s 不能包含空白字符", fieldName)
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || !(strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) || strings.TrimSpace(u.Host) == "" {
+		return fmt.Errorf("%s %q 必须为合法 http:// 或 https:// 地址", fieldName, raw)
 	}
 	return nil
 }

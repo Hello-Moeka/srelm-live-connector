@@ -3,7 +3,7 @@
 ## Milestones
 
 - ✅ **v1 首次公开发布** — Phases 1-3 (shipped 2026-11-04)
-- 🚧 **v2.0 通用声明式插件授权协议与底座 v1.3.0** — Phases 4-5 (in progress)
+- ✅ **v2.0 通用声明式插件授权协议与底座 v1.3.0** — Phases 4-5 (completed 2026-12-17)
 
 ## Phases
 
@@ -16,12 +16,12 @@
 
 </details>
 
-### 🚧 v2.0 通用声明式插件授权协议与底座 v1.3.0 (In Progress)
+### ✅ v2.0 通用声明式插件授权协议与底座 v1.3.0 (Complete)
 
 **Milestone Goal:** 扩展通用声明式插件 `license` 契约、宿主 `license-*` IPC 转发、统一激活卡片 UI 与在线清单付费标识，交付兼容旧插件的底座 `v1.3.0`。
 
-- [ ] **Phase 4: 通用声明式授权契约、清单门禁与宿主 IPC 转发** - 完成 Schema/文档更新、清单严格校验、`minBaseVersion` 联动、`license-*` 命令转发与在线清单可选字段读取
-- [ ] **Phase 5: 底座统一激活卡片 UI、在线列表付费标识与全量兼容验证** - 完成 Wails React 统一激活 UI、在线插件列表付费标识以及 `test-all.ps1` 与旧插件兼容性回归
+- [x] **Phase 4: 通用声明式授权契约、清单门禁与宿主 IPC 转发** - 完成 Schema/文档更新、清单严格校验、`minBaseVersion` 联动、`license-*` 命令转发与在线清单可选字段读取
+- [x] **Phase 5: 底座统一激活卡片 UI、在线列表付费标识与全量兼容验证** - 完成 Wails React 统一激活 UI、在线插件列表付费标识以及 `test-all.ps1` 与旧插件兼容性回归
 
 ## Phase Details
 
@@ -37,8 +37,8 @@
 **Plans**: 2 plans
 
 Plans:
-- [ ] 04-01: 更新 `contracts/` 契约文档、Schema 与 `internal/plugin/` 清单及 `license-*` IPC 转发
-- [ ] 04-02: 更新 `internal/updater/` 在线清单元数据解析与 Wails Go 绑定方法
+- [x] 04-01: 更新 `contracts/` 契约文档、Schema 与 `internal/plugin/` 清单及 `license-*` IPC 转发
+- [x] 04-02: 更新 `internal/updater/` 在线清单元数据解析与 Wails Go 绑定方法
 
 ### Phase 5: 底座统一激活卡片 UI、在线列表付费标识与全量兼容验证
 **Goal**: 在 Wails React 前端提供零硬编码的插件统一激活交互界面与在线列表付费引导标识，并通过全量测试与契约兼容回归。
@@ -52,7 +52,7 @@ Plans:
 **Plans**: 1 plan
 
 Plans:
-- [ ] 05-01: Wails React 统一激活卡片与在线列表标识实现，及全量兼容性回归测试
+- [x] 05-01: Wails React 统一激活卡片与在线列表标识实现，及全量兼容性回归测试
 
 ## Progress
 
@@ -64,5 +64,5 @@ Phases execute in numeric order: 4 → 5
 | 1. 能力底座 | v1 | 1/1 | Complete | 2026-11-03 |
 | 2. 锁链插件 | v1 | 1/1 | Complete | 2026-11-03 |
 | 3. 真实直播接入与联调 | v1 | 4/4 | Complete | 2026-11-04 |
-| 4. 通用声明式授权契约与 IPC 转发 | v2.0 | 0/2 | Not started | - |
-| 5. 底座统一激活卡片 UI 与兼容验证 | v2.0 | 0/1 | Not started | - |
+| 4. 通用声明式授权契约与 IPC 转发 | v2.0 | 2/2 | Complete | 2026-12-17 |
+| 5. 底座统一激活卡片 UI 与兼容验证 | v2.0 | 1/1 | Complete | 2026-12-17 |

@@ -255,3 +255,59 @@ func TestLoadManifestRejectsInvalidActionInput(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadManifestLicenseValidation(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "plugin.json")
+
+	// 1. Existing manifests without license remain valid and License is nil.
+	noLicense := `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]},"subscribe":[]}`
+	if err := os.WriteFile(p, []byte(noLicense), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := LoadManifest(p)
+	if err != nil {
+		t.Fatalf("manifest without license rejected: %v", err)
+	}
+	if m.License != nil {
+		t.Fatalf("expected nil License when omitted, got %+v", m.License)
+	}
+
+	// 2. Valid license declarations (https, http, or empty optional URLs).
+	for _, licJSON := range []string{
+		`{"required":true,"purchaseUrl":"https://example.com/buy","consoleUrl":"https://example.com/console"}`,
+		`{"required":true,"purchaseUrl":"http://127.0.0.1:8080/buy","consoleUrl":"http://localhost:8080/console"}`,
+		`{"required":false}`,
+		`{"required":true,"purchaseUrl":"  https://example.com/trimmed  "}`,
+	} {
+		raw := `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"license":` + licJSON + `,"entry":{"command":["run.exe"]},"subscribe":[]}`
+		if err := os.WriteFile(p, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := LoadManifest(p)
+		if err != nil {
+			t.Fatalf("valid license %s rejected: %v", licJSON, err)
+		}
+		if loaded.License == nil {
+			t.Fatalf("expected non-nil License for %s", licJSON)
+		}
+	}
+
+	// 3. Invalid URLs and unknown fields inside license must be rejected.
+	for _, badLic := range []string{
+		`{"required":true,"purchaseUrl":"javascript:alert(1)"}`,
+		`{"required":true,"consoleUrl":"ftp://example.com/console"}`,
+		`{"required":true,"purchaseUrl":"not-a-url"}`,
+		`{"required":true,"purchaseUrl":"https://"}`,
+		`{"required":true,"consoleUrl":"https://example.com/has space"}`,
+		`{"required":true,"extraField":"unknown"}`,
+	} {
+		raw := `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"license":` + badLic + `,"entry":{"command":["run.exe"]},"subscribe":[]}`
+		if err := os.WriteFile(p, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadManifest(p); err == nil {
+			t.Fatalf("invalid license %s was accepted", badLic)
+		}
+	}
+}

@@ -4,6 +4,8 @@ import {eventrules} from '../models';
 import {main} from '../models';
 import {live} from '../models';
 
+export function ActivatePluginLicense(arg1:string,arg2:string):Promise<main.PluginLicenseStatus>;
+
 export function ApplyBaseUpdateAndRestart():Promise<void>;
 
 export function ApplyEventRules(arg1:string,arg2:eventrules.Document):Promise<main.EventRuleEditorView>;
@@ -25,6 +27,8 @@ export function GetEventRuleEditor(arg1:string):Promise<main.EventRuleEditorView
 export function GetLiveConnection():Promise<main.LiveConnectionView>;
 
 export function GetPluginDetail(arg1:string):Promise<main.PluginDetail>;
+
+export function GetPluginLicenseStatus(arg1:string):Promise<main.PluginLicenseStatus>;
 
 export function GetSnapshot():Promise<main.Snapshot>;
 
@@ -79,6 +83,8 @@ export function StopAllPlugins():Promise<main.Snapshot>;
 export function StopPlugin(arg1:string):Promise<main.Snapshot>;
 
 export function TestEventRule(arg1:string,arg2:eventrules.Rule,arg3:eventrules.TestInput):Promise<eventrules.TestResult>;
+
+export function UnbindPluginLicense(arg1:string):Promise<main.PluginLicenseStatus>;
 
 export function UninstallPlugin(arg1:string):Promise<main.Snapshot>;
 

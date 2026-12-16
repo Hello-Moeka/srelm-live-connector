@@ -59,6 +59,8 @@ type PluginUpdateView struct {
 	Changelog          string `json:"changelog"`
 	Size               int64  `json:"size"`
 	AssetID            string `json:"assetId"`
+	LicenseRequired    bool   `json:"licenseRequired"`
+	PurchaseURL        string `json:"purchaseUrl"`
 }
 
 // InstallablePluginView 描述清单中尚未本地安装的官方插件。
@@ -73,6 +75,8 @@ type InstallablePluginView struct {
 	Changelog          string `json:"changelog"`
 	Size               int64  `json:"size"`
 	AssetID            string `json:"assetId"`
+	LicenseRequired    bool   `json:"licenseRequired"`
+	PurchaseURL        string `json:"purchaseUrl"`
 }
 
 // UpdateResumedNotice 在底座热重启恢复完成后推给前端展示提示。
@@ -871,6 +875,8 @@ func (a *App) buildUpdateStateView() UpdateStateView {
 				Changelog:          rel.Changelog,
 				Size:               rel.Size,
 				AssetID:            rel.AssetID,
+				LicenseRequired:    rel.LicenseRequired,
+				PurchaseURL:        strings.TrimSpace(rel.PurchaseURL),
 			}
 		}
 
@@ -895,6 +901,8 @@ func (a *App) buildUpdateStateView() UpdateStateView {
 				Changelog:          rel.Changelog,
 				Size:               rel.Size,
 				AssetID:            rel.AssetID,
+				LicenseRequired:    rel.LicenseRequired,
+				PurchaseURL:        strings.TrimSpace(rel.PurchaseURL),
 			})
 		}
 	}

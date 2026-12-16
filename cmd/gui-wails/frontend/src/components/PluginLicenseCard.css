@@ -1,0 +1,311 @@
+.license-card {
+  border-color: #cbd8e2;
+}
+
+.license-card.tone-ok {
+  border-color: #b8ddd3;
+}
+
+.license-card.tone-warn {
+  border-color: #e5d3ad;
+}
+
+.license-card.tone-error {
+  border-color: #ecc9c7;
+}
+
+.license-card-head {
+  min-height: 64px;
+  gap: 14px;
+}
+
+.license-card-title-group {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 11px;
+}
+
+.license-card-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink-soft);
+}
+
+.license-card-icon.tone-ok {
+  border-color: #b8ddd3;
+  background: var(--teal-soft);
+  color: var(--teal);
+}
+
+.license-card-icon.tone-warn {
+  border-color: #e5d3ad;
+  background: var(--amber-soft);
+  color: #8e5d21;
+}
+
+.license-card-icon.tone-error {
+  border-color: #ecc9c7;
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.license-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.license-state-badge {
+  display: inline-flex;
+  min-height: 22px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.license-state-badge.tone-ok {
+  border-color: #b8ddd3;
+  background: var(--teal-soft);
+  color: #11695f;
+}
+
+.license-state-badge.tone-ok .status-dot {
+  background: #1a9a7f;
+}
+
+.license-state-badge.tone-warn {
+  border-color: #e5d3ad;
+  background: var(--amber-soft);
+  color: #80521b;
+}
+
+.license-state-badge.tone-warn .status-dot {
+  background: var(--amber);
+}
+
+.license-state-badge.tone-error {
+  border-color: #ecc9c7;
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.license-state-badge.tone-error .status-dot {
+  background: var(--red);
+}
+
+.license-card-links {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.license-card-links a {
+  text-decoration: none;
+}
+
+.license-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 18px;
+}
+
+.license-facts-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-soft);
+}
+
+.license-fact-item {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 13px;
+}
+
+.license-fact-item + .license-fact-item {
+  border-left: 1px solid var(--line);
+}
+
+.license-fact-item.wide {
+  grid-column: span 2;
+}
+
+.license-fact-item span {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.license-fact-item code,
+.license-fact-item strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.license-fact-item code {
+  font-family: "Cascadia Mono", "Consolas", monospace;
+}
+
+.license-fact-item strong.cooldown-active {
+  color: #80521b;
+}
+
+.license-status-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-soft);
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.license-status-note svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.license-status-note.warn {
+  border-color: #e5d3ad;
+  background: var(--amber-soft);
+  color: #80521b;
+}
+
+.license-status-note.error {
+  border-color: #ecc9c7;
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.license-status-note.info {
+  border-color: #b8ddd3;
+  background: #f3faf8;
+  color: #11695f;
+}
+
+.license-activate-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.license-input-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.license-input-wrap input {
+  width: 100%;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: #ffffff;
+  color: var(--ink);
+  font-family: "Cascadia Mono", "Consolas", monospace;
+  font-size: 12px;
+}
+
+.license-input-wrap input:focus {
+  border-color: #7ebdb4;
+  outline: 0;
+  box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.09);
+}
+
+.license-unbind-bar {
+  padding-top: 2px;
+}
+
+.license-unbind-idle,
+.license-unbind-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-soft);
+}
+
+.license-unbind-confirm {
+  border-color: #ecc9c7;
+  background: var(--red-soft);
+}
+
+.license-unbind-idle > span,
+.license-unbind-confirm > span {
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+
+.license-unbind-confirm > span {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.license-required-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid #e5d3ad;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  color: #80521b;
+  font-size: 10px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+@media (max-width: 1080px) {
+  .license-facts-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .license-fact-item.wide {
+    grid-column: 1 / -1;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}

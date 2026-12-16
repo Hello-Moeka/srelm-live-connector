@@ -355,6 +355,8 @@ export namespace main {
 	    changelog: string;
 	    size: number;
 	    assetId: string;
+	    licenseRequired: boolean;
+	    purchaseUrl: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new InstallablePluginView(source);
@@ -372,6 +374,8 @@ export namespace main {
 	        this.changelog = source["changelog"];
 	        this.size = source["size"];
 	        this.assetId = source["assetId"];
+	        this.licenseRequired = Boolean(source["licenseRequired"]);
+	        this.purchaseUrl = source["purchaseUrl"] || "";
 	    }
 	}
 	export class LiveEventView {
@@ -567,6 +571,26 @@ export namespace main {
 	        this.restartCount = source["restartCount"];
 	    }
 	}
+	export class PluginLicenseStatus {
+	    state: string;
+	    maskedKey?: string;
+	    activatedAt?: string;
+	    unbindAvailableAt?: string;
+	    message?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PluginLicenseStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = source["state"];
+	        this.maskedKey = source["maskedKey"];
+	        this.activatedAt = source["activatedAt"];
+	        this.unbindAvailableAt = source["unbindAvailableAt"];
+	        this.message = source["message"];
+	    }
+	}
 	export class PluginView {
 	    name: string;
 	    displayName: string;
@@ -579,6 +603,8 @@ export namespace main {
 	    subscribe: string[];
 	    permissions?: Record<string, boolean>;
 	    minBaseVersion?: string;
+	    license?: plugin.LicenseConfig;
+	    licenseState?: PluginLicenseStatus;
 	    configSchema: Record<string, any>;
 	    actions: plugin.Action[];
 	    statusFields: plugin.StatusField[];
@@ -603,6 +629,8 @@ export namespace main {
 	        this.subscribe = source["subscribe"];
 	        this.permissions = source["permissions"];
 	        this.minBaseVersion = source["minBaseVersion"];
+	        this.license = this.convertValues(source["license"], plugin.LicenseConfig);
+	        this.licenseState = this.convertValues(source["licenseState"], PluginLicenseStatus);
 	        this.configSchema = source["configSchema"];
 	        this.actions = this.convertValues(source["actions"], plugin.Action);
 	        this.statusFields = this.convertValues(source["statusFields"], plugin.StatusField);
@@ -684,6 +712,8 @@ export namespace main {
 	    changelog: string;
 	    size: number;
 	    assetId: string;
+	    licenseRequired: boolean;
+	    purchaseUrl: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new PluginUpdateView(source);
@@ -703,6 +733,8 @@ export namespace main {
 	        this.changelog = source["changelog"];
 	        this.size = source["size"];
 	        this.assetId = source["assetId"];
+	        this.licenseRequired = Boolean(source["licenseRequired"]);
+	        this.purchaseUrl = source["purchaseUrl"] || "";
 	    }
 	}
 	
@@ -925,6 +957,22 @@ export namespace plugin {
 		}
 	}
 	
+	export class LicenseConfig {
+	    required: boolean;
+	    purchaseUrl?: string;
+	    consoleUrl?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LicenseConfig(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.required = Boolean(source["required"]);
+	        this.purchaseUrl = source["purchaseUrl"];
+	        this.consoleUrl = source["consoleUrl"];
+	    }
+	}
 	export class EditableFile {
 	    path: string;
 	    label: string;

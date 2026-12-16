@@ -121,6 +121,25 @@
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
       "description": "可选。声明该插件要求的最低底座 SemVer 版本（x.y.z）；省略时兼容同契约版本下的任意底座版本。"
     },
+    "license": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "可选的插件授权接入声明。仅控制宿主渲染激活卡片与外部跳转链接，授权校验由插件自身完成。",
+      "properties": {
+        "required": {
+          "type": "boolean",
+          "description": "是否要求用户激活授权"
+        },
+        "purchaseUrl": {
+          "type": "string",
+          "description": "可选的获取激活码或说明页链接（http:// 或 https://）"
+        },
+        "consoleUrl": {
+          "type": "string",
+          "description": "可选的用户自助控制台链接（http:// 或 https://）"
+        }
+      }
+    },
     "eventRules": {
       "type": "object",
       "description": "可选的事件规则可视化编辑器声明。声明后插件详情页会出现事件规则分页。",

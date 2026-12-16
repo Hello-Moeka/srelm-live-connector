@@ -135,3 +135,79 @@ func TestLoadTrustedPublicKeysFailClosed(t *testing.T) {
 		}
 	}
 }
+
+func TestPluginReleaseLicenseFieldsAndTolerantReader(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]ed25519.PublicKey{"k1": pub}
+
+	// Build JSON with optional licenseRequired/purchaseUrl plus unknown future fields (Tolerant Reader).
+	rawPayload := []byte(`{
+		"schemaVersion": 1,
+		"appId": "srelm",
+		"displayName": "Srelm B站玩法连接器",
+		"appType": "desktop-modular",
+		"channel": "stable",
+		"generatedAt": "2026-12-17T05:00:00Z",
+		"futureTopField": "ignored",
+		"plugins": {
+			"licensed-demo": {
+				"displayName": "授权示例插件",
+				"version": "1.0.0",
+				"pluginApiVersion": 1,
+				"eventSchemaVersion": 1,
+				"minBaseVersion": "1.3.0",
+				"assetId": "plugin:licensed-demo:1.0.0",
+				"filename": "licensed-demo-v1.0.0.zip",
+				"size": 512,
+				"sha256": "` + strings.Repeat("d", 64) + `",
+				"licenseRequired": true,
+				"purchaseUrl": "https://example.com/buy",
+				"futurePluginField": 123
+			},
+			"free-demo": {
+				"displayName": "免费插件",
+				"version": "1.0.0",
+				"pluginApiVersion": 1,
+				"eventSchemaVersion": 1,
+				"assetId": "plugin:free-demo:1.0.0",
+				"filename": "free-demo-v1.0.0.zip",
+				"size": 256,
+				"sha256": "` + strings.Repeat("e", 64) + `"
+			}
+		}
+	}`)
+	sig := ed25519.Sign(priv, rawPayload)
+	envBytes, _ := json.Marshal(Envelope{
+		KeyID:           "k1",
+		PayloadBase64:   base64.StdEncoding.EncodeToString(rawPayload),
+		SignatureBase64: base64.StdEncoding.EncodeToString(sig),
+	})
+
+	_, decoded, err := DecodeAndVerifyEnvelope(envBytes, keys)
+	if err != nil {
+		t.Fatalf("DecodeAndVerifyEnvelope with license fields & future fields failed: %v", err)
+	}
+	lic := decoded.Plugins["licensed-demo"]
+	if !lic.LicenseRequired || lic.PurchaseURL != "https://example.com/buy" {
+		t.Fatalf("unexpected licensed plugin release: %+v", lic)
+	}
+	free := decoded.Plugins["free-demo"]
+	if free.LicenseRequired || free.PurchaseURL != "" {
+		t.Fatalf("unexpected free plugin license fields: %+v", free)
+	}
+
+	// Invalid purchaseUrl must be rejected.
+	for _, badURL := range []string{"javascript:alert(1)", "ftp://example.com/buy", "https://bad host/a"} {
+		bad := validTestPayload()
+		pl := bad.Plugins["Srelm锁链整蛊"]
+		pl.LicenseRequired = true
+		pl.PurchaseURL = badURL
+		bad.Plugins["Srelm锁链整蛊"] = pl
+		if _, _, err := DecodeAndVerifyEnvelope(signTestManifest(t, "k1", priv, bad), keys); err == nil {
+			t.Fatalf("invalid purchaseUrl %q must be rejected", badURL)
+		}
+	}
+}

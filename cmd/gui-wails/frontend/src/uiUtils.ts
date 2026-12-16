@@ -27,6 +27,24 @@ export function sanitizeBrowserSourceUrl(raw: string): string {
   }
 }
 
+export function openExternalUrl(raw: string): boolean {
+  const safe = sanitizeBrowserSourceUrl(raw)
+  if (!safe) return false
+  const runtimeObj =
+    typeof window !== 'undefined'
+      ? (window as unknown as { runtime?: { BrowserOpenURL?: (target: string) => void } }).runtime
+      : undefined
+  if (runtimeObj?.BrowserOpenURL) {
+    runtimeObj.BrowserOpenURL(safe)
+    return true
+  }
+  if (typeof window !== 'undefined' && typeof window.open === 'function') {
+    window.open(safe, '_blank', 'noopener,noreferrer')
+    return true
+  }
+  return false
+}
+
 export type LogEntry = {
   id: number
   line: string

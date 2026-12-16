@@ -2,7 +2,7 @@
 
 UTF-8 编码，每行一条完整 JSON，单行上限 `1 MiB`（`1048576` 字节），每次写入后必须立即 `Flush()`。所有请求与响应均携带 `id` 字段，用于关联指令、回调及异步操作结果。
 
-当前底座基线版本：`1.2.14` · `protocol=1` · `pluginApiVersion=1` · `eventSchemaVersion=1`。
+当前底座基线版本：`1.3.0` · `protocol=1` · `pluginApiVersion=1` · `eventSchemaVersion=1`。
 
 ---
 
@@ -11,7 +11,7 @@ UTF-8 编码，每行一条完整 JSON，单行上限 `1 MiB`（`1048576` 字节
 ### 1.1 启动握手（`hello`）
 
 ```json
-{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.2.14","protocol":1}}
+{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.3.0","protocol":1}}
 ```
 
 `hello` 仅用于声明当前底座版本与传输协议版本（只作诊断参考，不得用于拒载更高版本的底座）。插件是否允许加载与运行，由 `plugin.json` 中的 `pluginApiVersion`、`eventSchemaVersion` 与可选的 `minBaseVersion`（SemVer `x.y.z`）共同决定，完整约束见 [plugin.schema.json](./plugin.schema.json)：
@@ -98,6 +98,16 @@ UTF-8 编码，每行一条完整 JSON，单行上限 `1 MiB`（`1048576` 字节
 
 插件必须在相同 `id` 的 `action` 消息中返回命令结果（宿主同步等待上限 `8s`）。其中 `test-rules` 等规则试算命令**只能执行纯计算，严禁修改插件真实运行状态或落盘文件**。
 
+声明式授权交互命令（仅当插件在 `plugin.json` 声明 `license.required: true` 时由宿主按需转发；底座自身不参与任何授权校验）：
+
+```json
+{"v":1,"type":"command","id":"license:demo:status:1","payload":{"cmd":"license-status"}}
+{"v":1,"type":"command","id":"license:demo:activate:2","payload":{"cmd":"license-activate","key":"<license-key>"}}
+{"v":1,"type":"command","id":"license:demo:unbind:3","payload":{"cmd":"license-unbind"}}
+```
+
+上述命令在 `protocol=1` 下遵循 Additive-Only 演进与消费端宽容读取原则：未使用授权能力的插件无需处理这些命令；声明 `license.required: true` 的插件必须在复用请求 `id` 的 `action` 消息中返回最新 `license` 状态快照（授权状态查询等待上限 `8s`，激活/解绑联网请求等待上限 `15s`）。
+
 ### 1.5 心跳探测与优雅退出（`ping` / `shutdown`）
 
 ```json
@@ -155,6 +165,30 @@ SRELM_PLUGIN_DATA_DIR=<程序目录>/plugin-data/<插件名>
 ```json
 {"v":1,"type":"action","id":"options:chain:targetTitle:1","payload":{"options":{"targetTitle":["窗口 A","窗口 B"]}}}
 ```
+
+授权状态上报或授权命令响应（主动推送或原样复用 `license-*` 请求 `id`，由宿主合并跟踪而不占用 `status.fields` 的 `64` 键配额）：
+
+```json
+{
+  "v": 1,
+  "type": "action",
+  "id": "license:demo:status:1",
+  "payload": {
+    "license": {
+      "state": "active",
+      "maskedKey": "XXXX-****-****-ABCD",
+      "activatedAt": "2026-12-17T04:00:00Z",
+      "unbindAvailableAt": "2027-01-16T04:00:00Z",
+      "message": "授权有效"
+    }
+  }
+}
+```
+
+- `license.state`：插件上报的状态标识（常见值：`unlicensed`、`active`、`offline_locked`、`revoked`；宿主按通用字符串透传，遇到未知值时降级展示）。
+- `license.maskedKey`：脱敏授权码（禁止上报完整明文授权码）。
+- `license.activatedAt` / `license.unbindAvailableAt`：RFC 3339 时间戳（可选，后者用于提示自助解绑冷却时间）。
+- `license.message`：可选的面向用户提示或错误说明；命令失败时还可同时返回顶层 `"error"` 字段。
 
 ### 4.3 结构化日志与心跳回包（`log` / `pong`）
 

@@ -1,6 +1,6 @@
 # Srelm 插件开发总览
 
-本套文档面向需要为 **Srelm 直播底座**（`SrelmB站玩法连接器 v1.2.14`）设计、开发、联调、审核或发布插件的**人类开发者**与 **AI Coding Agent**。
+本套文档面向需要为 **Srelm 直播底座**（`SrelmB站玩法连接器 v1.3.0`）设计、开发、联调、审核或发布插件的**人类开发者**与 **AI Coding Agent**。
 
 ---
 
@@ -44,7 +44,7 @@
 | 项目 | 当前值 | 源码依据 |
 | --- | --- | --- |
 | 目标平台与运行时 | Windows 10/11 x64，Go `1.26.5` | `go.mod` |
-| 底座版本 | `1.2.14` | `cmd/gui-wails/app.go` / `internal/plugin/process.go` |
+| 底座版本 | `1.3.0` | `cmd/gui-wails/app.go` / `internal/plugin/process.go` |
 | 传输 / API / 事件 / 规则 / 引导版本 | 全部为 `1` | `contracts/*.json` / `protocol.md` |
 | 进程通信与单行上限 | UTF-8 stdio JSON Lines，最大 `1 MiB` | `internal/ipc/protocol.go` |
 | 启动 `ready` 超时 | `5s` | `internal/plugin/process.go` |

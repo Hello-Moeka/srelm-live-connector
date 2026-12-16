@@ -65,3 +65,25 @@ func TestImportPluginPackageRollsBackWhenConfigSaveFails(t *testing.T) {
 		t.Fatalf("imported plugin should be rolled back, stat err = %v", statErr)
 	}
 }
+
+func TestMinBaseVersion130GateInCLI(t *testing.T) {
+	ok130 := plugin.Manifest{Name: "ok-130", PluginApiVersion: 1, EventSchemaVersion: 1, MinBaseVersion: "1.3.0"}
+	blocked := plugin.Manifest{Name: "future", PluginApiVersion: 1, EventSchemaVersion: 1, MinBaseVersion: "1.3.1"}
+	got := filterCurrentContract([]plugin.Manifest{ok130, blocked})
+	if len(got) != 1 || got[0].Name != "ok-130" {
+		t.Fatalf("filterCurrentContract = %+v, want only ok-130", got)
+	}
+
+	root := t.TempDir()
+	src := filepath.Join(t.TempDir(), "future-pkg")
+	if err := os.MkdirAll(src, 0755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"name":"future-pkg","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"minBaseVersion":"9.9.9","entry":{"command":["run.exe"]},"subscribe":[]}`
+	if err := os.WriteFile(filepath.Join(src, "plugin.json"), []byte(manifest), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := importPluginPackage(root, src, config.Save); err == nil {
+		t.Fatal("importPluginPackage should reject minBaseVersion > BaseVersion")
+	}
+}

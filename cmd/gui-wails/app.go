@@ -25,7 +25,7 @@ const (
 	maxLogRows       = 500
 )
 
-var appVersion = "1.2.14"
+var appVersion = "1.3.0"
 
 type App struct {
 	ctxMu sync.RWMutex
@@ -42,6 +42,7 @@ type App struct {
 	runnings      map[string]*plugin.Running
 	lastError     map[string]string
 	states        map[string]map[string]any
+	licenseStates map[string]PluginLicenseStatus
 	restartCounts map[string]int
 	manifestErr   string
 
@@ -119,24 +120,34 @@ type LiveView struct {
 	Events               []LiveEventView `json:"events"`
 }
 
+type PluginLicenseStatus struct {
+	State             string `json:"state"`
+	MaskedKey         string `json:"maskedKey,omitempty"`
+	ActivatedAt       string `json:"activatedAt,omitempty"`
+	UnbindAvailableAt string `json:"unbindAvailableAt,omitempty"`
+	Message           string `json:"message,omitempty"`
+}
+
 type PluginView struct {
-	Name           string                `json:"name"`
-	DisplayName    string                `json:"displayName"`
-	Version        string                `json:"version"`
-	Enabled        bool                  `json:"enabled"`
-	Running        bool                  `json:"running"`
-	Crashed        bool                  `json:"crashed"`
-	Status         string                `json:"status"`
-	LastError      string                `json:"lastError"`
-	Subscribe      []string              `json:"subscribe"`
-	Permissions    map[string]bool       `json:"permissions,omitempty"`
-	MinBaseVersion string                `json:"minBaseVersion,omitempty"`
-	ConfigSchema   map[string]any        `json:"configSchema"`
-	Actions        []plugin.Action       `json:"actions"`
-	StatusFields   []plugin.StatusField  `json:"statusFields"`
-	EditableFiles  []plugin.EditableFile `json:"editableFiles"`
-	State          map[string]any        `json:"state"`
-	Stats          PluginRuntimeStats    `json:"stats"`
+	Name           string                 `json:"name"`
+	DisplayName    string                 `json:"displayName"`
+	Version        string                 `json:"version"`
+	Enabled        bool                   `json:"enabled"`
+	Running        bool                   `json:"running"`
+	Crashed        bool                   `json:"crashed"`
+	Status         string                 `json:"status"`
+	LastError      string                 `json:"lastError"`
+	Subscribe      []string               `json:"subscribe"`
+	Permissions    map[string]bool        `json:"permissions,omitempty"`
+	MinBaseVersion string                 `json:"minBaseVersion,omitempty"`
+	License        *plugin.LicenseConfig  `json:"license,omitempty"`
+	LicenseState   *PluginLicenseStatus   `json:"licenseState,omitempty"`
+	ConfigSchema   map[string]any         `json:"configSchema"`
+	Actions        []plugin.Action        `json:"actions"`
+	StatusFields   []plugin.StatusField   `json:"statusFields"`
+	EditableFiles  []plugin.EditableFile  `json:"editableFiles"`
+	State          map[string]any         `json:"state"`
+	Stats          PluginRuntimeStats     `json:"stats"`
 }
 
 type PluginRuntimeStats struct {
@@ -214,6 +225,7 @@ func NewApp() *App {
 		avatarResolver:  live.NewAvatarResolver(live.AvatarResolverOptions{}),
 		lastError:       map[string]string{},
 		states:          map[string]map[string]any{},
+		licenseStates:   map[string]PluginLicenseStatus{},
 		restartCounts:   map[string]int{},
 		pending:         map[string]pendingRequest{},
 		pluginInstances: map[string]uint64{},
@@ -519,6 +531,10 @@ func (a *App) snapshot() Snapshot {
 	for name, state := range a.states {
 		states[name] = cloneMap(state)
 	}
+	licenseStates := make(map[string]PluginLicenseStatus, len(a.licenseStates))
+	for name, lic := range a.licenseStates {
+		licenseStates[name] = lic
+	}
 	restartCounts := make(map[string]int, len(a.restartCounts))
 	for name, count := range a.restartCounts {
 		restartCounts[name] = count
@@ -563,12 +579,11 @@ func (a *App) snapshot() Snapshot {
 			stats.HeartbeatsSent = runtimeStats.HeartbeatsSent
 			stats.HeartbeatsAcked = runtimeStats.HeartbeatsAcked
 		}
-		var perms map[string]bool
-		if len(manifest.Permissions) > 0 {
-			perms = make(map[string]bool, len(manifest.Permissions))
-			for k, v := range manifest.Permissions {
-				perms[k] = v
-			}
+		perms := cloneBoolMap(manifest.Permissions)
+		var licState *PluginLicenseStatus
+		if lic, ok := licenseStates[name]; ok {
+			licCopy := lic
+			licState = &licCopy
 		}
 		plugins = append(plugins, PluginView{
 			Name:           manifest.Name,
@@ -582,6 +597,8 @@ func (a *App) snapshot() Snapshot {
 			Subscribe:      append([]string(nil), manifest.Subscribe...),
 			Permissions:    perms,
 			MinBaseVersion: manifest.MinBaseVersion,
+			License:        cloneLicenseConfig(manifest.License),
+			LicenseState:   licState,
 			ConfigSchema:   manifest.ConfigSchema,
 			Actions:        append([]plugin.Action(nil), manifest.Actions...),
 			StatusFields:   append([]plugin.StatusField(nil), manifest.Status.Fields...),
@@ -782,6 +799,25 @@ func cloneMap(values map[string]any) map[string]any {
 		out[key] = value
 	}
 	return out
+}
+
+func cloneBoolMap(values map[string]bool) map[string]bool {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(values))
+	for key, value := range values {
+		out[key] = value
+	}
+	return out
+}
+
+func cloneLicenseConfig(src *plugin.LicenseConfig) *plugin.LicenseConfig {
+	if src == nil {
+		return nil
+	}
+	copyCfg := *src
+	return &copyCfg
 }
 
 func (a *App) saveAppConfig(cfg config.Config) error {

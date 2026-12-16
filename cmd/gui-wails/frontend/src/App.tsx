@@ -13,9 +13,7 @@ import {
   ArrowUpCircle,
   Blocks,
   Check,
-  ChevronDown,
   ChevronRight,
-  ChevronUp,
   CircleDot,
   Clipboard,
   Download,
@@ -54,6 +52,7 @@ import {
   Zap,
 } from 'lucide-react'
 import {
+  ActivatePluginLicense,
   ApplyBaseUpdateAndRestart,
   CheckUpdates,
   ClearLogs,
@@ -61,6 +60,7 @@ import {
   DisconnectLive,
   DownloadBaseUpdate,
   GetPluginDetail,
+  GetPluginLicenseStatus,
   GetSnapshot,
   GetUpdateState,
   IgnoreBaseUpdate,
@@ -86,6 +86,7 @@ import {
   StartPlugin,
   StopAllPlugins,
   StopPlugin,
+  UnbindPluginLicense,
   UninstallPlugin,
   UpdatePluginFolder,
   UpdatePluginOnline,
@@ -95,6 +96,12 @@ import { live, main, plugin } from '../wailsjs/go/models'
 import { ClipboardSetText, EventsOn } from '../wailsjs/runtime/runtime'
 import { EventRulesEditor } from './EventRulesEditor'
 import type { EventRuleEditorView } from './EventRulesEditor'
+import { PluginLicenseCard } from './components/PluginLicenseCard'
+import {
+  InstallablePluginsSection,
+  LicensePurchaseLink,
+  LicenseRequiredBadge,
+} from './components/OnlinePluginList'
 import {
   BASE_ONBOARDING_STEPS,
   BASE_ONBOARDING_STORAGE_KEY,
@@ -334,6 +341,11 @@ export default function App() {
         } as main.PluginDetail
       })
     })
+    const cancelLicense = EventsOn('plugin:license', (...data: any[]) => {
+      const payload = eventPayload<{ name: string; license: main.PluginLicenseStatus }>(data)
+      if (!payload?.name || !payload.license) return
+      applyPluginLicense(payload.name, payload.license)
+    })
     const cancelLiveState = EventsOn('live:state', (...data: any[]) => {
       const payload = eventPayload<main.LiveConnectionView>(data)
       if (!payload) return
@@ -361,6 +373,7 @@ export default function App() {
       cancelUpdateProgress()
       cancelUpdateResumed()
       cancelState()
+      cancelLicense()
       cancelLiveState()
       cancelLog()
       cancelCloseRequest()
@@ -528,6 +541,28 @@ export default function App() {
     })
   }
 
+  const applyPluginLicense = (name: string, licenseState: main.PluginLicenseStatus) => {
+    setSnapshot((current) => {
+      if (!current) return current
+      return {
+        ...current,
+        plugins: current.plugins.map((item) =>
+          item.name === name ? { ...item, licenseState } : item,
+        ),
+      } as main.Snapshot
+    })
+    setDetail((current) => {
+      if (!current || current.plugin.name !== name) return current
+      return {
+        ...current,
+        plugin: {
+          ...current.plugin,
+          licenseState,
+        },
+      } as main.PluginDetail
+    })
+  }
+
   useEffect(() => {
     const phase = snapshot?.auth?.phase
     if (phase !== 'waiting_scan' && phase !== 'waiting_confirm') return
@@ -577,7 +612,7 @@ export default function App() {
     key: string,
     operation: () => Promise<unknown>,
     successMessage?: string,
-    options: { refreshOnError?: boolean } = {},
+    options: { refreshOnError?: boolean; rethrow?: boolean } = {},
   ) => {
     setBusyCounts((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 }))
     try {
@@ -592,6 +627,7 @@ export default function App() {
           // 保留原始业务错误，刷新失败不覆盖提示。
         }
       }
+      if (options.rethrow) throw error
     } finally {
       setBusyCounts((current) => {
         const nextCount = (current[key] ?? 0) - 1
@@ -618,6 +654,11 @@ export default function App() {
       setScanOptions({})
       setPluginTab('overview')
       setSelectedPlugin(name)
+      if (next.plugin.license?.required && !next.plugin.licenseState) {
+        void GetPluginLicenseStatus(name)
+          .then((status) => applyPluginLicense(name, status))
+          .catch(() => {})
+      }
     })
   }
 
@@ -1435,6 +1476,46 @@ export default function App() {
               onRefreshDetail={() => void refreshPluginDetail(detail.plugin.name)}
               onOpenGuide={() => setPluginTourOpen(true)}
               onNotice={showNotice}
+              onRefreshLicense={async () => {
+                let next!: main.PluginLicenseStatus
+                await execute(
+                  `license-refresh:${detail.plugin.name}`,
+                  async () => {
+                    next = await GetPluginLicenseStatus(detail.plugin.name)
+                    applyPluginLicense(detail.plugin.name, next)
+                  },
+                  '授权状态已刷新',
+                  { rethrow: true },
+                )
+                return next
+              }}
+              onActivateLicense={async (key) => {
+                let next!: main.PluginLicenseStatus
+                await execute(
+                  `license-activate:${detail.plugin.name}`,
+                  async () => {
+                    next = await ActivatePluginLicense(detail.plugin.name, key)
+                    applyPluginLicense(detail.plugin.name, next)
+                  },
+                  '插件授权已激活',
+                  { rethrow: true },
+                )
+                return next
+              }}
+              onUnbindLicense={async () => {
+                let next!: main.PluginLicenseStatus
+                await execute(
+                  `license-unbind:${detail.plugin.name}`,
+                  async () => {
+                    next = await UnbindPluginLicense(detail.plugin.name)
+                    applyPluginLicense(detail.plugin.name, next)
+                  },
+                  '已完成解绑换机',
+                  { rethrow: true },
+                )
+                return next
+              }}
+              onLicenseEvent={(status) => applyPluginLicense(detail.plugin.name, status)}
               onConfigChange={(key, value) =>
                 setConfigDraft((current) => ({ ...current, [key]: value }))
               }
@@ -1649,6 +1730,8 @@ export default function App() {
                         <span className={`plugin-update-pill ${pl.compatible ? '' : 'blocked'}`}>
                           {pl.compatible ? '可热更新' : '需升级底座'}
                         </span>
+                        {pl.licenseRequired && <LicenseRequiredBadge />}
+                        {pl.licenseRequired && <LicensePurchaseLink purchaseUrl={pl.purchaseUrl} />}
                       </div>
                     </div>
                     {!pl.compatible && pl.incompatReason && (
@@ -2439,7 +2522,12 @@ function PluginsPage({
                         <Blocks size={17} />
                       </div>
                       <div>
-                        <strong>{item.displayName || item.name}</strong>
+                        <div className="plugin-name-row">
+                          <strong>{item.displayName || item.name}</strong>
+                          {(item.license?.required || pluginUpdates[item.name]?.licenseRequired) && (
+                            <LicenseRequiredBadge />
+                          )}
+                        </div>
                         <span>{item.running ? '正在运行' : '等待启动'}</span>
                       </div>
                     </div>
@@ -2535,6 +2623,9 @@ function PluginsPage({
             )}
           </div>
           <div className="action-row">
+            {current && currentUpdate?.updateAvailable && currentUpdate.licenseRequired && (
+              <LicensePurchaseLink compact={false} purchaseUrl={currentUpdate.purchaseUrl} />
+            )}
             {current && currentUpdate?.updateAvailable && (
               currentUpdate.compatible ? (
                 <button
@@ -2629,72 +2720,17 @@ function PluginsPage({
         </div>
       </section>
 
-      {installable.length > 0 && (
-        <section className="work-panel installable-panel">
-          <button
-            className="installable-header"
-            onClick={() => setInstallableOpen((prev) => !prev)}
-            type="button"
-          >
-            <div className="toolbar-title">
-              <h3>可在线安装的官方插件</h3>
-              <span>{installable.length} 个未安装</span>
-            </div>
-            {installableOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-          </button>
-          {installableOpen && (
-            <div className="installable-list">
-              {installable.map((item) => (
-                <div className="installable-card" key={item.name}>
-                  <div className="installable-info">
-                    <div className="installable-title">
-                      <strong>{item.displayName || item.name}</strong>
-                      <span className="mono-badge">v{item.version}</span>
-                      {item.size > 0 && <span className="update-size-pill">{formatBytes(item.size)}</span>}
-                    </div>
-                    {item.changelog && <p>{item.changelog}</p>}
-                    {!item.compatible && item.incompatReason && (
-                      <p className="error-text">{item.incompatReason}</p>
-                    )}
-                  </div>
-                  {item.compatible ? (
-                    <button
-                      className="button primary small-btn"
-                      disabled={anyBusy}
-                      onClick={() => onInstallOnline(item.name, item.displayName)}
-                      type="button"
-                    >
-                      <Download size={14} />
-                      {isBusyKey(`online-install:${item.name}`) ? '安装中…' : '在线安装'}
-                    </button>
-                  ) : item.requiresBaseUpdate ? (
-                    <button
-                      className="button primary small-btn"
-                      disabled={anyBusy}
-                      onClick={onUpgradeBase}
-                      title={item.incompatReason}
-                      type="button"
-                    >
-                      <Download size={14} />
-                      {updateState?.base?.staged ? '重启升级底座' : '先升级底座'}
-                    </button>
-                  ) : (
-                    <button
-                      className="button primary small-btn"
-                      disabled
-                      title={item.incompatReason}
-                      type="button"
-                    >
-                      <Download size={14} />
-                      暂不兼容
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
+      <InstallablePluginsSection
+        installable={installable}
+        open={installableOpen}
+        onToggleOpen={() => setInstallableOpen((prev) => !prev)}
+        anyBusy={anyBusy}
+        isBusyKey={isBusyKey}
+        baseStaged={Boolean(updateState?.base?.staged)}
+        formatBytes={formatBytes}
+        onInstallOnline={onInstallOnline}
+        onUpgradeBase={onUpgradeBase}
+      />
     </div>
   )
 }
@@ -2711,6 +2747,10 @@ function PluginDetailPage({
   onRefreshDetail,
   onOpenGuide,
   onNotice,
+  onRefreshLicense,
+  onActivateLicense,
+  onUnbindLicense,
+  onLicenseEvent,
   onConfigChange,
   onScan,
   onSaveConfig,
@@ -2728,6 +2768,10 @@ function PluginDetailPage({
   onRefreshDetail: () => void
   onOpenGuide: () => void
   onNotice: (text: string, tone?: 'success' | 'error' | 'info') => void
+  onRefreshLicense: () => Promise<main.PluginLicenseStatus | void>
+  onActivateLicense: (key: string) => Promise<main.PluginLicenseStatus | void>
+  onUnbindLicense: () => Promise<main.PluginLicenseStatus | void>
+  onLicenseEvent: (status: main.PluginLicenseStatus) => void
   onConfigChange: (key: string, value: any) => void
   onScan: (key: string) => void
   onSaveConfig: () => void
@@ -2821,6 +2865,17 @@ function PluginDetailPage({
           </button>
         )}
       </section>
+
+      <PluginLicenseCard
+        pluginName={detail.plugin.name}
+        license={detail.plugin.license}
+        licenseState={detail.plugin.licenseState}
+        busy={anyBusy}
+        onRefresh={onRefreshLicense}
+        onActivate={onActivateLicense}
+        onUnbind={onUnbindLicense}
+        onLicenseEvent={onLicenseEvent}
+      />
 
       <div className="detail-tabs" role="tablist" data-tour-id="plugin-detail-tabs">
         <button

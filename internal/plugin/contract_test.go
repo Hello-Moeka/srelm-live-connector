@@ -70,3 +70,16 @@ func TestLoadManifestSupportsOptionalMinBaseVersionAndRejectsUnknownFields(t *te
 		}
 	}
 }
+
+func TestBaseVersion130Gate(t *testing.T) {
+	if BaseVersion != "1.3.0" {
+		t.Fatalf("BaseVersion = %q, want 1.3.0", BaseVersion)
+	}
+	m := Manifest{Name: "demo", MinBaseVersion: "1.3.0"}
+	if err := ValidateMinBaseVersion(m, BaseVersion); err != nil {
+		t.Fatalf("1.3.0 plugin should pass on BaseVersion %s: %v", BaseVersion, err)
+	}
+	if err := ValidateMinBaseVersion(m, "1.2.14"); err == nil {
+		t.Fatal("1.3.0 plugin should be blocked on 1.2.14")
+	}
+}

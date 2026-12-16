@@ -26,6 +26,8 @@ const (
 	maxPluginStateBytes  = 64 << 10
 	maxPluginLogRunes    = 4000
 	maxEditableFileBytes = 2 << 20
+	licenseStatusTimeout = 8 * time.Second
+	licenseMutateTimeout = 15 * time.Second
 )
 
 func requirePluginDialogSelection(action, item, selection string) error {
@@ -542,6 +544,7 @@ func (a *App) startPluginNoLock(name string) error {
 		if a.runnings[name] == running {
 			delete(a.runnings, name)
 			delete(a.states, name)
+			delete(a.licenseStates, name)
 		}
 		a.mu.Unlock()
 	}
@@ -585,6 +588,7 @@ func (a *App) startPluginNoLock(name string) error {
 	}
 	a.runnings[name] = started
 	a.states[name] = map[string]any{}
+	delete(a.licenseStates, name)
 	delete(a.lastError, name)
 	a.mu.Unlock()
 	a.appendLog("插件 " + name + " 已启动")
@@ -632,6 +636,7 @@ func (a *App) stopPluginNoLock(name string) bool {
 	}
 	delete(a.runnings, name)
 	delete(a.states, name)
+	delete(a.licenseStates, name)
 	delete(a.pluginInstances, name)
 	a.mu.Unlock()
 	a.failPendingForPlugin(name, "插件已停止")
@@ -696,6 +701,7 @@ func (a *App) onPluginExitForInstance(
 	}
 	delete(a.runnings, name)
 	delete(a.states, name)
+	delete(a.licenseStates, name)
 	delete(a.pluginInstances, name)
 	if running.Crashed() {
 		message := running.CrashError()
@@ -746,6 +752,15 @@ func (a *App) onPluginActionForInstance(
 	}
 	if len(values) == 0 {
 		return
+	}
+	if rawLicense, hasLicense := values["license"]; hasLicense {
+		delete(values, "license")
+		if licMap, ok := rawLicense.(map[string]any); ok {
+			a.storePluginLicenseState(name, instance, parsePluginLicenseStatus(licMap))
+		}
+		if len(values) == 0 {
+			return
+		}
 	}
 
 	a.mu.Lock()
@@ -816,6 +831,7 @@ func (a *App) pluginDetail(name string) (PluginDetail, error) {
 	manifest, exists := a.manifests[name]
 	running := a.runnings[name]
 	state := cloneMap(a.states[name])
+	licState, hasLicState := a.licenseStates[name]
 	a.mu.RUnlock()
 	if !exists {
 		return PluginDetail{}, fmt.Errorf("插件 %s 不存在", name)
@@ -824,19 +840,28 @@ func (a *App) pluginDetail(name string) (PluginDetail, error) {
 		return PluginDetail{}, fmt.Errorf("请先启动插件，再调整配置或文件")
 	}
 
+	var licStatePtr *PluginLicenseStatus
+	if hasLicState {
+		licCopy := licState
+		licStatePtr = &licCopy
+	}
 	view := PluginView{
-		Name:          manifest.Name,
-		DisplayName:   manifest.Label(),
-		Version:       manifest.Version,
-		Enabled:       true,
-		Running:       true,
-		Status:        "运行中",
-		Subscribe:     append([]string(nil), manifest.Subscribe...),
-		ConfigSchema:  manifest.ConfigSchema,
-		Actions:       append([]plugin.Action(nil), manifest.Actions...),
-		StatusFields:  append([]plugin.StatusField(nil), manifest.Status.Fields...),
-		EditableFiles: append([]plugin.EditableFile(nil), manifest.EditableFiles...),
-		State:         state,
+		Name:           manifest.Name,
+		DisplayName:    manifest.Label(),
+		Version:        manifest.Version,
+		Enabled:        true,
+		Running:        true,
+		Status:         "运行中",
+		Subscribe:      append([]string(nil), manifest.Subscribe...),
+		Permissions:    cloneBoolMap(manifest.Permissions),
+		MinBaseVersion: manifest.MinBaseVersion,
+		License:        cloneLicenseConfig(manifest.License),
+		LicenseState:   licStatePtr,
+		ConfigSchema:   manifest.ConfigSchema,
+		Actions:        append([]plugin.Action(nil), manifest.Actions...),
+		StatusFields:   append([]plugin.StatusField(nil), manifest.Status.Fields...),
+		EditableFiles:  append([]plugin.EditableFile(nil), manifest.EditableFiles...),
+		State:          state,
 	}
 	runtimeStats := running.Stats()
 	view.Stats = PluginRuntimeStats{
@@ -1179,6 +1204,169 @@ func (a *App) deliverPending(messageID string, payload map[string]any) bool {
 	default:
 		return false
 	}
+}
+
+// GetPluginLicenseStatus 查询已启用声明式授权的运行中插件当前授权状态。
+func (a *App) GetPluginLicenseStatus(name string) (PluginLicenseStatus, error) {
+	return a.runPluginLicenseCommand(name, "license-status", nil, licenseStatusTimeout)
+}
+
+// ActivatePluginLicense 向已启用声明式授权的运行中插件转发激活码并同步返回最新状态。
+func (a *App) ActivatePluginLicense(name, key string) (PluginLicenseStatus, error) {
+	trimmedKey := strings.TrimSpace(key)
+	if trimmedKey == "" {
+		return PluginLicenseStatus{}, fmt.Errorf("请输入激活码")
+	}
+	if len([]rune(trimmedKey)) > 256 {
+		return PluginLicenseStatus{}, fmt.Errorf("激活码长度超出限制")
+	}
+	if _, _, err := a.requireLicensePluginRunning(name); err != nil {
+		return PluginLicenseStatus{}, err
+	}
+	a.appendLog("插件 " + name + " 提交了授权激活请求")
+	status, err := a.runPluginLicenseCommand(
+		name,
+		"license-activate",
+		map[string]any{"key": trimmedKey},
+		licenseMutateTimeout,
+	)
+	if err != nil {
+		a.appendLog("插件 " + name + " 授权激活失败：" + err.Error())
+		return status, err
+	}
+	a.appendLog("插件 " + name + " 授权状态已更新：" + status.State)
+	return status, nil
+}
+
+// UnbindPluginLicense 向已启用声明式授权的运行中插件转发解绑换机指令。
+func (a *App) UnbindPluginLicense(name string) (PluginLicenseStatus, error) {
+	if _, _, err := a.requireLicensePluginRunning(name); err != nil {
+		return PluginLicenseStatus{}, err
+	}
+	a.appendLog("插件 " + name + " 提交了解绑换机请求")
+	status, err := a.runPluginLicenseCommand(name, "license-unbind", nil, licenseMutateTimeout)
+	if err != nil {
+		a.appendLog("插件 " + name + " 解绑失败：" + err.Error())
+		return status, err
+	}
+	a.appendLog("插件 " + name + " 解绑完成，当前状态：" + status.State)
+	return status, nil
+}
+
+func (a *App) requireLicensePluginRunning(name string) (*plugin.Running, uint64, error) {
+	a.mu.RLock()
+	manifest, exists := a.manifests[name]
+	running := a.runnings[name]
+	instance := a.pluginInstances[name]
+	a.mu.RUnlock()
+	if !exists {
+		return nil, 0, fmt.Errorf("插件 %s 不存在", name)
+	}
+	if manifest.License == nil || !manifest.License.Required {
+		return nil, 0, fmt.Errorf("插件 %s 未声明授权校验", name)
+	}
+	if running == nil || running.Crashed() {
+		return nil, 0, fmt.Errorf("插件尚未运行")
+	}
+	return running, instance, nil
+}
+
+func (a *App) runPluginLicenseCommand(
+	name, command string,
+	payload map[string]any,
+	timeout time.Duration,
+) (PluginLicenseStatus, error) {
+	running, instance, err := a.requireLicensePluginRunning(name)
+	if err != nil {
+		return PluginLicenseStatus{}, err
+	}
+	requestID := fmt.Sprintf("license:%s:%s:%d:%d", name, command, time.Now().UnixNano(), a.reqSeq.Add(1))
+	channel := make(chan map[string]any, 1)
+	a.pendingMu.Lock()
+	if a.pending == nil {
+		a.pending = map[string]pendingRequest{}
+	}
+	a.pending[requestID] = pendingRequest{pluginName: name, ch: channel}
+	a.pendingMu.Unlock()
+	defer func() {
+		a.pendingMu.Lock()
+		delete(a.pending, requestID)
+		a.pendingMu.Unlock()
+	}()
+
+	if err := running.SendCommandPayloadWithID(command, requestID, payload); err != nil {
+		return PluginLicenseStatus{}, fmt.Errorf("发送授权命令失败：%w", err)
+	}
+	select {
+	case response := <-channel:
+		var status PluginLicenseStatus
+		hasLicense := false
+		if licMap, ok := response["license"].(map[string]any); ok {
+			status = parsePluginLicenseStatus(licMap)
+			hasLicense = true
+			a.storePluginLicenseState(name, instance, status)
+		}
+		if errMsg := licenseResponseError(response, status); errMsg != "" {
+			if !hasLicense {
+				a.mu.RLock()
+				if prev, ok := a.licenseStates[name]; ok {
+					status = prev
+				} else {
+					status = PluginLicenseStatus{State: "unknown", Message: errMsg}
+				}
+				a.mu.RUnlock()
+			}
+			return status, fmt.Errorf("%s", errMsg)
+		}
+		if !hasLicense {
+			return PluginLicenseStatus{}, fmt.Errorf("插件未返回有效授权状态")
+		}
+		return status, nil
+	case <-time.After(timeout):
+		return PluginLicenseStatus{}, fmt.Errorf("插件授权响应超时")
+	}
+}
+
+func (a *App) storePluginLicenseState(name string, instance uint64, status PluginLicenseStatus) bool {
+	a.mu.Lock()
+	if instance != 0 && a.pluginInstances[name] != instance {
+		a.mu.Unlock()
+		return false
+	}
+	if a.licenseStates == nil {
+		a.licenseStates = map[string]PluginLicenseStatus{}
+	}
+	a.licenseStates[name] = status
+	a.mu.Unlock()
+	a.emit("plugin:license", map[string]any{"name": name, "license": status})
+	return true
+}
+
+func parsePluginLicenseStatus(raw map[string]any) PluginLicenseStatus {
+	state := strings.TrimSpace(truncateRunes(valueString(raw["state"]), 64))
+	if state == "" {
+		state = "unknown"
+	}
+	return PluginLicenseStatus{
+		State:             state,
+		MaskedKey:         strings.TrimSpace(truncateRunes(valueString(raw["maskedKey"]), 128)),
+		ActivatedAt:       strings.TrimSpace(truncateRunes(valueString(raw["activatedAt"]), 64)),
+		UnbindAvailableAt: strings.TrimSpace(truncateRunes(valueString(raw["unbindAvailableAt"]), 64)),
+		Message:           strings.TrimSpace(truncateRunes(valueString(raw["message"]), 1024)),
+	}
+}
+
+func licenseResponseError(response map[string]any, status PluginLicenseStatus) string {
+	if msg := strings.TrimSpace(valueString(response["error"])); msg != "" {
+		return msg
+	}
+	if okVal, exists := response["ok"].(bool); exists && !okVal {
+		if status.Message != "" {
+			return status.Message
+		}
+		return "授权操作失败"
+	}
+	return ""
 }
 
 func (a *App) SendSimulator(request SimulatorRequest) (SimulationResult, error) {

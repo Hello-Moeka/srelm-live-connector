@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -73,6 +74,12 @@ type Lifecycle struct {
 	UninstallCleanup []string `json:"uninstallCleanup,omitempty"`
 }
 
+type LicenseConfig struct {
+	Required    bool   `json:"required"`
+	PurchaseURL string `json:"purchaseUrl,omitempty"`
+	ConsoleURL  string `json:"consoleUrl,omitempty"`
+}
+
 type Manifest struct {
 	Name                string          `json:"name"`
 	DisplayName         string          `json:"displayName,omitempty"`
@@ -90,6 +97,7 @@ type Manifest struct {
 	PluginApiVersion    int             `json:"pluginApiVersion"`
 	EventSchemaVersion  int             `json:"eventSchemaVersion"`
 	MinBaseVersion      string          `json:"minBaseVersion,omitempty"`
+	License             *LicenseConfig  `json:"license,omitempty"`
 	EventRules          *EventRules     `json:"eventRules,omitempty"`
 	Dir                 string          `json:"-"`
 }
@@ -223,6 +231,18 @@ func parseManifest(b []byte, dir string) (Manifest, error) {
 		}
 		m.MinBaseVersion = sv.String()
 	}
+	if m.License != nil {
+		purchaseURL, err := validateOptionalHTTPURL("license.purchaseUrl", m.License.PurchaseURL)
+		if err != nil {
+			return m, err
+		}
+		consoleURL, err := validateOptionalHTTPURL("license.consoleUrl", m.License.ConsoleURL)
+		if err != nil {
+			return m, err
+		}
+		m.License.PurchaseURL = purchaseURL
+		m.License.ConsoleURL = consoleURL
+	}
 	if m.EventRules != nil {
 		if m.EventRules.SchemaVersion != eventrules.SchemaVersion {
 			return m, fmt.Errorf("eventRules.schemaVersion 必须为 %d", eventrules.SchemaVersion)
@@ -272,6 +292,24 @@ func (m Manifest) Label() string {
 		return label
 	}
 	return m.Name
+}
+
+func validateOptionalHTTPURL(fieldName, raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(trimmed, " \t\r\n") {
+		return "", fmt.Errorf("%s 不能包含空白字符", fieldName)
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("%s URL 格式无效：%w", fieldName, err)
+	}
+	if !(strings.EqualFold(parsed.Scheme, "http") || strings.EqualFold(parsed.Scheme, "https")) || strings.TrimSpace(parsed.Host) == "" {
+		return "", fmt.Errorf("%s 必须是合法的 http:// 或 https:// 地址", fieldName)
+	}
+	return trimmed, nil
 }
 
 func validatePluginName(name string) error {

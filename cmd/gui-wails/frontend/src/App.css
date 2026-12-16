@@ -1446,6 +1446,13 @@ tr:focus-visible {
   gap: 2px;
 }
 
+.plugin-name-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
 .plugin-name-cell strong {
   overflow: hidden;
   color: var(--ink);
