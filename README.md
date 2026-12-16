@@ -21,6 +21,8 @@
 <p align="center">
   <strong><a href="https://github.com/Hello-Moeka/srelm-live-connector/releases/latest">下载最新版本</a></strong>
   ·
+  <a href="https://app.srelm.cn/apps/srelm">官方门户</a>
+  ·
   <a href="#发布包与快速开始">快速开始</a>
   ·
   <a href="#系统架构与事件流">架构设计</a>
@@ -60,8 +62,9 @@
 | **直播接入与会话保护** | B 站客户端扫码登录、Windows 当前用户 DPAPI 加密 `session.dat`、WBI 签名解析、多节点 WSS 监管、有界防炸弹解压（累计 `<= 16 MiB` / 深度 `<= 4` / 子包 `<= 512`）与断线退避重连 |
 | **事件归一化与头像补全** | 将 JSON 与 `SEND_GIFT_V2` / `INTERACT_WORD_V2` Protobuf 及 `USER_TOAST_MSG_V2` 统一映射为 `schemaVersion=1` 六类事件，过滤重复连击/汇总包，提取并 `800ms` 按需补全 `user.face` |
 | **通用插件宿主界面** | 仅凭 `plugin.json`（与可选 `onboarding.json`）零前端代码渲染配置表单（8 个 `x-*` 扩展）、快捷操作按钮、状态看板、结构化日志、可编辑文件、可视化事件规则及聚光灯新手引导 |
+| **声明式授权宿主（v1.3.0）** | 支持插件在清单中可选声明 `license` 元数据（购买页 / 控制台地址），自动渲染通用激活、授权状态与解绑卡片，通过 stdio `command` 透传 `license-status` / `license-activate` / `license-unbind` 并全程对敏感凭据日志脱敏 |
 | **进程隔离与资源回收** | 每插件 `128` 条独立异步有界队列、5s 写入超时、10s/30s 心跳失联隔离、Windows `CREATE_NO_WINDOW` 静默无黑框启动、Windows Job Object 整棵进程树 `2s` 优雅退场回收 |
-| **签名在线更新与热更新** | 对接 `https://update.srelm.cn`，内置 Ed25519 公钥（`srelm-ed25519-2026-01`）Fail-Closed 验签与 SHA-256 校验，支持底座 `.exe.old` 原地热重启及插件不断播秒级热更新 |
+| **签名在线更新与热更新** | 对接 `https://update.srelm.cn` 更新源并与官方门户 `https://app.srelm.cn` 协同，内置 Ed25519 公钥（`srelm-ed25519-2026-01`）Fail-Closed 验签与 SHA-256 校验，支持底座 `.exe.old` 原地热重启及插件不断播秒级热更新 |
 | **桌面运维与离线联调** | 按程序目录隔离的单实例互斥、系统托盘与关闭确认、`minBaseVersion` 全链路门禁、2 分钟事件去重窗口以及内置 5 类业务事件「模拟触发」联调器 |
 
 ---
