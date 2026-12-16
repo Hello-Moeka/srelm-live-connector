@@ -462,8 +462,8 @@ func TestBuildUpdateStateViewExposesPluginLicenseMetadata(t *testing.T) {
 	app.updateMgr.mu.Unlock()
 
 	view := app.GetUpdateState()
-	if view.Base.CurrentVersion != "1.3.0" {
-		t.Fatalf("Base.CurrentVersion = %q, want 1.3.0", view.Base.CurrentVersion)
+	if view.Base.CurrentVersion != appVersion {
+		t.Fatalf("Base.CurrentVersion = %q, want %s", view.Base.CurrentVersion, appVersion)
 	}
 	upd := view.Plugins["installed-licensed"]
 	if !upd.LicenseRequired || upd.PurchaseURL != "https://example.com/buy-v2" || !upd.Compatible {

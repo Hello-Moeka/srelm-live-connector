@@ -68,7 +68,7 @@ func TestImportPluginPackageRollsBackWhenConfigSaveFails(t *testing.T) {
 
 func TestMinBaseVersion130GateInCLI(t *testing.T) {
 	ok130 := plugin.Manifest{Name: "ok-130", PluginApiVersion: 1, EventSchemaVersion: 1, MinBaseVersion: "1.3.0"}
-	blocked := plugin.Manifest{Name: "future", PluginApiVersion: 1, EventSchemaVersion: 1, MinBaseVersion: "1.3.1"}
+	blocked := plugin.Manifest{Name: "future", PluginApiVersion: 1, EventSchemaVersion: 1, MinBaseVersion: "9.9.9"}
 	got := filterCurrentContract([]plugin.Manifest{ok130, blocked})
 	if len(got) != 1 || got[0].Name != "ok-130" {
 		t.Fatalf("filterCurrentContract = %+v, want only ok-130", got)

@@ -2523,7 +2523,7 @@ function PluginsPage({
                       </div>
                       <div>
                         <div className="plugin-name-row">
-                          <strong>{item.displayName || item.name}</strong>
+                          <strong title={item.displayName || item.name}>{item.displayName || item.name}</strong>
                           {(item.license?.required || pluginUpdates[item.name]?.licenseRequired) && (
                             <LicenseRequiredBadge />
                           )}

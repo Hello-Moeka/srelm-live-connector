@@ -1402,23 +1402,23 @@ tr:focus-visible {
 }
 
 .plugin-table th:nth-child(2) {
-  width: 21%;
+  width: 31%;
 }
 
 .plugin-table th:nth-child(3) {
-  width: 15%;
+  width: 11%;
 }
 
 .plugin-table th:nth-child(4) {
-  width: 12%;
+  width: 11%;
 }
 
 .plugin-table th:nth-child(5) {
-  width: 24%;
+  width: 25%;
 }
 
 .plugin-table th:nth-child(6) {
-  width: 23%;
+  width: 17%;
 }
 
 .plugin-table .check-cell {
@@ -1442,6 +1442,7 @@ tr:focus-visible {
 .plugin-name-cell > div:last-child {
   display: flex;
   min-width: 0;
+  flex: 1;
   flex-direction: column;
   gap: 2px;
 }
@@ -1450,7 +1451,9 @@ tr:focus-visible {
   display: flex;
   min-width: 0;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  row-gap: 3px;
 }
 
 .plugin-name-cell strong {
@@ -1461,7 +1464,7 @@ tr:focus-visible {
   white-space: nowrap;
 }
 
-.plugin-name-cell span {
+.plugin-name-cell > div:last-child > span {
   overflow: hidden;
   color: var(--muted);
   font-size: 9px;
