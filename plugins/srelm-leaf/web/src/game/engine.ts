@@ -24,6 +24,7 @@ import {
   type SavedBagState,
   type SavedBoardState,
   saveToStorage,
+  scheduleSaveToStorage,
   setBagSnapshotProvider,
   setBoardSnapshotProvider,
   setLiveSaveSyncHandler,
@@ -92,8 +93,7 @@ const GOLD_PARTICLE_AUTO = 12;
 const CELL_JITTER = 0.28;
 const FALL_SPEED = 500;
 const RELOCATE_WINDOW_MS = 300;
-const BREATH_FULL_LIMIT = 350;
-const BREATH_STRIDE_CAP = 6;
+const BREATH_MAX_PER_FRAME = 320;
 const TWO_PI = Math.PI * 2;
 
 function packGridCell(col: number, row: number): number {
@@ -176,6 +176,7 @@ export class LeafEngine implements TutorialHost {
   private specialIndex = new Map<LeafSprite, number>();
   private landedGrid = new SpatialLeafGrid<LeafSprite>(64);
   private queryScratch: LeafSprite[] = [];
+  private hitScratch: Array<{ leaf: LeafSprite; d2: number }> = [];
   private breathSlice = 0;
 
   private thrownBags: ThrownBag[] = [];
@@ -185,7 +186,11 @@ export class LeafEngine implements TutorialHost {
   private occupiedCells = new Set<number>();
   private cellByLeaf = new Map<LeafSprite, number>();
   private columnTop: number[] = [];
+  private openColumnCount = 0;
+  private openColsScratch: number[] = [];
   private columnRows = new Map<number, Set<number>>();
+  private cachedBoardSnapshot: SavedBoardState | null = null;
+  private boardSnapshotDirty = true;
 
   private spawnAccum = 0;
   private pointerDown = false;
@@ -335,7 +340,9 @@ export class LeafEngine implements TutorialHost {
     const app = this.app;
     if (!app) return;
 
+    this.layers?.clearEffects();
     for (const leaf of this.leaves) {
+      this.layers?.remove(leaf);
       leaf.destroy({ children: true });
     }
     this.leaves = [];
@@ -350,7 +357,9 @@ export class LeafEngine implements TutorialHost {
     this.goldParticles?.clear();
     this.clearLeafIndexes();
     this.columnTop = [];
+    this.openColumnCount = 0;
     this.columnRows.clear();
+    this.invalidateBoardSnapshot();
     this.intakeTracker.reset();
     leafQueue.state.onScreen = 0;
     this.pointerDown = false;
@@ -434,7 +443,10 @@ export class LeafEngine implements TutorialHost {
     this.activeBag = null;
     this.clearLeafIndexes();
     this.columnTop = [];
+    this.openColumnCount = 0;
     this.columnRows.clear();
+    this.cachedBoardSnapshot = null;
+    this.boardSnapshotDirty = true;
     this.presetTextures = [];
     clearAllDropTextures();
     this.dropTexVersion = -1;
@@ -465,6 +477,7 @@ export class LeafEngine implements TutorialHost {
     if (app.screen.width !== this.lastScreenW || app.screen.height !== this.lastScreenH) {
       this.lastScreenW = app.screen.width;
       this.lastScreenH = app.screen.height;
+      this.layers?.resize(app.screen.width, app.screen.height);
       this.leafBag?.relayout(app.screen.height);
       const nextCols = Math.max(1, Math.floor((app.screen.width - MARGIN * 2) / CELL_SIZE));
       const nextTop = Array(nextCols).fill(0);
@@ -477,9 +490,11 @@ export class LeafEngine implements TutorialHost {
         nextTop[col] = top;
       });
       this.columnTop = nextTop;
+      this.recomputeOpenColumnCount();
+      this.invalidateBoardSnapshot();
     }
 
-    this.layers?.update(dtMs);
+    this.layers?.update(dtMs, this.specialLanded);
 
     for (let i = this.enteringLeaves.length - 1; i >= 0; i--) {
       const leaf = this.enteringLeaves[i];
@@ -487,6 +502,9 @@ export class LeafEngine implements TutorialHost {
         this.maybeRelocate(leaf);
       }
       leaf.updateEnter(dtMs);
+      if (leaf.kind !== 'normal') {
+        this.layers?.syncLeafGlow(leaf);
+      }
       if (leaf.stateNow === 'landed') {
         swapPopRemove(this.enteringLeaves, this.enteringIndex, leaf);
         this.registerLanded(leaf);
@@ -495,32 +513,36 @@ export class LeafEngine implements TutorialHost {
 
     for (let i = this.collectingLeaves.length - 1; i >= 0; i--) {
       const leaf = this.collectingLeaves[i];
-      if (leaf.updateCollect(dtMs)) {
+      const done = leaf.updateCollect(dtMs);
+      if (!done && leaf.kind !== 'normal') {
+        this.layers?.syncLeafGlow(leaf);
+      }
+      if (done) {
         this.removeLeaf(leaf);
       }
     }
 
     const timeAngle = (app.ticker.lastTime / BREATH_PERIOD_MS) * TWO_PI;
     for (let i = this.specialLanded.length - 1; i >= 0; i--) {
-      this.specialLanded[i].updateIdle(timeAngle, dtMs);
+      this.specialLanded[i].updateIdle(timeAngle);
     }
 
     if (!uiState.panelOpen) {
       const landedCount = this.landedLeaves.length;
-      if (landedCount <= BREATH_FULL_LIMIT) {
+      if (landedCount <= BREATH_MAX_PER_FRAME) {
         for (let i = 0; i < landedCount; i++) {
           const leaf = this.landedLeaves[i];
           if (leaf.kind === 'normal') {
-            leaf.updateIdle(timeAngle, dtMs);
+            leaf.updateIdle(timeAngle);
           }
         }
       } else {
-        const stride = Math.min(BREATH_STRIDE_CAP, Math.ceil(landedCount / 300));
+        const stride = Math.max(1, Math.ceil(landedCount / BREATH_MAX_PER_FRAME));
         this.breathSlice = (this.breathSlice + 1) % stride;
         for (let i = this.breathSlice; i < landedCount; i += stride) {
           const leaf = this.landedLeaves[i];
           if (leaf.kind === 'normal') {
-            leaf.updateIdle(timeAngle, dtMs);
+            leaf.updateIdle(timeAngle);
           }
         }
       }
@@ -611,10 +633,35 @@ export class LeafEngine implements TutorialHost {
     return Math.max(1, Math.floor((h - MARGIN * 2) / CELL_SIZE));
   }
 
-  private openColumns(): number[] {
-    if (this.columnTop.length === 0) return [];
+  private invalidateBoardSnapshot(): void {
+    this.boardSnapshotDirty = true;
+  }
+
+  private recomputeOpenColumnCount(): void {
     const rows = this.totalRows();
-    const out: number[] = [];
+    let count = 0;
+    for (let c = 0; c < this.columnTop.length; c++) {
+      if (this.columnTop[c] < rows) count++;
+    }
+    this.openColumnCount = count;
+  }
+
+  private setColumnTop(col: number, nextTop: number): void {
+    if (col < 0 || col >= this.columnTop.length) return;
+    const rows = this.totalRows();
+    const wasOpen = this.columnTop[col] < rows;
+    const isOpen = nextTop < rows;
+    this.columnTop[col] = nextTop;
+    if (wasOpen !== isOpen) {
+      this.openColumnCount += isOpen ? 1 : -1;
+    }
+  }
+
+  private openColumns(): number[] {
+    const out = this.openColsScratch;
+    out.length = 0;
+    if (this.columnTop.length === 0 || this.openColumnCount <= 0) return out;
+    const rows = this.totalRows();
     for (let c = 0; c < this.columnTop.length; c++) {
       if (this.columnTop[c] < rows) out.push(c);
     }
@@ -622,7 +669,7 @@ export class LeafEngine implements TutorialHost {
   }
 
   private isGridFull(): boolean {
-    return this.columnTop.length === 0 ? false : this.openColumns().length === 0;
+    return this.columnTop.length > 0 && this.openColumnCount <= 0;
   }
 
   private spawnLeaves(count: number, pool: DropPoolSpec): number {
@@ -646,6 +693,7 @@ export class LeafEngine implements TutorialHost {
       spawned++;
     }
     if (spawned > 0) {
+      this.invalidateBoardSnapshot();
       markSaveDirty();
     }
     return spawned;
@@ -686,6 +734,7 @@ export class LeafEngine implements TutorialHost {
     if (this.columnTop.length === 0) {
       const cols = Math.max(1, Math.floor((screenW - MARGIN * 2) / CELL_SIZE));
       this.columnTop = Array(cols).fill(0);
+      this.openColumnCount = cols;
     }
     const cols = this.columnTop.length;
     const open = this.openColumns();
@@ -708,7 +757,7 @@ export class LeafEngine implements TutorialHost {
     const x = MARGIN + settled.col * CELL_SIZE + CELL_SIZE / 2 + (Math.random() * 2 - 1) * jitter;
     const y = screenH - MARGIN - settled.row * CELL_SIZE - CELL_SIZE / 2 + (Math.random() * 2 - 1) * jitter;
     const cell = packGridCell(settled.col, settled.row);
-    this.columnTop[settled.col] = Math.max(this.columnTop[settled.col], settled.row + 1);
+    this.setColumnTop(settled.col, Math.max(this.columnTop[settled.col] ?? 0, settled.row + 1));
     this.rowsFor(settled.col).add(settled.row);
     this.occupiedCells.add(cell);
     return { x, y, cell };
@@ -764,7 +813,7 @@ export class LeafEngine implements TutorialHost {
       this.rowsFor(col).forEach((r) => {
         if (r + 1 > top) top = r + 1;
       });
-      this.columnTop[col] = top;
+      this.setColumnTop(col, top);
       this.occupiedCells.add(cell);
       this.cellByLeaf.set(leaf, cell);
       return;
@@ -774,12 +823,13 @@ export class LeafEngine implements TutorialHost {
     const tx = MARGIN + next.col * CELL_SIZE + CELL_SIZE / 2 + (Math.random() * 2 - 1) * jitter;
     const ty = app.screen.height - MARGIN - next.row * CELL_SIZE - CELL_SIZE / 2 + (Math.random() * 2 - 1) * jitter;
     const nextCell = packGridCell(next.col, next.row);
-    this.columnTop[next.col] = Math.max(this.columnTop[next.col], next.row + 1);
+    this.setColumnTop(next.col, Math.max(this.columnTop[next.col] ?? 0, next.row + 1));
     this.rowsFor(next.col).add(next.row);
     this.occupiedCells.add(nextCell);
     this.cellByLeaf.set(leaf, nextCell);
     const dist = Math.hypot(tx - leaf.x, ty - leaf.y);
     leaf.retarget(tx, ty, (dist / FALL_SPEED) * 1000);
+    this.invalidateBoardSnapshot();
     markSaveDirty();
   }
 
@@ -795,7 +845,7 @@ export class LeafEngine implements TutorialHost {
     set.forEach((r) => {
       if (r + 1 > top) top = r + 1;
     });
-    this.columnTop[col] = top;
+    this.setColumnTop(col, top);
     this.cellByLeaf.delete(leaf);
   }
 
@@ -888,6 +938,7 @@ export class LeafEngine implements TutorialHost {
     }
     this.landedGrid.insert(leaf);
     if (notifyDirty) {
+      this.invalidateBoardSnapshot();
       markSaveDirty();
     }
   }
@@ -905,6 +956,7 @@ export class LeafEngine implements TutorialHost {
     swapPopInsert(this.collectingLeaves, this.collectingIndex, leaf);
     this.layers?.moveToCollecting(leaf);
     leaf.startCollect(target);
+    this.invalidateBoardSnapshot();
   }
 
   private clearLeafIndexes(): void {
@@ -924,10 +976,11 @@ export class LeafEngine implements TutorialHost {
     this.occupiedCells.clear();
   }
 
-  private hitTestArea(gx: number, gy: number): LeafSprite[] {
+  private hitTestArea(gx: number, gy: number, skipSortIfCountAtMost = 1): LeafSprite[] {
     const candidates = this.landedGrid.queryRadius(gx, gy, 40, this.queryScratch);
     if (candidates.length === 0) return [];
-    const hits: Array<{ leaf: LeafSprite; d2: number }> = [];
+    const hits = this.hitScratch;
+    hits.length = 0;
     for (let i = 0; i < candidates.length; i++) {
       const leaf = candidates[i];
       if (!leaf.isPickable()) continue;
@@ -935,8 +988,14 @@ export class LeafEngine implements TutorialHost {
       const dy = leaf.y - gy;
       hits.push({ leaf, d2: dx * dx + dy * dy });
     }
-    hits.sort((a, b) => a.d2 - b.d2);
-    return hits.map((h) => h.leaf);
+    if (hits.length > 1 && hits.length > skipSortIfCountAtMost) {
+      hits.sort((a, b) => a.d2 - b.d2);
+    }
+    const out: LeafSprite[] = [];
+    for (let i = 0; i < hits.length; i++) {
+      out.push(hits[i].leaf);
+    }
+    return out;
   }
 
   private tryPickupAt(gx: number, gy: number): void {
@@ -944,12 +1003,13 @@ export class LeafEngine implements TutorialHost {
     const now = performance.now();
     if (now - this.lastPickupTime < this.pickupCooldownMs()) return;
     const strength = getPickupStrength();
-    const candidates = this.hitTestArea(gx, gy);
+    const bag = this.leafBag;
+    let bagRoom = bag ? bag.getCapacity() - bag.getCount() : 0;
+    const skipLimit = bagRoom >= strength ? strength : bagRoom > 0 ? bagRoom : 1;
+    const candidates = this.hitTestArea(gx, gy, skipLimit);
     if (candidates.length === 0) return;
 
-    const bag = this.leafBag;
     let remStrength = strength;
-    let bagRoom = bag ? bag.getCapacity() - bag.getCount() : 0;
     const picked: LeafSprite[] = [];
     for (const leaf of candidates) {
       if (remStrength <= 0) break;
@@ -1018,6 +1078,7 @@ export class LeafEngine implements TutorialHost {
     this.sound?.playRandom();
     this.intakeTracker.noteIntake(1);
     leaf.goldify();
+    this.layers?.onLeafGoldified(leaf);
 
     const fallbackTarget = {
       x: (this.app?.screen.width ?? 1280) - 80,
@@ -1055,6 +1116,7 @@ export class LeafEngine implements TutorialHost {
       const lx = leaf.x;
       const ly = leaf.y;
       leaf.goldify();
+      this.layers?.onLeafGoldified(leaf);
       this.beginCollectingLeaf(leaf, target);
       this.fx?.goldRing(lx, ly, 52);
       markSaveDirty();
@@ -1169,7 +1231,9 @@ export class LeafEngine implements TutorialHost {
     swapPopRemove(this.collectingLeaves, this.collectingIndex, leaf);
     this.unregisterLanded(leaf);
     swapPopRemove(this.leaves, this.leafIndex, leaf);
+    this.layers?.remove(leaf);
     leaf.destroy({ children: true });
+    this.invalidateBoardSnapshot();
   }
 
   private onContextMenu = (e: Event) => {
@@ -1202,7 +1266,7 @@ export class LeafEngine implements TutorialHost {
     if (this.tutorial?.running) {
       markSaveDirty();
     } else {
-      saveToStorage();
+      scheduleSaveToStorage(250);
     }
   };
 
@@ -1434,7 +1498,7 @@ export class LeafEngine implements TutorialHost {
     if (this.tutorial?.running) {
       markSaveDirty();
     } else {
-      saveToStorage();
+      scheduleSaveToStorage(250);
     }
   }
 
@@ -1590,7 +1654,9 @@ export class LeafEngine implements TutorialHost {
 
   clearAllLeaves(): void {
     const app = this.app;
+    this.layers?.clearEffects();
     for (const leaf of this.leaves) {
+      this.layers?.remove(leaf);
       leaf.destroy({ children: true });
     }
     this.leaves = [];
@@ -1605,6 +1671,7 @@ export class LeafEngine implements TutorialHost {
     this.goldParticles?.clear();
     this.clearLeafIndexes();
     this.columnTop = [];
+    this.openColumnCount = 0;
     this.columnRows.clear();
     this.leafBag?.resetCount();
     this.intakeTracker.reset();
@@ -1612,12 +1679,16 @@ export class LeafEngine implements TutorialHost {
     this.pointerDown = false;
     this.pickupAccum = 0;
     this.spawnAccum = 0;
+    this.invalidateBoardSnapshot();
     markSaveDirty();
   }
 
   captureBoardSnapshot(): SavedBoardState | null {
     const app = this.app;
     if (!app) return null;
+    if (!this.boardSnapshotDirty) {
+      return this.cachedBoardSnapshot;
+    }
 
     let validCount = 0;
     for (let i = 0; i < this.leaves.length; i++) {
@@ -1625,7 +1696,11 @@ export class LeafEngine implements TutorialHost {
       if (this.tutorialSpawned.has(leaf) || leaf.stateNow === 'collecting') continue;
       validCount++;
     }
-    if (validCount === 0) return null;
+    if (validCount === 0) {
+      this.cachedBoardSnapshot = null;
+      this.boardSnapshotDirty = false;
+      return null;
+    }
 
     const dropIds: string[] = [];
     const dropIndexMap = new Map<string, number>();
@@ -1663,12 +1738,15 @@ export class LeafEngine implements TutorialHost {
       leaves[offset++] = texCode;
     }
 
-    return {
+    const snapshot: SavedBoardState = {
       screenW: Math.round(app.screen.width),
       screenH: Math.round(app.screen.height),
       dropIds,
       leaves,
     };
+    this.cachedBoardSnapshot = snapshot;
+    this.boardSnapshotDirty = false;
+    return snapshot;
   }
 
   private restoreBoard(saved: SavedBoardState): number {
@@ -1681,6 +1759,7 @@ export class LeafEngine implements TutorialHost {
     const rows = Math.max(1, Math.floor((screenH - MARGIN * 2) / CELL_SIZE));
     if (this.columnTop.length !== cols) {
       this.columnTop = Array(cols).fill(0);
+      this.recomputeOpenColumnCount();
     }
     const sameSize = Math.abs(screenW - saved.screenW) <= 2 && Math.abs(screenH - saved.screenH) <= 2;
 
@@ -1791,7 +1870,9 @@ export class LeafEngine implements TutorialHost {
 
     if (restored > 0) {
       leafQueue.confirmOnScreen(restored);
+      this.recomputeOpenColumnCount();
     }
+    this.invalidateBoardSnapshot();
     return restored;
   }
 
@@ -1832,6 +1913,7 @@ export class LeafEngine implements TutorialHost {
     }
     if (spawned > 0) {
       leafQueue.confirmOnScreen(spawned);
+      this.invalidateBoardSnapshot();
       markSaveDirty();
     }
   }

@@ -1,7 +1,7 @@
 {
   "name": "捡叶子模拟器",
   "displayName": "捡叶子模拟器",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "pluginApiVersion": 1,
   "eventSchemaVersion": 1,
   "entry": {

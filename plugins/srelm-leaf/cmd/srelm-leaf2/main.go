@@ -23,7 +23,7 @@ import (
 
 const (
 	pluginName    = "捡叶子模拟器"
-	pluginVersion = "1.0.5"
+	pluginVersion = "1.0.6"
 )
 
 type pluginStatus struct {

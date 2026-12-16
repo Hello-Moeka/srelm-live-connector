@@ -7,7 +7,10 @@
         <span v-if="mode === 'bar' || mode === 'both'" class="hud-progress-pct">{{ pctText }}</span>
       </div>
       <div v-if="mode === 'bar' || mode === 'both'" class="hud-vernier-track">
-        <div class="hud-vernier-fill" :style="{ width: `${Math.round(progressRatio * 1000) / 10}%` }"></div>
+        <div
+          class="hud-vernier-fill"
+          :style="{ transform: `scaleX(${Math.round(progressRatio * 1000) / 1000})` }"
+        ></div>
         <div class="hud-vernier-ticks"></div>
       </div>
       <div v-if="mode === 'count' || mode === 'both'" class="hud-progress-counts">

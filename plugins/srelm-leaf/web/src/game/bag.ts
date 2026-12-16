@@ -96,7 +96,11 @@ export class LeafBag extends Container {
     this.fullSprite.anchor.set(0.5);
     this.fullSprite.scale.set(BAG_SCALE);
 
+    const half = (FRAME_SIZE * BAG_SCALE) / 2;
+    const size = FRAME_SIZE * BAG_SCALE;
     this.progressMask = new Graphics();
+    this.progressMask.rect(-half, -size, size, size).fill(0xffffff);
+    this.progressMask.position.set(0, half);
     this.fullSprite.mask = this.progressMask;
 
     this.capacityText = new Text({
@@ -350,11 +354,7 @@ export class LeafBag extends Container {
   }
 
   private updateProgress(ratio: number): void {
-    const half = (FRAME_SIZE * BAG_SCALE) / 2;
-    const size = FRAME_SIZE * BAG_SCALE;
     const clamped = Math.min(1, Math.max(0, ratio));
-    const topY = half - clamped * size;
-    this.progressMask.clear();
-    this.progressMask.rect(-half, topY, size, clamped * size).fill(0xffffff);
+    this.progressMask.scale.y = clamped;
   }
 }

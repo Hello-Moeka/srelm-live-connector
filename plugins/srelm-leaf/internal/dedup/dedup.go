@@ -11,11 +11,18 @@ const (
 	DefaultMaxItems  = 4096
 )
 
+type dedupEntry struct {
+	id     string
+	seenAt time.Time
+}
+
 type EventWindow struct {
 	mu       sync.Mutex
 	ttl      time.Duration
 	maxItems int
 	seen     map[string]time.Time
+	order    []dedupEntry
+	head     int
 	now      func() time.Time
 }
 
@@ -34,6 +41,33 @@ func NewEventWindow(ttl time.Duration, maxItems int) *EventWindow {
 	}
 }
 
+func (w *EventWindow) compactOrderLocked() {
+	if w.head > 256 && w.head*2 >= len(w.order) {
+		rem := len(w.order) - w.head
+		copy(w.order, w.order[w.head:])
+		for i := rem; i < len(w.order); i++ {
+			w.order[i] = dedupEntry{}
+		}
+		w.order = w.order[:rem]
+		w.head = 0
+	}
+}
+
+func (w *EventWindow) pruneExpiredLocked(now time.Time) {
+	for w.head < len(w.order) {
+		e := w.order[w.head]
+		if now.Sub(e.seenAt) < w.ttl {
+			break
+		}
+		if cur, ok := w.seen[e.id]; ok && cur.Equal(e.seenAt) && now.Sub(cur) >= w.ttl {
+			delete(w.seen, e.id)
+		}
+		w.order[w.head] = dedupEntry{}
+		w.head++
+	}
+	w.compactOrderLocked()
+}
+
 func (w *EventWindow) MarkIfNew(id string) bool {
 	if id == "" {
 		return false
@@ -41,41 +75,28 @@ func (w *EventWindow) MarkIfNew(id string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	now := w.now()
-	for k, seenAt := range w.seen {
-		if now.Sub(seenAt) >= w.ttl {
-			delete(w.seen, k)
-		}
-	}
+	w.pruneExpiredLocked(now)
 	if seenAt, ok := w.seen[id]; ok && now.Sub(seenAt) < w.ttl {
 		return false
 	}
-	if len(w.seen) >= w.maxItems {
-		// Evict one oldest entry to preserve bounded memory
-		var oldestKey string
-		var oldestTime time.Time
-		for k, t := range w.seen {
-			if oldestKey == "" || t.Before(oldestTime) {
-				oldestKey = k
-				oldestTime = t
-			}
-		}
-		if oldestKey != "" {
-			delete(w.seen, oldestKey)
+	for len(w.seen) >= w.maxItems && w.head < len(w.order) {
+		e := w.order[w.head]
+		w.order[w.head] = dedupEntry{}
+		w.head++
+		if cur, ok := w.seen[e.id]; ok && cur.Equal(e.seenAt) {
+			delete(w.seen, e.id)
 		}
 	}
+	w.compactOrderLocked()
 	w.seen[id] = now
+	w.order = append(w.order, dedupEntry{id: id, seenAt: now})
 	return true
 }
 
 func (w *EventWindow) Len() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	now := w.now()
-	for k, seenAt := range w.seen {
-		if now.Sub(seenAt) >= w.ttl {
-			delete(w.seen, k)
-		}
-	}
+	w.pruneExpiredLocked(w.now())
 	return len(w.seen)
 }
 

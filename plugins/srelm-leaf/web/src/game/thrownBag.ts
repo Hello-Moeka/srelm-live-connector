@@ -83,7 +83,8 @@ export class ThrownBag extends Container {
 
   private seqLayer: Container;
   private seqBg: Graphics;
-  private seqBar: Graphics;
+  private seqBar: Sprite;
+  private seqBarMask: Graphics;
   private seqHalfW = 0;
   private seqHalfH = 0;
   private seqSprites: Sprite[] = [];
@@ -105,8 +106,13 @@ export class ThrownBag extends Container {
 
     this.seqLayer = new Container();
     this.seqBg = new Graphics();
-    this.seqBar = new Graphics();
-    this.seqLayer.addChild(this.seqBg, this.seqBar);
+    this.seqBarMask = new Graphics();
+    this.seqBar = new Sprite(Texture.WHITE);
+    this.seqBar.anchor.set(0, 0.5);
+    this.seqBar.tint = DEGRADE_COLOR;
+    this.seqBar.visible = false;
+    this.seqBar.mask = this.seqBarMask;
+    this.seqLayer.addChild(this.seqBg, this.seqBar, this.seqBarMask);
 
     for (let i = 0; i < this.seqLength; i++) {
       const s = new Sprite();
@@ -358,23 +364,31 @@ export class ThrownBag extends Container {
     this.seqBg
       .roundRect(-hw, -hh, hw * 2, hh * 2, SEQ_RADIUS)
       .fill({ color: flashing ? SEQ_FLASH_COLOR : 0, alpha: this.active ? 0.5 : 0.28 });
+    this.seqBarMask.clear();
+    this.seqBarMask.roundRect(-hw, -hh, hw * 2, hh * 2, SEQ_RADIUS).fill(0xffffff);
+    this.seqBar.position.set(-hw, 0);
+    this.seqBar.height = hh * 2;
     this.updateSeqBar();
   }
 
   private updateSeqBar(): void {
-    this.seqBar.clear();
-    if (!this.degrading || this.solved || this.degradeTotal <= 0) return;
+    if (!this.degrading || this.solved || this.degradeTotal <= 0) {
+      this.seqBar.visible = false;
+      return;
+    }
     const ratio = clamp(1 - this.degradeRemain / this.degradeTotal, 0, 1);
     const w = this.seqHalfW * 2 * ratio;
-    if (w <= 0.5) return;
-    const rad = Math.min(SEQ_RADIUS, w / 2);
+    if (w <= 0.5) {
+      this.seqBar.visible = false;
+      return;
+    }
     const pulse =
       ratio > DEGRADE_WARN_RATIO
         ? DEGRADE_WARN_AMP * (0.5 + 0.5 * Math.sin((performance.now() / DEGRADE_WARN_MS) * Math.PI * 2))
         : 0;
-    this.seqBar
-      .roundRect(-this.seqHalfW, -this.seqHalfH, w, this.seqHalfH * 2, rad)
-      .fill({ color: DEGRADE_COLOR, alpha: DEGRADE_BASE_ALPHA + pulse });
+    this.seqBar.visible = true;
+    this.seqBar.width = w;
+    this.seqBar.alpha = DEGRADE_BASE_ALPHA + pulse;
   }
 
   private calcBounds(screen: { width: number; height: number }) {

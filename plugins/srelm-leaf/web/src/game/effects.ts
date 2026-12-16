@@ -35,6 +35,7 @@ let ringTexCache: Texture | null = null;
 
 function getSolidCircleTexture(): Texture {
   if (solidCircleTexCache) return solidCircleTexCache;
+  if (typeof document === 'undefined') return Texture.EMPTY;
   const canvas = document.createElement('canvas');
   canvas.width = 32;
   canvas.height = 32;
@@ -50,6 +51,7 @@ function getSolidCircleTexture(): Texture {
 
 function getRingTexture(): Texture {
   if (ringTexCache) return ringTexCache;
+  if (typeof document === 'undefined') return Texture.EMPTY;
   const canvas = document.createElement('canvas');
   canvas.width = 64;
   canvas.height = 64;
@@ -78,7 +80,6 @@ function randRange(min: number, max: number): number {
 }
 
 interface ActiveEffect {
-  g: Graphics;
   kind: 'bolt' | 'blast' | 'ring';
   x0: number;
   y0: number;
@@ -88,7 +89,8 @@ interface ActiveEffect {
   jittersByLayer: number[][];
   elapsed: number;
   duration: number;
-  bloom?: Graphics;
+  outerRing?: Sprite;
+  innerRing?: Sprite;
   fill?: Sprite;
   fillScale?: number;
 }
@@ -111,6 +113,9 @@ export class FXLayer extends Container {
   private fx: ActiveEffect[] = [];
   private blastParticles: BlastParticle[] = [];
   private particlePool: Sprite[] = [];
+  private ringPool: Sprite[] = [];
+  private glowPool: Sprite[] = [];
+  private boltGraphics: Graphics;
   private particleContainer: Container;
   private flickerAccum = 0;
 
@@ -119,7 +124,47 @@ export class FXLayer extends Container {
     this.eventMode = 'none';
     this.particleContainer = new Container();
     this.particleContainer.eventMode = 'none';
-    this.addChild(this.particleContainer);
+    this.boltGraphics = new Graphics();
+    this.boltGraphics.eventMode = 'none';
+    this.boltGraphics.blendMode = 'add';
+    this.addChild(this.particleContainer, this.boltGraphics);
+  }
+
+  private acquireRingSprite(): Sprite {
+    let s = this.ringPool.pop();
+    if (!s) {
+      s = new Sprite(getRingTexture());
+      s.anchor.set(0.5);
+      s.eventMode = 'none';
+      this.addChild(s);
+    }
+    s.visible = true;
+    return s;
+  }
+
+  private releaseRingSprite(s: Sprite | undefined): void {
+    if (!s) return;
+    s.visible = false;
+    this.ringPool.push(s);
+  }
+
+  private acquireGlowSprite(): Sprite {
+    let s = this.glowPool.pop();
+    if (!s) {
+      s = new Sprite(getGlowTexture());
+      s.anchor.set(0.5);
+      s.blendMode = 'add';
+      s.eventMode = 'none';
+      this.addChild(s);
+    }
+    s.visible = true;
+    return s;
+  }
+
+  private releaseGlowSprite(s: Sprite | undefined): void {
+    if (!s) return;
+    s.visible = false;
+    this.glowPool.push(s);
   }
 
   private evictOldestEffectIfNeeded(): void {
@@ -131,28 +176,16 @@ export class FXLayer extends Container {
   }
 
   private destroyEffect(item: ActiveEffect): void {
-    this.removeChild(item.g);
-    item.g.destroy();
-    if (item.bloom) {
-      this.removeChild(item.bloom);
-      item.bloom.destroy();
-    }
-    if (item.fill) {
-      this.removeChild(item.fill);
-      item.fill.destroy();
-    }
+    this.releaseRingSprite(item.outerRing);
+    this.releaseRingSprite(item.innerRing);
+    this.releaseGlowSprite(item.fill);
   }
 
   lightning(x0: number, y0: number, x1: number, y1: number): void {
     this.evictOldestEffectIfNeeded();
     const ox = x0 + randRange(-BOLT_ORIGIN_JITTER, BOLT_ORIGIN_JITTER);
     const oy = y0 + randRange(-BOLT_ORIGIN_JITTER, BOLT_ORIGIN_JITTER);
-    const gfx = new Graphics();
-    gfx.eventMode = 'none';
-    gfx.blendMode = 'add';
-    this.addChild(gfx);
     this.fx.push({
-      g: gfx,
       kind: 'bolt',
       x0: ox,
       y0: oy,
@@ -170,14 +203,28 @@ export class FXLayer extends Container {
     this.evictOldestEffectIfNeeded();
     const r = Math.max(24, radius);
     this.spawnBlastParticles(x, y);
-    const gfx = new Graphics();
-    gfx.eventMode = 'none';
-    this.addChild(gfx);
-    const bloom = new Graphics();
-    bloom.eventMode = 'none';
-    this.addChild(bloom);
+
+    const outerRing = this.acquireRingSprite();
+    outerRing.tint = FX_COLORS.blastOuter;
+    outerRing.blendMode = 'normal';
+    outerRing.position.set(x, y);
+    outerRing.scale.set(0);
+    outerRing.alpha = 0.5;
+
+    const innerRing = this.acquireRingSprite();
+    innerRing.tint = FX_COLORS.blastInner;
+    innerRing.blendMode = 'normal';
+    innerRing.position.set(x, y);
+    innerRing.scale.set(0);
+    innerRing.alpha = 0.8;
+
+    const fill = this.acquireGlowSprite();
+    fill.tint = FX_COLORS.blastBloom;
+    fill.position.set(x, y);
+    fill.scale.set((r * 1.5) / 64);
+    fill.alpha = 0.55;
+
     this.fx.push({
-      g: gfx,
       kind: 'blast',
       x0: x,
       y0: y,
@@ -187,28 +234,29 @@ export class FXLayer extends Container {
       jittersByLayer: [],
       elapsed: 0,
       duration: BLAST_DUR_MS,
-      bloom,
+      outerRing,
+      innerRing,
+      fill,
     });
   }
 
   goldRing(x: number, y: number, radius: number): void {
     this.evictOldestEffectIfNeeded();
     const r = Math.max(30, radius);
-    const fill = new Sprite(getGlowTexture());
-    fill.anchor.set(0.5);
+    const fill = this.acquireGlowSprite();
     fill.tint = FX_COLORS.goldFill;
-    fill.blendMode = 'add';
-    fill.eventMode = 'none';
     fill.position.set(x, y);
     fill.scale.set(0);
-    this.addChild(fill);
+    fill.alpha = 0.85;
 
-    const gfx = new Graphics();
-    gfx.eventMode = 'none';
-    gfx.blendMode = 'add';
-    this.addChild(gfx);
+    const outerRing = this.acquireRingSprite();
+    outerRing.tint = FX_COLORS.gold;
+    outerRing.blendMode = 'add';
+    outerRing.position.set(x, y);
+    outerRing.scale.set(0);
+    outerRing.alpha = 0.85;
+
     this.fx.push({
-      g: gfx,
       kind: 'ring',
       x0: x,
       y0: y,
@@ -218,6 +266,7 @@ export class FXLayer extends Container {
       jittersByLayer: [],
       elapsed: 0,
       duration: RING_DUR_MS,
+      outerRing,
       fill,
       fillScale: (r * 2) / 128,
     });
@@ -228,16 +277,19 @@ export class FXLayer extends Container {
     const flicker = this.flickerAccum >= 60;
     if (flicker) this.flickerAccum = 0;
 
+    let hasBolts = false;
+    this.boltGraphics.clear();
+
     for (let i = this.fx.length - 1; i >= 0; i--) {
       const item = this.fx[i];
       item.elapsed += dtMs;
       const t = Math.min(1, item.elapsed / item.duration);
       const fade = 1 - t;
-      if (item.kind === 'bolt' && flicker) {
-        item.jittersByLayer = this.makeLayerJitters();
-      }
-      item.g.clear();
       if (item.kind === 'bolt') {
+        if (flicker) {
+          item.jittersByLayer = this.makeLayerJitters();
+        }
+        hasBolts = true;
         this.drawBolt(item, fade);
       } else if (item.kind === 'blast') {
         this.drawBlast(item, t, fade);
@@ -251,6 +303,7 @@ export class FXLayer extends Container {
         this.fx.pop();
       }
     }
+    this.boltGraphics.visible = hasBolts;
     this.updateParticles(dtMs);
   }
 
@@ -259,6 +312,8 @@ export class FXLayer extends Container {
       this.destroyEffect(item);
     }
     this.fx.length = 0;
+    this.boltGraphics.clear();
+    this.boltGraphics.visible = false;
     for (const p of this.blastParticles) {
       p.sprite.visible = false;
       this.particlePool.push(p.sprite);
@@ -284,47 +339,41 @@ export class FXLayer extends Container {
     const len = Math.hypot(dx, dy) || 1;
     const nx = -dy / len;
     const ny = dx / len;
+    const g = this.boltGraphics;
 
     const strokePath = (jitters: number[]) => {
-      item.g.moveTo(item.x0, item.y0);
+      g.moveTo(item.x0, item.y0);
       for (let i = 1; i < BOLT_SEGMENTS; i++) {
         const ratio = i / BOLT_SEGMENTS;
         const off = jitters[i - 1] ?? 0;
-        item.g.lineTo(item.x0 + dx * ratio + nx * off, item.y0 + dy * ratio + ny * off);
+        g.lineTo(item.x0 + dx * ratio + nx * off, item.y0 + dy * ratio + ny * off);
       }
-      item.g.lineTo(item.x1, item.y1);
+      g.lineTo(item.x1, item.y1);
     };
 
     strokePath(item.jittersByLayer[0] ?? []);
-    item.g.stroke({ width: BOLT_OUTER_W, color: FX_COLORS.boltOuter, alpha: 0.5 * fade });
+    g.stroke({ width: BOLT_OUTER_W, color: FX_COLORS.boltOuter, alpha: 0.5 * fade });
     strokePath(item.jittersByLayer[1] ?? []);
-    item.g.stroke({ width: BOLT_GLOW_W, color: FX_COLORS.boltGlow, alpha: 0.7 * fade });
+    g.stroke({ width: BOLT_GLOW_W, color: FX_COLORS.boltGlow, alpha: 0.7 * fade });
     strokePath(item.jittersByLayer[2] ?? []);
-    item.g.stroke({ width: BOLT_CORE_W, color: FX_COLORS.boltCore, alpha: 0.95 * fade });
+    g.stroke({ width: BOLT_CORE_W, color: FX_COLORS.boltCore, alpha: 0.95 * fade });
   }
 
   private drawBlast(item: ActiveEffect, t: number, fade: number): void {
     const r = item.radius * easeOutQuad(t);
-    item.g.circle(item.x0, item.y0, r).stroke({
-      width: 10 * fade + 3,
-      color: FX_COLORS.blastOuter,
-      alpha: 0.5 * fade,
-    });
-    item.g.circle(item.x0, item.y0, r * 0.7).stroke({
-      width: 6 * fade + 2,
-      color: FX_COLORS.blastInner,
-      alpha: 0.8 * fade,
-    });
-    if (item.bloom) {
+    if (item.outerRing) {
+      item.outerRing.scale.set(r / RING_TEX_RADIUS);
+      item.outerRing.alpha = 0.5 * fade;
+    }
+    if (item.innerRing) {
+      item.innerRing.scale.set((r * 0.7) / RING_TEX_RADIUS);
+      item.innerRing.alpha = 0.8 * fade;
+    }
+    if (item.fill) {
       const bt = item.elapsed / BLOOM_DUR_MS;
       const ba = Math.max(0, 1 - bt) * 0.55;
-      item.bloom.clear();
-      if (ba > 0) {
-        item.bloom.circle(item.x0, item.y0, item.radius * 0.75).fill({
-          color: FX_COLORS.blastBloom,
-          alpha: ba,
-        });
-      }
+      item.fill.visible = ba > 0;
+      item.fill.alpha = ba;
     }
   }
 
@@ -334,15 +383,10 @@ export class FXLayer extends Container {
       item.fill.scale.set(item.fillScale * easeOutQuad(t) * 1.1);
       item.fill.alpha = 0.85 * Math.max(0, 1 - item.elapsed / (item.duration * 0.8));
     }
-    item.g.circle(item.x0, item.y0, r).stroke({
-      width: 6 * fade + 2,
-      color: FX_COLORS.gold,
-      alpha: 0.85 * fade,
-    });
-    item.g.circle(item.x0, item.y0, 10 * fade).fill({
-      color: FX_COLORS.gold,
-      alpha: 0.5 * fade,
-    });
+    if (item.outerRing) {
+      item.outerRing.scale.set(r / RING_TEX_RADIUS);
+      item.outerRing.alpha = 0.85 * fade;
+    }
   }
 
   private spawnBlastParticles(x: number, y: number): void {

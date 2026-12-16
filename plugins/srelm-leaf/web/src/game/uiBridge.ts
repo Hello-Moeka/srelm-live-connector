@@ -49,24 +49,52 @@ export function syncUiSettingsFromStorage(): void {
 }
 
 const RATE_WINDOW_MS = 1000;
+const RATE_BUCKET_COUNT = 20;
+const RATE_BUCKET_MS = RATE_WINDOW_MS / RATE_BUCKET_COUNT;
 const RATE_HIDE_DELAY_MS = 1000;
 const RATE_SMOOTH_MS = 140;
 const RATE_FLOOR = 0.05;
 
 export class IntakeTracker {
-  private times: number[] = [];
+  private buckets = new Int32Array(RATE_BUCKET_COUNT);
+  private bucketSum = 0;
+  private lastBucketIdx = -1;
   private zeroSince = 0;
   private lastTick = 0;
   private displayed = 0;
   private lastEmittedRate = -1;
   private lastEmittedVisible = false;
 
+  private advanceTo(now: number): number {
+    const idx = Math.floor(now / RATE_BUCKET_MS);
+    if (this.lastBucketIdx < 0) {
+      this.lastBucketIdx = idx;
+      return idx;
+    }
+    const delta = idx - this.lastBucketIdx;
+    if (delta <= 0) {
+      return this.lastBucketIdx;
+    }
+    if (delta >= RATE_BUCKET_COUNT) {
+      this.buckets.fill(0);
+      this.bucketSum = 0;
+    } else {
+      for (let step = 1; step <= delta; step++) {
+        const slot = (((this.lastBucketIdx + step) % RATE_BUCKET_COUNT) + RATE_BUCKET_COUNT) % RATE_BUCKET_COUNT;
+        this.bucketSum -= this.buckets[slot];
+        this.buckets[slot] = 0;
+      }
+    }
+    this.lastBucketIdx = idx;
+    return idx;
+  }
+
   noteIntake(count = 1): void {
     if (count <= 0) return;
-    const now = performance.now();
-    for (let i = 0; i < count; i++) {
-      this.times.push(now);
-    }
+    const idx = this.advanceTo(performance.now());
+    const slot = ((idx % RATE_BUCKET_COUNT) + RATE_BUCKET_COUNT) % RATE_BUCKET_COUNT;
+    this.buckets[slot] += count;
+    this.bucketSum += count;
   }
 
   update(): void {
@@ -74,12 +102,8 @@ export class IntakeTracker {
     const dt = this.lastTick === 0 ? 16.7 : Math.min(64, now - this.lastTick);
     this.lastTick = now;
 
-    const cutoff = now - RATE_WINDOW_MS;
-    let drop = 0;
-    while (drop < this.times.length && this.times[drop] < cutoff) drop++;
-    if (drop > 0) this.times.splice(0, drop);
-
-    const rate = this.times.length;
+    this.advanceTo(now);
+    const rate = this.bucketSum;
     if (rate === 0 && this.displayed < RATE_FLOOR) {
       this.displayed = 0;
     } else {
@@ -107,7 +131,9 @@ export class IntakeTracker {
   }
 
   reset(): void {
-    this.times.length = 0;
+    this.buckets.fill(0);
+    this.bucketSum = 0;
+    this.lastBucketIdx = -1;
     this.zeroSince = 0;
     this.lastTick = 0;
     this.displayed = 0;

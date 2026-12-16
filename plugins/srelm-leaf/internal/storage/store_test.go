@@ -274,4 +274,16 @@ func TestStoreSaveRevisionAndClientIDTracking(t *testing.T) {
 	if doc3.Revision != 3 || doc3.SaveRevision != 3 || doc3.LastClientID != "client-a" {
 		t.Fatalf("unexpected doc3 after second save patch: %+v", doc3)
 	}
+
+	// Repeated LoadState hits cache consistently, and external corruption still invalidates cache
+	loaded1, has1, err := s.LoadState()
+	if err != nil || !has1 || loaded1.Revision != 3 || !bytes.Contains(loaded1.Save, []byte(`"gold":"84"`)) {
+		t.Fatalf("unexpected cached load: doc=%+v has=%v err=%v", loaded1, has1, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, StateFileName), []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.LoadState(); !errors.Is(err, ErrCorruptState) {
+		t.Fatalf("expected ErrCorruptState after external corruption, got %v", err)
+	}
 }

@@ -105,9 +105,14 @@ type DropMeta struct {
 }
 
 type Store struct {
-	mu       sync.Mutex
-	dir      string
-	dropsDir string
+	mu             sync.Mutex
+	dir            string
+	dropsDir       string
+	cachedValid    bool
+	cachedModTime  time.Time
+	cachedSize     int64
+	cachedDoc      StateDoc
+	cachedHasState bool
 }
 
 // New initializes a persistent store under dir.
@@ -139,8 +144,21 @@ func (s *Store) LoadState() (StateDoc, bool, error) {
 
 func (s *Store) loadStateLocked() (StateDoc, bool, error) {
 	path := filepath.Join(s.dir, StateFileName)
+	info, statErr := os.Stat(path)
+	if statErr != nil {
+		s.cachedValid = false
+		if errors.Is(statErr, os.ErrNotExist) {
+			return StateDoc{}, false, nil
+		}
+		return StateDoc{}, false, fmt.Errorf("storage: stat state: %w", statErr)
+	}
+	if s.cachedValid && info.ModTime().Equal(s.cachedModTime) && info.Size() == s.cachedSize {
+		return s.cachedDoc, s.cachedHasState, nil
+	}
+
 	raw, err := os.ReadFile(path)
 	if err != nil {
+		s.cachedValid = false
 		if errors.Is(err, os.ErrNotExist) {
 			return StateDoc{}, false, nil
 		}
@@ -148,10 +166,12 @@ func (s *Store) loadStateLocked() (StateDoc, bool, error) {
 	}
 	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
 	if len(bytes.TrimSpace(raw)) == 0 {
+		s.cachedValid = false
 		return StateDoc{}, false, nil
 	}
 	var doc StateDoc
 	if err := json.Unmarshal(raw, &doc); err != nil {
+		s.cachedValid = false
 		backup := fmt.Sprintf("%s.corrupt-%d.bak", path, time.Now().UnixNano())
 		_ = renameWithRetry(path, backup)
 		return StateDoc{}, false, fmt.Errorf("%w: %v", ErrCorruptState, err)
@@ -165,7 +185,13 @@ func (s *Store) loadStateLocked() (StateDoc, bool, error) {
 	if bytes.Equal(bytes.TrimSpace(doc.CustomDrops), []byte("null")) {
 		doc.CustomDrops = nil
 	}
-	return doc, doc.HasAny(), nil
+	hasAny := doc.HasAny()
+	s.cachedValid = true
+	s.cachedModTime = info.ModTime()
+	s.cachedSize = info.Size()
+	s.cachedDoc = doc
+	s.cachedHasState = hasAny
+	return doc, hasAny, nil
 }
 
 func (s *Store) PatchState(patch StatePatch) (StateDoc, error) {
@@ -216,8 +242,18 @@ func (s *Store) PatchState(patch StatePatch) (StateDoc, error) {
 	if len(encoded) > MaxStateBytes {
 		return StateDoc{}, ErrStateTooLarge
 	}
-	if err := writeFileAtomic(filepath.Join(s.dir, StateFileName), encoded, 0o600); err != nil {
+	statePath := filepath.Join(s.dir, StateFileName)
+	if err := writeFileAtomic(statePath, encoded, 0o600); err != nil {
 		return StateDoc{}, err
+	}
+	if info, statErr := os.Stat(statePath); statErr == nil {
+		s.cachedValid = true
+		s.cachedModTime = info.ModTime()
+		s.cachedSize = info.Size()
+		s.cachedDoc = current
+		s.cachedHasState = current.HasAny()
+	} else {
+		s.cachedValid = false
 	}
 	return current, nil
 }

@@ -1,4 +1,4 @@
-import { Container, DestroyOptions, Filter, GlProgram, Sprite, Texture } from 'pixi.js';
+import { Container, DestroyOptions, Filter, GlProgram, Rectangle, Sprite, Texture } from 'pixi.js';
 import { releaseDropTexture, retainDropTexture } from './dropDb';
 import type { LeafKind } from './skills';
 
@@ -24,6 +24,7 @@ let dotTexCache: Texture | null = null;
 
 export function getGlowTexture(): Texture {
   if (glowTexCache) return glowTexCache;
+  if (typeof document === 'undefined') return Texture.EMPTY;
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 128;
@@ -41,6 +42,7 @@ export function getGlowTexture(): Texture {
 
 export function getDotTexture(): Texture {
   if (dotTexCache) return dotTexCache;
+  if (typeof document === 'undefined') return Texture.EMPTY;
   const canvas = document.createElement('canvas');
   canvas.width = 16;
   canvas.height = 16;
@@ -93,10 +95,11 @@ const INIT_OMEGA_RANGE = 2;
 const MAX_RELOCATES = 2;
 export const BREATH_PERIOD_MS = 2400;
 const BREATH_AMP = 0.04;
+const MAX_IDLE_PARTICLES = 320;
+const FILTER_AREA_THRESHOLD = 24;
 
 interface IdleParticleConfig {
   color: number;
-  count: number;
   lifeMs: number;
   speedMin: number;
   speedMax: number;
@@ -109,7 +112,6 @@ interface IdleParticleConfig {
 const IDLE_PARTICLE_CONFIGS: Partial<Record<LeafKind, IdleParticleConfig>> = {
   charged: {
     color: 0xaed7b9,
-    count: 8,
     lifeMs: 400,
     speedMin: 0,
     speedMax: 0,
@@ -120,7 +122,6 @@ const IDLE_PARTICLE_CONFIGS: Partial<Record<LeafKind, IdleParticleConfig>> = {
   },
   bomb: {
     color: 0xc37b6b,
-    count: 6,
     lifeMs: 800,
     speedMin: 10,
     speedMax: 50,
@@ -131,7 +132,6 @@ const IDLE_PARTICLE_CONFIGS: Partial<Record<LeafKind, IdleParticleConfig>> = {
   },
   gold: {
     color: 0xefdc76,
-    count: 4,
     lifeMs: 1200,
     speedMin: 5,
     speedMax: 15,
@@ -144,31 +144,29 @@ const IDLE_PARTICLE_CONFIGS: Partial<Record<LeafKind, IdleParticleConfig>> = {
 
 interface IdleParticle {
   sprite: Sprite;
+  blend: 'add' | 'normal';
   x: number;
   y: number;
   vy: number;
+  gravity: number;
   life: number;
   maxLife: number;
-  baseScale: number;
 }
 
-export class LeafSprite extends Container {
+interface GlowBinding {
+  sprite: Sprite;
+  baseScale: number;
+  baseAlpha: number;
+}
+
+export class LeafSprite extends Sprite {
   private state: 'entering' | 'landed' | 'collecting' = 'entering';
   private _kind: LeafKind;
-  readonly sprite: Sprite;
   private readonly _dropId: string | null;
   private readonly _presetIndex: number;
   private dropTex: Texture | null;
   private baseScale: number;
-  private displaySize: number;
-  private glow: Sprite | null = null;
-  private glowBaseScale = 1;
-  private glowBaseAlpha = 0;
-  private idleFxContainer: Container | null = null;
-  private idleConfig: IdleParticleConfig | null = null;
-  private idleParts: IdleParticle[] = [];
-  private idleFreeSprites: Sprite[] = [];
-  private idleSpawnAccum = 0;
+  readonly displaySizePx: number;
 
   private enterFromX = 0;
   private enterFromY = 0;
@@ -192,22 +190,21 @@ export class LeafSprite extends Container {
   private collectTargetY = 0;
   private collectElapsed = 0;
   private collectDuration = 600;
+  private _collectProgress = 0;
   private breathPhase = 0;
 
   constructor(spec: LeafTextureSpec, kind: LeafKind = 'normal') {
-    super();
+    super(spec.texture);
     this._kind = kind;
     this._dropId = spec.dropId ?? null;
     this._presetIndex = spec.dropId ? -1 : (spec.presetIndex ?? 0);
     this.dropTex = spec.dropId ? retainDropTexture(spec.dropId) : null;
-    this.sprite = new Sprite(spec.texture);
-    this.sprite.anchor.set(0.5);
+    this.anchor.set(0.5);
     this.baseScale = spec.texture.width > 0 ? spec.displaySize / spec.texture.width : 1;
-    this.displaySize = spec.displaySize;
-    this.sprite.scale.set(this.baseScale);
+    this.displaySizePx = spec.displaySize;
+    this.scale.set(this.baseScale);
     this.breathPhase = randRange(0, Math.PI * 2);
-    this.addChild(this.sprite);
-    this.applyKindVisual();
+    this.tint = KIND_VISUALS[this._kind].tint;
     this.eventMode = 'none';
   }
 
@@ -232,11 +229,15 @@ export class LeafSprite extends Container {
   }
 
   get savedRotation(): number {
-    return this.state === 'entering' ? this.finalRotation : this.sprite.rotation;
+    return this.state === 'entering' ? this.finalRotation : this.rotation;
   }
 
   get stateNow(): 'entering' | 'landed' | 'collecting' {
     return this.state;
+  }
+
+  get collectProgress(): number {
+    return this._collectProgress;
   }
 
   isPickable(): boolean {
@@ -251,68 +252,10 @@ export class LeafSprite extends Container {
     return this.relocateCount < MAX_RELOCATES;
   }
 
-  private applyKindVisual(): void {
-    const vis = KIND_VISUALS[this._kind];
-    this.sprite.tint = vis.tint;
-    this.rebuildIdleFx();
-    if (vis.glowScale <= 0) {
-      if (this.glow) {
-        this.removeChild(this.glow);
-        this.glow.destroy();
-        this.glow = null;
-      }
-      return;
-    }
-    if (!this.glow) {
-      const g = new Sprite(getGlowTexture());
-      g.anchor.set(0.5);
-      g.blendMode = 'add';
-      g.eventMode = 'none';
-      this.addChildAt(g, 0);
-      this.glow = g;
-    }
-    this.glow.tint = vis.glow;
-    this.glowBaseAlpha = vis.glowAlpha;
-    this.glowBaseScale = (this.displaySize * vis.glowScale) / 128;
-    this.glow.alpha = this.glowBaseAlpha;
-    this.glow.scale.set(this.glowBaseScale);
-  }
-
-  private rebuildIdleFx(): void {
-    const cfg = IDLE_PARTICLE_CONFIGS[this._kind] ?? null;
-    this.idleConfig = cfg;
-    this.clearIdleFx();
-    if (!cfg) return;
-    const container = new Container();
-    container.eventMode = 'none';
-    this.addChild(container);
-    this.idleFxContainer = container;
-  }
-
-  private clearIdleFx(): void {
-    for (const p of this.idleParts) {
-      p.sprite.visible = false;
-      this.idleFreeSprites.push(p.sprite);
-    }
-    this.idleParts.length = 0;
-    this.idleSpawnAccum = 0;
-    if (this.idleFxContainer) {
-      this.removeChild(this.idleFxContainer);
-      this.idleFxContainer.destroy({ children: true });
-      this.idleFxContainer = null;
-    }
-    this.idleFreeSprites.length = 0;
-  }
-
-  setKindFilter(filter: Filter | null): void {
-    this.sprite.filters = filter ? [filter] : [];
-  }
-
   goldify(): void {
     if (this._kind !== 'gold') {
       this._kind = 'gold';
-      this.setKindFilter(null);
-      this.applyKindVisual();
+      this.tint = KIND_VISUALS.gold.tint;
     }
   }
 
@@ -329,7 +272,7 @@ export class LeafSprite extends Container {
     this.finalRotation = randRange(-Math.PI, Math.PI);
     this.theta = this.finalRotation + randRange(-INIT_THETA_RANGE, INIT_THETA_RANGE);
     this.omega = randRange(-INIT_OMEGA_RANGE, INIT_OMEGA_RANGE);
-    this.sprite.rotation = this.theta;
+    this.rotation = this.theta;
     this.swayAmpX = randRange(0, SWAY_X_MAX);
     this.swayWavesX = randInt(SWAY_X_WAVES_MIN, SWAY_X_WAVES_MAX);
     this.swayAmpY = randRange(0, SWAY_Y_MAX);
@@ -360,7 +303,7 @@ export class LeafSprite extends Container {
     const accel = ROT_SPRING * (this.finalRotation - this.theta);
     this.omega += (-ROT_DAMPING * this.omega + accel) * dtSec + ROT_NOISE * Math.sqrt(dtSec) * randGaussian();
     this.theta += this.omega * dtSec;
-    this.sprite.rotation = this.theta;
+    this.rotation = this.theta;
 
     if (t >= 1) {
       this.land();
@@ -369,7 +312,7 @@ export class LeafSprite extends Container {
 
   land(): void {
     this.state = 'landed';
-    this.sprite.scale.set(this.baseScale);
+    this.scale.set(this.baseScale);
   }
 
   placeLanded(x: number, y: number, rotation: number): void {
@@ -378,116 +321,42 @@ export class LeafSprite extends Container {
     this.finalRotation = rotation;
     this.theta = rotation;
     this.omega = 0;
-    this.sprite.rotation = rotation;
+    this.rotation = rotation;
     this.land();
   }
 
-  updateIdle(timeAngle: number, dtMs: number): void {
+  updateIdle(timeAngle: number, _dtMs?: number): void {
     if (this.state !== 'landed') return;
     const phase = timeAngle + this.breathPhase;
-    this.sprite.scale.set(
+    this.scale.set(
       this.baseScale * (1 + BREATH_AMP * Math.cos(phase)),
       this.baseScale * (1 + BREATH_AMP * Math.sin(phase))
     );
-    if (this.idleConfig) {
-      this.updateIdleFx(dtMs);
-    }
-  }
-
-  private updateIdleFx(dtMs: number): void {
-    const cfg = this.idleConfig;
-    const container = this.idleFxContainer;
-    if (!cfg || !container) return;
-
-    this.idleSpawnAccum += dtMs;
-    const interval = cfg.lifeMs / cfg.count;
-    while (this.idleSpawnAccum >= interval && this.idleParts.length < cfg.count) {
-      this.idleSpawnAccum -= interval;
-      this.spawnIdleParticle(cfg, container);
-    }
-    this.idleSpawnAccum = Math.min(this.idleSpawnAccum, interval);
-
-    const dtSec = dtMs / 1000;
-    for (let i = this.idleParts.length - 1; i >= 0; i--) {
-      const p = this.idleParts[i];
-      p.life -= dtMs;
-      if (p.life <= 0) {
-        p.sprite.visible = false;
-        this.idleFreeSprites.push(p.sprite);
-        const last = this.idleParts.length - 1;
-        if (i !== last) this.idleParts[i] = this.idleParts[last];
-        this.idleParts.pop();
-        continue;
-      }
-      p.vy += cfg.gravity * dtSec;
-      p.y += p.vy * dtSec;
-      const ratio = Math.max(0, p.life / p.maxLife);
-      p.sprite.position.set(p.x, p.y);
-      p.sprite.alpha = Math.sin(Math.PI * ratio) * 0.9;
-    }
-  }
-
-  private spawnIdleParticle(cfg: IdleParticleConfig, container: Container): void {
-    const half = this.displaySize * 0.32;
-    let sprite = this.idleFreeSprites.pop();
-    if (!sprite) {
-      sprite = new Sprite(getDotTexture());
-      sprite.anchor.set(0.5);
-      sprite.eventMode = 'none';
-      container.addChild(sprite);
-    }
-    const size = randRange(cfg.sizeMin, cfg.sizeMax);
-    const scale = (size * 2) / 16;
-    sprite.tint = cfg.color;
-    sprite.blendMode = cfg.blend;
-    sprite.scale.set(scale);
-    sprite.visible = true;
-    const x = randRange(-half, half);
-    const y = randRange(-half, half);
-    sprite.position.set(x, y);
-    sprite.alpha = 0;
-
-    this.idleParts.push({
-      sprite,
-      x,
-      y,
-      vy: cfg.speedMax <= 0 ? 0 : -randRange(cfg.speedMin, cfg.speedMax),
-      life: cfg.lifeMs * randRange(0.7, 1),
-      maxLife: cfg.lifeMs,
-      baseScale: scale,
-    });
   }
 
   startCollect(target: { x: number; y: number }): void {
     if (this.state === 'collecting') return;
     this.state = 'collecting';
-    this.clearIdleFx();
     this.collectFromX = this.x;
     this.collectFromY = this.y;
     this.collectTargetX = target.x;
     this.collectTargetY = target.y;
     this.collectElapsed = 0;
-    this.sprite.scale.set(this.baseScale);
-    if (this.glow) {
-      this.glow.scale.set(this.glowBaseScale);
-      this.glow.alpha = this.glowBaseAlpha;
-    }
+    this._collectProgress = 0;
+    this.scale.set(this.baseScale);
   }
 
   updateCollect(dtMs: number): boolean {
     if (this.state !== 'collecting') return false;
     this.collectElapsed += dtMs;
     const t = Math.min(1, this.collectElapsed / this.collectDuration);
+    this._collectProgress = t;
     const eased = easeInCubic(t);
     this.x = this.collectFromX + (this.collectTargetX - this.collectFromX) * eased;
     this.y = this.collectFromY + (this.collectTargetY - this.collectFromY) * eased;
-    this.sprite.rotation += (dtMs / 1000) * 6;
+    this.rotation += (dtMs / 1000) * 6;
     const t2 = t * t;
-    this.sprite.scale.set(this.baseScale * (1 - t2 * 0.4));
-    if (this.glow) {
-      this.glow.scale.set(this.glowBaseScale * (1 - t2 * 0.9));
-      this.glow.alpha = this.glowBaseAlpha * (1 - t);
-    }
+    this.scale.set(this.baseScale * (1 - t2 * 0.4));
     if (t >= 1) {
       this.state = 'entering';
       return true;
@@ -601,17 +470,24 @@ in vec2 vTextureCoord;
 out vec4 finalColor;
 
 uniform sampler2D uTexture;
+uniform vec4 uInputSize;
 uniform float uTime;
 
 const vec3 BOMB_CORE = vec3(0.937, 0.863, 0.463);
 const vec3 BOMB_EDGE = vec3(0.733, 0.475, 0.475);
+const float EDGE_RADIUS = 3.0;
 
 void main( void ) {
   vec4 src = texture(uTexture, vTextureCoord);
   if (src.a <= 0.002) { finalColor = src; return; }
 
-  float dist = length(vTextureCoord - vec2(0.5));
-  float mix_factor = smoothstep(0.05, 0.5, dist);
+  vec2 tx = uInputSize.zw * EDGE_RADIUS;
+  float amin = src.a;
+  amin = min(amin, texture(uTexture, vTextureCoord + vec2(tx.x, 0.0)).a);
+  amin = min(amin, texture(uTexture, vTextureCoord + vec2(-tx.x, 0.0)).a);
+  amin = min(amin, texture(uTexture, vTextureCoord + vec2(0.0, tx.y)).a);
+  amin = min(amin, texture(uTexture, vTextureCoord + vec2(0.0, -tx.y)).a);
+  float mix_factor = smoothstep(0.05, 0.75, 1.0 - amin);
   float pulse = sin(uTime * 3.0) * 0.1 + 0.9;
 
   vec3 rgb = src.rgb / max(src.a, 1e-4);
@@ -639,102 +515,323 @@ function createKindFilter(kind: 'gold' | 'charged' | 'bomb'): Filter {
   return filter;
 }
 
-const LAYER_Z: Record<LeafKind | 'collecting', number> = {
+const LAYER_Z = {
   normal: 0,
-  charged: 1,
-  bomb: 2,
-  gold: 3,
-  collecting: 4,
-};
+  glow: 1,
+  charged: 2,
+  bomb: 3,
+  gold: 4,
+  idleNormal: 5,
+  idleAdd: 6,
+  collecting: 7,
+} as const;
 
 const SHADER_KINDS: Array<'gold' | 'charged' | 'bomb'> = ['gold', 'charged', 'bomb'];
 
 export class LeafLayerManager {
   private stage: Container;
   private layers: Record<LeafKind, Container>;
+  private glowLayer: Container;
+  private idleNormalLayer: Container;
+  private idleAddLayer: Container;
   private collectingLayer: Container;
   private filters: Record<'gold' | 'charged' | 'bomb', Filter>;
   private shadersEnabled = true;
   private timeSec = 0;
+  private screenRect: Rectangle;
 
-  constructor(stage: Container, _width: number, _height: number) {
+  private leafGlowMap = new Map<LeafSprite, GlowBinding>();
+  private glowPool: Sprite[] = [];
+
+  private idleParts: IdleParticle[] = [];
+  private idlePoolNormal: Sprite[] = [];
+  private idlePoolAdd: Sprite[] = [];
+  private idleCursor = 0;
+  private idleSpawnAccum = 0;
+
+  constructor(
+    stage: Container,
+    width: number,
+    height: number,
+    filterFactory: (kind: 'gold' | 'charged' | 'bomb') => Filter = createKindFilter
+  ) {
     this.stage = stage;
+    this.screenRect = new Rectangle(0, 0, Math.max(1, width), Math.max(1, height));
     this.layers = {
-      normal: this.createLayer('normal'),
-      charged: this.createLayer('charged'),
-      bomb: this.createLayer('bomb'),
-      gold: this.createLayer('gold'),
+      normal: this.createLayer(LAYER_Z.normal),
+      charged: this.createLayer(LAYER_Z.charged),
+      bomb: this.createLayer(LAYER_Z.bomb),
+      gold: this.createLayer(LAYER_Z.gold),
     };
-    this.collectingLayer = this.createLayer('collecting');
+    this.glowLayer = this.createLayer(LAYER_Z.glow);
+    this.idleNormalLayer = this.createLayer(LAYER_Z.idleNormal);
+    this.idleAddLayer = this.createLayer(LAYER_Z.idleAdd);
+    this.collectingLayer = this.createLayer(LAYER_Z.collecting);
     this.filters = {
-      gold: createKindFilter('gold'),
-      charged: createKindFilter('charged'),
-      bomb: createKindFilter('bomb'),
+      gold: filterFactory('gold'),
+      charged: filterFactory('charged'),
+      bomb: filterFactory('bomb'),
     };
   }
 
-  private createLayer(kind: LeafKind | 'collecting'): Container {
+  private createLayer(zIndex: number): Container {
     const c = new Container();
     c.sortableChildren = false;
-    c.zIndex = LAYER_Z[kind];
+    c.zIndex = zIndex;
     c.eventMode = 'none';
     this.stage.addChild(c);
     return c;
   }
 
+  resize(width: number, height: number): void {
+    this.screenRect.width = Math.max(1, width);
+    this.screenRect.height = Math.max(1, height);
+    this.syncAllLayerFilters();
+  }
+
+  private syncLayerFilter(kind: 'gold' | 'charged' | 'bomb'): void {
+    const layer = this.layers[kind];
+    const count = layer.children.length;
+    if (!this.shadersEnabled || count === 0) {
+      if (layer.filters !== null) layer.filters = null;
+      if (layer.filterArea !== undefined) layer.filterArea = undefined;
+      return;
+    }
+    const want = this.filters[kind];
+    if (!layer.filters || layer.filters[0] !== want) {
+      layer.filters = [want];
+    }
+    const wantArea = count > FILTER_AREA_THRESHOLD ? this.screenRect : undefined;
+    if (layer.filterArea !== wantArea) {
+      layer.filterArea = wantArea;
+    }
+  }
+
+  private syncAllLayerFilters(): void {
+    for (const kind of SHADER_KINDS) {
+      this.syncLayerFilter(kind);
+    }
+  }
+
+  private assignGlow(leaf: LeafSprite): void {
+    const vis = KIND_VISUALS[leaf.kind];
+    if (vis.glowScale <= 0) {
+      this.releaseGlow(leaf);
+      return;
+    }
+    let binding = this.leafGlowMap.get(leaf);
+    if (!binding) {
+      let sprite = this.glowPool.pop();
+      if (!sprite) {
+        sprite = new Sprite(getGlowTexture());
+        sprite.anchor.set(0.5);
+        sprite.blendMode = 'add';
+        sprite.eventMode = 'none';
+        this.glowLayer.addChild(sprite);
+      }
+      binding = { sprite, baseScale: 1, baseAlpha: 0 };
+      this.leafGlowMap.set(leaf, binding);
+    }
+    binding.baseScale = (leaf.displaySizePx * vis.glowScale) / 128;
+    binding.baseAlpha = vis.glowAlpha;
+    binding.sprite.tint = vis.glow;
+    binding.sprite.alpha = binding.baseAlpha;
+    binding.sprite.scale.set(binding.baseScale);
+    binding.sprite.position.set(leaf.x, leaf.y);
+    binding.sprite.visible = true;
+  }
+
+  private releaseGlow(leaf: LeafSprite): void {
+    const binding = this.leafGlowMap.get(leaf);
+    if (!binding) return;
+    this.leafGlowMap.delete(leaf);
+    binding.sprite.visible = false;
+    this.glowPool.push(binding.sprite);
+  }
+
   add(leaf: LeafSprite): void {
     this.layers[leaf.kind].addChild(leaf);
-    if (this.shadersEnabled && leaf.kind !== 'normal') {
-      leaf.setKindFilter(this.filters[leaf.kind]);
+    if (leaf.kind !== 'normal') {
+      this.assignGlow(leaf);
+      this.syncLayerFilter(leaf.kind);
     }
+  }
+
+  syncLeafGlow(leaf: LeafSprite): void {
+    const binding = this.leafGlowMap.get(leaf);
+    if (!binding) return;
+    binding.sprite.position.set(leaf.x, leaf.y);
+    if (leaf.stateNow === 'collecting') {
+      const t = leaf.collectProgress;
+      const t2 = t * t;
+      binding.sprite.scale.set(binding.baseScale * (1 - t2 * 0.9));
+      binding.sprite.alpha = binding.baseAlpha * (1 - t);
+    }
+  }
+
+  onLeafGoldified(leaf: LeafSprite): void {
+    if (leaf.stateNow !== 'collecting' && leaf.parent !== this.layers.gold) {
+      this.layers.gold.addChild(leaf);
+      this.syncAllLayerFilters();
+    }
+    this.assignGlow(leaf);
   }
 
   moveToGold(leaf: LeafSprite): void {
     const goldLayer = this.layers.gold;
     if (leaf.parent !== goldLayer) {
       goldLayer.addChild(leaf);
+      this.syncAllLayerFilters();
     }
   }
 
   moveToCollecting(leaf: LeafSprite): void {
     if (leaf.parent !== this.collectingLayer) {
       this.collectingLayer.addChild(leaf);
+      this.syncAllLayerFilters();
     }
   }
 
-  update(dtMs: number): void {
+  remove(leaf: LeafSprite): void {
+    this.releaseGlow(leaf);
+    const parent = leaf.parent;
+    if (parent) {
+      parent.removeChild(leaf);
+      this.syncAllLayerFilters();
+    }
+  }
+
+  getActiveIdleParticleCount(): number {
+    return this.idleParts.length;
+  }
+
+  getLayerFilterCount(kind: 'gold' | 'charged' | 'bomb'): number {
+    return this.layers[kind].filters?.length ?? 0;
+  }
+
+  update(dtMs: number, specialLanded: readonly LeafSprite[] = []): void {
     this.timeSec += dtMs / 1000;
-    if (!this.shadersEnabled) return;
-    for (const kind of SHADER_KINDS) {
-      if (this.layers[kind].children.length === 0 && this.collectingLayer.children.length === 0) {
-        continue;
-      }
-      const uniforms = this.filters[kind].resources.leafTimeUniforms;
-      if (uniforms) {
-        uniforms.uniforms.uTime = this.timeSec;
+    if (this.shadersEnabled) {
+      for (const kind of SHADER_KINDS) {
+        if (this.layers[kind].children.length === 0) continue;
+        const uniforms = this.filters[kind].resources.leafTimeUniforms;
+        if (uniforms) {
+          uniforms.uniforms.uTime = this.timeSec;
+        }
       }
     }
+    this.updateIdleParticles(dtMs, specialLanded);
+  }
+
+  private updateIdleParticles(dtMs: number, specialLanded: readonly LeafSprite[]): void {
+    const dtSec = dtMs / 1000;
+    for (let i = this.idleParts.length - 1; i >= 0; i--) {
+      const p = this.idleParts[i];
+      p.life -= dtMs;
+      if (p.life <= 0) {
+        p.sprite.visible = false;
+        if (p.blend === 'add') {
+          this.idlePoolAdd.push(p.sprite);
+        } else {
+          this.idlePoolNormal.push(p.sprite);
+        }
+        const last = this.idleParts.length - 1;
+        if (i !== last) this.idleParts[i] = this.idleParts[last];
+        this.idleParts.pop();
+        continue;
+      }
+      p.vy += p.gravity * dtSec;
+      p.y += p.vy * dtSec;
+      const ratio = Math.max(0, p.life / p.maxLife);
+      p.sprite.position.set(p.x, p.y);
+      p.sprite.alpha = Math.sin(Math.PI * ratio) * 0.9;
+    }
+
+    const specialCount = specialLanded.length;
+    if (specialCount === 0 || this.idleParts.length >= MAX_IDLE_PARTICLES) {
+      this.idleSpawnAccum = 0;
+      return;
+    }
+
+    const ratePerSec = Math.min(specialCount * 8, 240);
+    this.idleSpawnAccum += dtSec * ratePerSec;
+    const toSpawn = Math.min(
+      Math.floor(this.idleSpawnAccum),
+      MAX_IDLE_PARTICLES - this.idleParts.length,
+      24
+    );
+    if (toSpawn <= 0) return;
+    this.idleSpawnAccum -= toSpawn;
+
+    for (let i = 0; i < toSpawn; i++) {
+      const leaf = specialLanded[this.idleCursor % specialCount];
+      this.idleCursor = (this.idleCursor + 1) % specialCount;
+      if (!leaf || leaf.stateNow !== 'landed') continue;
+      const cfg = IDLE_PARTICLE_CONFIGS[leaf.kind];
+      if (!cfg) continue;
+      this.spawnIdleParticle(leaf, cfg);
+    }
+  }
+
+  private spawnIdleParticle(leaf: LeafSprite, cfg: IdleParticleConfig): void {
+    const pool = cfg.blend === 'add' ? this.idlePoolAdd : this.idlePoolNormal;
+    const targetLayer = cfg.blend === 'add' ? this.idleAddLayer : this.idleNormalLayer;
+    let sprite = pool.pop();
+    if (!sprite) {
+      sprite = new Sprite(getDotTexture());
+      sprite.anchor.set(0.5);
+      sprite.blendMode = cfg.blend;
+      sprite.eventMode = 'none';
+      targetLayer.addChild(sprite);
+    }
+    const half = leaf.displaySizePx * 0.32;
+    const size = randRange(cfg.sizeMin, cfg.sizeMax);
+    const scale = (size * 2) / 16;
+    const x = leaf.x + randRange(-half, half);
+    const y = leaf.y + randRange(-half, half);
+    sprite.tint = cfg.color;
+    sprite.scale.set(scale);
+    sprite.position.set(x, y);
+    sprite.alpha = 0;
+    sprite.visible = true;
+
+    this.idleParts.push({
+      sprite,
+      blend: cfg.blend,
+      x,
+      y,
+      vy: cfg.speedMax <= 0 ? 0 : -randRange(cfg.speedMin, cfg.speedMax),
+      gravity: cfg.gravity,
+      life: cfg.lifeMs * randRange(0.7, 1),
+      maxLife: cfg.lifeMs,
+    });
+  }
+
+  clearEffects(): void {
+    for (const p of this.idleParts) {
+      p.sprite.visible = false;
+      if (p.blend === 'add') {
+        this.idlePoolAdd.push(p.sprite);
+      } else {
+        this.idlePoolNormal.push(p.sprite);
+      }
+    }
+    this.idleParts.length = 0;
+    this.idleSpawnAccum = 0;
   }
 
   setShadersEnabled(enabled: boolean): void {
     if (this.shadersEnabled === enabled) return;
     this.shadersEnabled = enabled;
-    for (const kind of SHADER_KINDS) {
-      const f = enabled ? this.filters[kind] : null;
-      for (const child of this.layers[kind].children) {
-        if (child instanceof LeafSprite) {
-          child.setKindFilter(f);
-        }
-      }
-    }
-    for (const child of this.collectingLayer.children) {
-      if (child instanceof LeafSprite && child.kind !== 'normal') {
-        child.setKindFilter(enabled ? this.filters[child.kind] : null);
-      }
-    }
+    this.syncAllLayerFilters();
   }
 
   destroy(): void {
+    this.clearEffects();
+    this.leafGlowMap.clear();
+    this.glowPool.length = 0;
+    this.idlePoolNormal.length = 0;
+    this.idlePoolAdd.length = 0;
     for (const kind of SHADER_KINDS) {
       this.filters[kind].destroy();
     }
@@ -743,6 +840,12 @@ export class LeafLayerManager {
       this.stage.removeChild(layer);
       layer.destroy({ children: true });
     }
+    this.stage.removeChild(this.glowLayer);
+    this.glowLayer.destroy({ children: true });
+    this.stage.removeChild(this.idleNormalLayer);
+    this.idleNormalLayer.destroy({ children: true });
+    this.stage.removeChild(this.idleAddLayer);
+    this.idleAddLayer.destroy({ children: true });
     this.stage.removeChild(this.collectingLayer);
     this.collectingLayer.destroy({ children: true });
   }

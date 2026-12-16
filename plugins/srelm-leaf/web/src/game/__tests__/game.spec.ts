@@ -1,4 +1,4 @@
-import { Texture } from 'pixi.js';
+import { Container, Filter, Texture } from 'pixi.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyRemoteSyncState, hydrateFromBackend } from '../../bridge/hydrate';
 import {
@@ -14,12 +14,14 @@ import {
 import { processIncomingLeafEvent } from '../../bridge/srelmClient';
 import { LeafBag } from '../bag';
 import { formatDecimal, formatWholeDecimal } from '../decimal';
+import { LeafLayerManager, LeafSprite } from '../leaf';
 import {
   applySavePayload,
   buildSavePayload,
   clearSaveStorage,
   consumePendingBagRestore,
   consumePendingBoardRestore,
+  flushScheduledSave,
   isSaveDirty,
   isTutorialDone,
   markSaveDirty,
@@ -33,6 +35,7 @@ import {
   SavedBagState,
   SavedBoardState,
   saveToStorage,
+  scheduleSaveToStorage,
   setBagSnapshotProvider,
   setBoardSnapshotProvider,
   setLiveSaveSyncHandler,
@@ -65,6 +68,8 @@ import {
 } from '../skills';
 import { leafQueue } from '../state';
 import { SpatialLeafGrid } from '../spatialGrid';
+import { ThrownBag } from '../thrownBag';
+import { IntakeTracker, uiState } from '../uiBridge';
 
 function installMemoryLocalStorage() {
   const store = new Map<string, string>();
@@ -735,5 +740,97 @@ describe('Leaf game formulas and Srelm bridge', () => {
     }
     bag.update();
     expect(consumedCount).toBe(0);
+  });
+
+  it('coalesces burst scheduleSaveToStorage calls and flushes cleanly via flushScheduledSave', () => {
+    vi.useFakeTimers();
+    const { store } = installMemoryLocalStorage();
+    const setItemSpy = vi.spyOn(globalThis.localStorage, 'setItem');
+
+    addGold(100);
+    scheduleSaveToStorage(250);
+    addGold(200);
+    scheduleSaveToStorage(250);
+    expect(setItemSpy).toHaveBeenCalledTimes(0);
+
+    vi.advanceTimersByTime(250);
+    expect(setItemSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(store.get(SAVE_STORAGE_KEY)!).gold).toBe('300');
+
+    addGold(50);
+    scheduleSaveToStorage(250);
+    flushScheduledSave();
+    expect(setItemSpy).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(store.get(SAVE_STORAGE_KEY)!).gold).toBe('350');
+    setItemSpy.mockRestore();
+  });
+
+  it('tracks intake rate in O(1) ring buckets and decays after 1 second window', () => {
+    vi.useFakeTimers();
+    const tracker = new IntakeTracker();
+    tracker.reset();
+
+    tracker.noteIntake(12);
+    for (let i = 0; i < 10; i++) {
+      vi.advanceTimersByTime(50);
+      tracker.update();
+    }
+    expect(uiState.intakeVisible).toBe(true);
+    expect(uiState.intakeRate).toBeGreaterThan(10);
+
+    // Advance past 1s window + 1s hide delay
+    for (let i = 0; i < 45; i++) {
+      vi.advanceTimersByTime(50);
+      tracker.update();
+    }
+    expect(uiState.intakeRate).toBe(0);
+    expect(uiState.intakeVisible).toBe(false);
+  });
+
+  it('attaches layer-level shaders only when populated, bounds idle particles, and updates sprite masks', () => {
+    const stage = new Container();
+    const stubFilter = () =>
+      ({
+        resources: { leafTimeUniforms: { uniforms: { uTime: 0 } } },
+        destroy: () => {},
+      }) as unknown as Filter;
+    const layers = new LeafLayerManager(stage, 1280, 720, stubFilter);
+
+    expect(layers.getLayerFilterCount('gold')).toBe(0);
+    expect(layers.getLayerFilterCount('charged')).toBe(0);
+    expect(layers.getLayerFilterCount('bomb')).toBe(0);
+
+    const specialLanded: LeafSprite[] = [];
+    for (let i = 0; i < 100; i++) {
+      const leaf = new LeafSprite({ texture: Texture.EMPTY, displaySize: 48 }, 'gold');
+      leaf.placeLanded(100 + i, 200, 0);
+      layers.add(leaf);
+      specialLanded.push(leaf);
+    }
+    expect(layers.getLayerFilterCount('gold')).toBe(1);
+    expect(layers.getLayerFilterCount('charged')).toBe(0);
+
+    for (let tick = 0; tick < 60; tick++) {
+      layers.update(50, specialLanded);
+    }
+    expect(layers.getActiveIdleParticleCount()).toBeLessThanOrEqual(320);
+    expect(layers.getActiveIdleParticleCount()).toBeGreaterThan(0);
+
+    for (const leaf of specialLanded) {
+      layers.remove(leaf);
+    }
+    expect(layers.getLayerFilterCount('gold')).toBe(0);
+    layers.destroy();
+
+    const dirIcons = {
+      up: { filled: Texture.EMPTY, outline: Texture.EMPTY },
+      down: { filled: Texture.EMPTY, outline: Texture.EMPTY },
+      left: { filled: Texture.EMPTY, outline: Texture.EMPTY },
+      right: { filled: Texture.EMPTY, outline: Texture.EMPTY },
+    };
+    const thrown = new ThrownBag(Texture.EMPTY, dirIcons, 50, 4);
+    thrown.setDegrading(true, 10);
+    expect(thrown.update(500, { width: 1280, height: 720 })).toBeNull();
+    thrown.destroy({ children: true });
   });
 });

@@ -189,7 +189,6 @@ import type { LeafEngine } from '../game/engine';
 import { saveToStorage } from '../game/save';
 import {
   buySkill,
-  canAffordSkill,
   getSkillLevel,
   isSkillUnlocked,
   missingRequirements,
@@ -325,22 +324,20 @@ const edges = computed(() => {
   return result;
 });
 
-const nodeViewModels = computed(() => {
-  void progressState.gold;
-  void progressState.pp;
+const baseNodeModels = computed(() => {
   return TREE_NODES.map((node) => {
     const lv = progressState.levels[node.id] ?? 0;
     const unlocked = isSkillUnlocked(node.def);
     const maxed = lv >= node.def.maxLevel;
     const cost = skillCost(node.def, lv);
-    const affordable = canAffordSkill(node.def);
     const bKey = branchOf(node.id);
     const bMeta = BRANCH_META[bKey];
     const missing = missingRequirements(node.def, getSkillLevel);
     const missingText = missing
       .map((req) => `${SKILL_METAS[req.id]?.name ?? req.id} Lv.${req.level}`)
       .join('、');
-    const unit = usesPpCurrency(node.def) ? 'PP' : '金币';
+    const isPp = usesPpCurrency(node.def);
+    const unit = isPp ? 'PP' : '金币';
     const costText = maxed ? '已达上限' : cost ? `消耗 ${formatWholeDecimal(cost)} ${unit}` : '不可升级';
     return {
       id: node.id,
@@ -351,7 +348,8 @@ const nodeViewModels = computed(() => {
       lv,
       maxed,
       unlocked,
-      affordable,
+      cost,
+      isPp,
       progress: node.def.maxLevel > 0 ? lv / node.def.maxLevel : 1,
       color: bMeta.color,
       branchLabel: bMeta.label,
@@ -362,9 +360,38 @@ const nodeViewModels = computed(() => {
   });
 });
 
+const affordableMap = computed(() => {
+  const gold = progressState.gold;
+  const pp = progressState.pp;
+  const out: Record<string, boolean> = {};
+  for (const item of baseNodeModels.value) {
+    if (item.maxed || !item.cost) {
+      out[item.id] = false;
+    } else if (item.isPp) {
+      out[item.id] = pp >= item.cost.toNumber();
+    } else {
+      out[item.id] = gold.gte(item.cost);
+    }
+  }
+  return out;
+});
+
+const nodeViewModels = computed(() => {
+  const aff = affordableMap.value;
+  return baseNodeModels.value.map((item) => ({
+    ...item,
+    affordable: aff[item.id] ?? false,
+  }));
+});
+
 const activeNode = computed(() => {
   const targetId = hoveredId.value ?? selectedId.value;
-  return nodeViewModels.value.find((n) => n.id === targetId) ?? nodeViewModels.value[0] ?? null;
+  const base = baseNodeModels.value.find((n) => n.id === targetId) ?? baseNodeModels.value[0] ?? null;
+  if (!base) return null;
+  return {
+    ...base,
+    affordable: affordableMap.value[base.id] ?? false,
+  };
 });
 
 function onClickNode(def: SkillDef) {

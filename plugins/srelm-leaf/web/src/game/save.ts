@@ -30,6 +30,7 @@ let liveSaveSyncHandler: ((cleared: boolean) => void) | null = null;
 let saveDirty = false;
 let lastSavedFingerprint = '';
 let autoSaveTimer: ReturnType<typeof setInterval> | null = null;
+let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressSaveOnUnload = false;
 
 export interface SaveDataV3 {
@@ -383,6 +384,10 @@ export function loadSaveFromStorage(): boolean {
 }
 
 export function saveToStorage(): void {
+  if (saveDebounceTimer !== null) {
+    clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = null;
+  }
   if (isReadonlyMode()) return;
   const payload = buildSavePayload();
   try {
@@ -397,7 +402,34 @@ export function saveToStorage(): void {
   scheduleStateSync({ save: payload });
 }
 
+export function scheduleSaveToStorage(delayMs = 250): void {
+  saveDirty = true;
+  if (isReadonlyMode() || isHydrating() || suppressSaveOnUnload) return;
+  if (saveDebounceTimer !== null) {
+    clearTimeout(saveDebounceTimer);
+  }
+  saveDebounceTimer = setTimeout(() => {
+    saveDebounceTimer = null;
+    if (isHydrating() || suppressSaveOnUnload || isReadonlyMode()) return;
+    saveToStorage();
+  }, Math.max(0, delayMs));
+}
+
+export function flushScheduledSave(): void {
+  if (saveDebounceTimer !== null) {
+    clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = null;
+    if (!suppressSaveOnUnload && !isReadonlyMode()) {
+      saveToStorage();
+    }
+  }
+}
+
 export async function clearSaveStorage(): Promise<void> {
+  if (saveDebounceTimer !== null) {
+    clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = null;
+  }
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem(SAVE_STORAGE_KEY);
@@ -426,6 +458,10 @@ export function startAutoSave(intervalMs = AUTOSAVE_INTERVAL_MS): () => void {
 }
 
 export function stopAutoSave(): void {
+  if (saveDebounceTimer !== null) {
+    clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = null;
+  }
   if (autoSaveTimer !== null) {
     clearInterval(autoSaveTimer);
     autoSaveTimer = null;
