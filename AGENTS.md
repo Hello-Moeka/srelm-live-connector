@@ -24,7 +24,6 @@
 | 官方插件 1 | `Srelm锁链整蛊`（`plugins/srelm-chain/`） | `1.1.11` | 独立 `go.mod`，键鼠钩子 + 原生覆盖层 + OBS 浏览器源 |
 | 官方插件 2 | `直播间大富翁`（`plugins/srelm-monopoly/`） | `1.0.5` | 双窗口大富翁 + 头像代理 + OBS 透明源 + 端口顺延持久化 |
 | 官方插件 3 | `捡叶子模拟器`（`plugins/srelm-leaf/`） | `1.0.6` | Go 后端 + Vue/PixiJS 前端 + SSE 补发 + 合批渲染 + 端口顺延持久化 |
-| 官方插件 4 | `鼠标写字帖`（`plugins/srelm-copybook/`） | `1.0.0` | Go + Wails 独立原生写字窗 + 离线严格笔顺/轮廓描红 + OBS 横竖屏 WS 同步 |
 
 ---
 
@@ -55,7 +54,7 @@ scripts/                test-all.ps1、build-app.ps1、build-all.ps1、package-r
 | 从零开发或改造插件（人类开发者） | [插件开发总览](./docs/PLUGINS.md) → [插件开发指南](./docs/PLUGIN-DEVELOPMENT-GUIDE.md) → [插件验收清单](./docs/PLUGIN-ACCEPTANCE-CHECKLIST.md) |
 | 修改底座能力、连接、进程托管或更新器 | [底座架构与独立更新规范](./docs/BASE-ARCHITECTURE.md) → [B 站事件映射与数据契约](./docs/EVENT-MAPPING.md) |
 | 接入或调试可视化事件规则编辑器 | [可视化事件规则手册](./docs/EVENT-RULES.md) |
-| 参考最小示例或官方插件实现 | [minimal-plugin](./docs/examples/minimal-plugin/README.md)、[Srelm锁链整蛊](./plugins/srelm-chain/README.md)、[直播间大富翁](./plugins/srelm-monopoly/README.md)、[捡叶子模拟器](./plugins/srelm-leaf/README.md)、[鼠标写字帖](./plugins/srelm-copybook/README.md) |
+| 参考最小示例或官方插件实现 | [minimal-plugin](./docs/examples/minimal-plugin/README.md)、[Srelm锁链整蛊](./plugins/srelm-chain/README.md)、[直播间大富翁](./plugins/srelm-monopoly/README.md)、[捡叶子模拟器](./plugins/srelm-leaf/README.md) |
 
 ---
 

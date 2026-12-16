@@ -587,8 +587,6 @@ func (a *App) startPluginNoLock(name string) error {
 		a.restartCounts[name]++
 	}
 	a.runnings[name] = started
-	a.states[name] = map[string]any{}
-	delete(a.licenseStates, name)
 	delete(a.lastError, name)
 	a.mu.Unlock()
 	a.appendLog("插件 " + name + " 已启动")
@@ -607,6 +605,11 @@ func (a *App) beginPluginInstance(name string) uint64 {
 		a.pluginInstances = map[string]uint64{}
 	}
 	a.pluginInstances[name] = a.pluginInstanceSeq
+	if a.states == nil {
+		a.states = map[string]map[string]any{}
+	}
+	a.states[name] = map[string]any{}
+	delete(a.licenseStates, name)
 	return a.pluginInstanceSeq
 }
 

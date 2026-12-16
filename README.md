@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  面向 B 站直播互动玩法的 Windows 桌面连接底座（<code>SrelmB站玩法连接器 v1.2.14</code>）。<br />
+  面向 B 站直播互动玩法的 Windows 桌面连接底座（<code>SrelmB站玩法连接器 v1.3.0</code>）。<br />
   统一处理扫码登录、WSS 弹幕解包、事件归一化与独立插件托管，把直播互动变成可编排、可热更新的插件能力。
 </p>
 
@@ -91,7 +91,6 @@
 | `Srelm锁链整蛊` | `Srelm锁链整蛊` | `v1.1.11` | `danmu` / `gift` / `guard` / `superchat` / `interact` | 直播事件换算为锁链计数，支持全屏覆盖、窗口跟随与 OBS 浏览器源，接入 `eventRules` 与 9 步引导 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-chain/README.md) |
 | `直播间大富翁` | `srelm-monopoly` | `v1.0.5` | `gift` / `danmu` | 双窗口大富翁棋盘玩法（最高 60 格），支持 5 套造型、6 套配色、头像代理、乐观锁双文件存档与端口顺延回写 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-monopoly/README.md) |
 | `捡叶子模拟器` | `捡叶子模拟器` | `v1.0.6` | `gift` / `guard` / `superchat` | Vue 3 + PixiJS v8 互动挂机游戏，含 25 节点技能树、特殊叶合批渲染、SSE `Last-Event-ID` 补发与端口顺延回写 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-leaf/README.md) |
-| `鼠标写字帖` | `srelm-copybook` | `v1.0.0` | `gift` / `danmu` / `guard` / `superchat` / `interact` | 礼后弹幕定向采集，Wails 独立原生写字窗 + 离线严格笔顺描红 + OBS 横竖屏实时同步 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-copybook/README.md) |
 
 ---
 
@@ -103,9 +102,9 @@
 
 | 发布产物 | 适合场景 | 包含内容 |
 | --- | --- | --- |
-| `Setup` | Windows 一键安装与覆盖升级 | 安装向导，可选预装 `Srelm锁链整蛊 v1.1.11`、`直播间大富翁 v1.0.5`、`捡叶子模拟器 v1.0.6`、`鼠标写字帖 v1.0.0` |
-| `bundle` | 绿色便携、开箱即用 | 底座 `v1.2.14` + 上述 4 个官方插件全部预装启用 |
-| `base` | 仅用底座或开发第三方插件 | 底座 `v1.2.14` 核心程序，不含预装插件 |
+| `Setup` | Windows 一键安装与覆盖升级 | 安装向导，可选预装 `Srelm锁链整蛊 v1.1.11`、`直播间大富翁 v1.0.5`、`捡叶子模拟器 v1.0.6` |
+| `bundle` | 绿色便携、开箱即用 | 底座 `v1.3.0` + 上述 3 个官方插件全部预装启用 |
+| `base` | 仅用底座或开发第三方插件 | 底座 `v1.3.0` 核心程序，不含预装插件 |
 | `plugin` | 已有底座单独安装或更新 | 各官方插件的独立 ZIP 包 |
 
 > 压缩包解压后请保留完整目录。程序默认以**便携模式**运行：配置、DPAPI 加密登录会话与插件数据均保存在主程序所在目录（`plugin-data/<插件名>/`）。运行日志当前仅保留在本次进程内存中，退出程序后不自动落盘。
@@ -115,7 +114,7 @@
 - **运行环境**：Windows 10 / 11 x64 · Microsoft Edge WebView2 Runtime · 主程序所在目录对当前用户可写
 
 ```text
-1. 解压发布 ZIP（或运行 SrelmB站玩法连接器-Setup-v1.2.14.exe 安装）
+1. 解压发布 ZIP（或运行 SrelmB站玩法连接器-Setup-v1.3.0.exe 安装）
 2. 启动 SrelmB站玩法连接器.exe
 3. 在「直播连接」页使用手机 B 站客户端扫码登录
 4. 输入直播间号并点击连接
@@ -134,7 +133,7 @@
 | --- | --- |
 | **桌面底座 (`cmd/gui-wails`)** | Go `1.26.5` · Wails `v2.10.1` · React `18.2.0` · TypeScript `4.6.4` · Vite `3.0.7` · Vitest `0.34.6` |
 | **网络与 Windows 集成 (`internal/`)** | `gorilla/websocket` · `andybalholm/brotli` · `skip2/go-qrcode` · `golang.org/x/sys`（Job Object / DPAPI / 重解析点防护） |
-| **官方插件生态 (`plugins/`)** | `Srelm锁链整蛊`（纯 Go + Win32）· `直播间大富翁`（Go `1.24` + React `19`）· `捡叶子模拟器`（Go `1.26` + Vue `3.5` + PixiJS `8.9`）· `鼠标写字帖`（Go `1.26` + Wails `v2.10.1` + React `19`） |
+| **官方插件生态 (`plugins/`)** | `Srelm锁链整蛊`（纯 Go + Win32）· `直播间大富翁`（Go `1.24` + React `19`）· `捡叶子模拟器`（Go `1.26` + Vue `3.5` + PixiJS `8.9`） |
 
 <details>
 <summary><strong>查看协议与运行时硬性数值上限表（核实自源码）</strong></summary>
@@ -169,7 +168,7 @@
 - **Layer 3 · 插件开发层**：
   - [插件开发总览](./docs/PLUGINS.md) · [插件开发规范](./docs/PLUGIN-DEVELOPMENT-SPEC.md) · [插件开发指南](./docs/PLUGIN-DEVELOPMENT-GUIDE.md) · [插件验收清单](./docs/PLUGIN-ACCEPTANCE-CHECKLIST.md) · [最小可运行示例](./docs/examples/minimal-plugin/README.md)
 - **Layer 4 · 独立插件文档**：
-  - [Srelm锁链整蛊](./plugins/srelm-chain/README.md) · [直播间大富翁](./plugins/srelm-monopoly/README.md) · [捡叶子模拟器](./plugins/srelm-leaf/README.md) · [鼠标写字帖](./plugins/srelm-copybook/README.md)
+  - [Srelm锁链整蛊](./plugins/srelm-chain/README.md) · [直播间大富翁](./plugins/srelm-monopoly/README.md) · [捡叶子模拟器](./plugins/srelm-leaf/README.md)
 
 ---
 
@@ -182,11 +181,11 @@
 powershell -ExecutionPolicy Bypass -File .\scripts\test-all.ps1
 
 # 2. 一键构建底座、三个统一打包插件并生成发布 ZIP 与 Setup 安装程序
-powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1 -Version 1.2.14 -Package
+powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1 -Version 1.3.0 -Package
 ```
 
 <details>
-<summary><strong>查看分模块检查、独立插件构建（含鼠标写字帖）与 dist 产物清单</strong></summary>
+<summary><strong>查看分模块检查、独立插件构建与 dist 产物清单</strong></summary>
 
 ```powershell
 # 底座 Go 静态检查与竞态测试
@@ -194,31 +193,28 @@ go vet ./...
 go test -race -count=1 ./internal/... ./cmd/base ./cmd/gui-wails
 
 # 单独构建底座桌面端（需先在 cmd/gui-wails/frontend 执行 npm ci && npm run build）
-powershell -ExecutionPolicy Bypass -File .\scripts\build-app.ps1 -Version 1.2.14
+powershell -ExecutionPolicy Bypass -File .\scripts\build-app.ps1 -Version 1.3.0
 
 # 单独构建各官方插件
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-chain\scripts\build.ps1
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-monopoly\scripts\build-plugin.ps1
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-leaf\scripts\build.ps1
-powershell -ExecutionPolicy Bypass -File .\plugins\srelm-copybook\scripts\build-plugin.ps1
 
 # 单独执行统一发布打包（生成 base / bundle / 三个已合入插件 ZIP / Setup / SHA256SUMS.txt）
-powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version 1.2.14
+powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version 1.3.0
 ```
 
 `package-release.ps1` 会校验版本号、`README.md` 与 `docs/BASE-ARCHITECTURE.md` 存在性及敏感运行数据隔离，在 `dist/` 生成：
 
 ```text
-dist/srelm-live-connector-v1.2.14-base.zip
-dist/srelm-live-connector-v1.2.14-bundle.zip
+dist/srelm-live-connector-v1.3.0-base.zip
+dist/srelm-live-connector-v1.3.0-bundle.zip
 dist/srelm-chain-prank-v1.1.11-plugin.zip
 dist/srelm-monopoly-v1.0.5-plugin.zip
 dist/srelm-leaf-simulator-v1.0.6-plugin.zip
-dist/SrelmB站玩法连接器-Setup-v1.2.14.exe
+dist/SrelmB站玩法连接器-Setup-v1.3.0.exe
 dist/SHA256SUMS.txt
 ```
-
-`鼠标写字帖` 独立构建产物输出至 `plugins/srelm-copybook/dist/srelm-copybook-v1.0.0-plugin.zip`。
 
 </details>
 

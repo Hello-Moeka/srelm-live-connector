@@ -69,4 +69,3 @@
 | `Srelm锁链整蛊` | `Srelm锁链整蛊` | `v1.1.11` | 已纳入全量构建与发布包 | 原生覆盖层 + 键鼠钩子、`x-keyCapture`、`x-showWhen`、`x-optionsCommand`、`eventRules`、`onboarding.json`、原子状态防抖落盘与 `defer flush` | [README](../plugins/srelm-chain/README.md) |
 | `直播间大富翁` | `srelm-monopoly` | `v1.0.5` | 已纳入全量构建与发布包 | 本地 HTTP/SSE 双窗口 UI、本机头像代理、双文件配置/会话拆分与乐观锁、端口顺延自动回写 `config.json`、`onboarding.json` | [README](../plugins/srelm-monopoly/README.md) |
 | `捡叶子模拟器` | `捡叶子模拟器` | `v1.0.6` | 已纳入全量构建与发布包 | Go + Vue + PixiJS 嵌入打包、SSE `Last-Event-ID` 5 分钟断线补发、200ms 节流、端口顺延回写、`onboarding.json` | [README](../plugins/srelm-leaf/README.md) |
-| `鼠标写字帖` | `srelm-copybook` | `v1.0.0` | 已纳入全量构建与发布包 | Go + Wails 独立原生写字窗 + 本地 WS OBS 横竖屏同步、礼后弹幕定向采集、双向 `eventRules`、离线汉字笔顺资源嵌入、`onboarding.json` | [README](../plugins/srelm-copybook/README.md) |

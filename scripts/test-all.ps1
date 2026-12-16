@@ -138,45 +138,4 @@ if (-not $SkipFrontend) {
     }
 }
 
-$copybookWebDir = Join-Path $root "plugins\srelm-copybook\web"
-$copybookGoDir = Join-Path $root "plugins\srelm-copybook\plugin"
-$copybookStrokeCounts = Join-Path $copybookGoDir "strokedata\stroke-counts.json"
-$copybookStrokeZip = Join-Path $copybookGoDir "strokedata\strokes.zip"
-if (-not (Test-Path -LiteralPath $copybookStrokeCounts -PathType Leaf) -or
-    -not (Test-Path -LiteralPath $copybookStrokeZip -PathType Leaf)) {
-    Invoke-Step -Name "鼠标写字帖生成离线笔顺资源 (build-strokes)" -WorkDir $copybookWebDir -Action {
-        npm run build-strokes
-    }
-}
-
-$copybookEmbedDir = Join-Path $copybookGoDir "webdist"
-$createdCopybookPlaceholder = $false
-if (-not (Test-Path -LiteralPath $copybookEmbedDir)) {
-    New-Item -ItemType Directory -Path $copybookEmbedDir -Force | Out-Null
-    [System.IO.File]::WriteAllText((Join-Path $copybookEmbedDir "index.html"), "<!doctype html><html><body></body></html>`n", (New-Object System.Text.UTF8Encoding($false)))
-    $createdCopybookPlaceholder = $true
-}
-try {
-    Invoke-Step -Name "鼠标写字帖 Go 测试 (go test)" -WorkDir $copybookGoDir -Action {
-        go test -count=1 ./...
-    }
-    Invoke-Step -Name "鼠标写字帖 Go 静态检查 (go vet)" -WorkDir $copybookGoDir -Action {
-        go vet ./...
-    }
-    Invoke-Step -Name "鼠标写字帖桌面端静态检查 (go vet -tags desktop)" -WorkDir $copybookGoDir -Action {
-        go vet -tags desktop ./...
-    }
-}
-finally {
-    if ($createdCopybookPlaceholder -and (Test-Path -LiteralPath $copybookEmbedDir)) {
-        Remove-Item -LiteralPath $copybookEmbedDir -Recurse -Force -ErrorAction SilentlyContinue
-    }
-}
-
-if (-not $SkipFrontend) {
-    Invoke-Step -Name "鼠标写字帖前端类型检查 (typecheck)" -WorkDir $copybookWebDir -Action {
-        npm run typecheck
-    }
-}
-
 Write-Output "ALL WORKSPACE CHECKS PASSED"

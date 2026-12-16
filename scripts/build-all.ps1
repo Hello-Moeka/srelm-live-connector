@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = "1.2.14",
+    [string]$Version = "1.3.0",
     [switch]$InstallDeps,
     [switch]$Package,
     [switch]$SkipInstaller
@@ -69,14 +69,6 @@ Write-Host "==> 构建插件：捡叶子模拟器 (srelm-leaf)"
 & (Join-Path $root "plugins\srelm-leaf\scripts\build.ps1")
 if ($LASTEXITCODE -ne 0) {
     throw "srelm-leaf 构建失败，退出码：$LASTEXITCODE"
-}
-
-$copybookWeb = Join-Path $root "plugins\srelm-copybook\web"
-Ensure-NodeDeps -WebDir $copybookWeb
-Write-Host "==> 构建插件：鼠标写字帖 (srelm-copybook)"
-& (Join-Path $root "plugins\srelm-copybook\scripts\build-plugin.ps1")
-if ($LASTEXITCODE -ne 0) {
-    throw "srelm-copybook 构建失败，退出码：$LASTEXITCODE"
 }
 
 if ($Package) {

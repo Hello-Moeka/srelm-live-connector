@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = "1.2.14",
+    [string]$Version = "1.3.0",
     [switch]$OnlyBase,
     [string]$OnlyPlugin = "",
     [string]$MinBaseVersion = "",
@@ -124,10 +124,6 @@ if ($includePlugins) {
         "monopoly"           = "srelm-monopoly"
         "直播间大富翁"        = "srelm-monopoly"
         "大富翁"             = "srelm-monopoly"
-        "srelm-copybook"     = "srelm-copybook"
-        "copybook"           = "srelm-copybook"
-        "鼠标写字帖"          = "srelm-copybook"
-        "写字帖"             = "srelm-copybook"
     }
 
     $grouped = @{}
