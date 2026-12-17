@@ -2,15 +2,18 @@
 
 ## 版本更新与发布确认（强制执行）
 
-每当在本工作区完成底座或任意插件的功能开发、Bug 修复或版本迭代，并已通过 `.\scripts\test-all.ps1` 全量测试后，**必须先停止并主动向用户询问以下两项**（在获得用户明确答复前，严禁擅自执行 `git push` 或远端更新部署）：
+本工作区承载**公开开源底座与官方开源免费插件**。每当完成功能开发、Bug 修复或版本迭代，同步更新版本号与文档并通过 `.\scripts\test-all.ps1` 全量测试后，**必须先停止并主动向用户询问以下两项**（在获得用户明确答复前，严禁擅自执行 `git push` 或远端更新部署）：
 
-1. **是否提交并推送到 GitHub**：
+1. **是否提交并推送到公开 GitHub 仓库**：
    - 目标仓库：`Hello-Moeka/srelm-live-connector`（含代码提交、Tag 或 GitHub Release 产物）。
 2. **是否打包并发布到自建上海阿里云在线更新服务器**：
    - 更新服务地址：`https://update.srelm.cn`（契约见 `e:\OpenCode\上海Aliyun在线更新服务\docs\PROTOCOL.md`）。
    - 全量构建与发布命令：`.\scripts\build-all.ps1 -Version <新版本> -Package` 后运行 `.\scripts\publish-release.ps1 -Version <新版本>`；
    - 单插件增量热更新发布：`.\scripts\publish-release.ps1 -Version <底座版本> -OnlyPlugin <插件名>`；
    - 仅发布底座：`.\scripts\publish-release.ps1 -Version <新版本> -OnlyBase`。
+   - **官网自动同步**：发布至 `https://update.srelm.cn` 后，底座客户端在线更新与官方门户 `https://app.srelm.cn` 会自动读取签名清单（`catalog.json` / `manifest.json`）同步展示最新底座与插件状态，**无需修改或重新部署官网**。
+
+> **跨仓分工提示**：商业闭源插件（如 `srelm-copybook`、`srelm-monopoly`）归属私有商业化平台工作区 `e:\OpenCode\Srelm商业化平台`，遵循「测试与混淆打包 → 询问是否自动注册 `CEK`（或手动登记）→ 询问是否推送私有 GitHub 与发布阿里云」流程。
 
 ---
 
@@ -35,13 +38,13 @@ internal/               底座核心模块（appdirs/config/eventrules/events/fs
 contracts/              Layer 1 机器可读契约（protocol.md 与 *.schema.json，最高优先级）
 docs/                   Layer 2~3 底座架构、事件映射、规则、插件开发与 Agent 手册
 plugins/                Layer 4 各官方独立插件（含独立 go.mod/构建脚本/README.md）及联调示例 _echo-go
-scripts/                test-all.ps1、build-app.ps1、build-all.ps1、package-release.ps1、publish-release.ps1
+scripts/                test-all.ps1、build-app.ps1、build-plugin.ps1、build-all.ps1、package-release.ps1、build-installer.ps1、publish-release.ps1
 ```
 
 **架构红线（严禁违反）**：
 1. **彻底解耦**：插件是独立原生子进程，严禁反向依赖 `lockchain-base/internal/*`；底座 Go 代码、前端组件及构建打包脚本严禁硬编码具体插件 `name` 或掺杂插件专属业务。
 2. **契约优先与单向兼容**：`contracts/` 定义最高优先级接口契约。若修改协议或清单字段，必须同步更新 Schema、文档与契约测试。
-3. **打包必选文件不可删除/改名**：`scripts/package-release.ps1` 硬性校验存在 [README.md](./README.md) 与 [docs/BASE-ARCHITECTURE.md](./docs/BASE-ARCHITECTURE.md)，严禁移动、重命名或删除。
+3. **打包必选文件不可删除/改名**：`scripts/package-release.ps1` 硬性校验存在 [README.md](./README.md)、[docs/BASE-ARCHITECTURE.md](./docs/BASE-ARCHITECTURE.md)、[LICENSE](./LICENSE)、[OFL.txt](./OFL.txt) 与 [assets/readme/hero.svg](./assets/readme/hero.svg)，严禁移动、重命名或删除。
 
 ---
 

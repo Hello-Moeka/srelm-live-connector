@@ -23,6 +23,7 @@
 - **实时直播事件流**：扫码登录、WBI/WSS 连接、断线重连、包去重、头像 `user.face` 提取与按需补全，经每插件独立异步队列分发。
 - **进程与生命周期托管**：`128` 条独立异步写入队列、心跳失联隔离、Windows `CREATE_NO_WINDOW` 静默无黑框启动、Windows Job Object 整棵进程树回收。
 - **自动渲染管理界面**：配置表单（支持 8 个 `x-*` UI 扩展与动态扫描）、快捷操作按钮（含二次确认与整数输入）、实时状态看板、结构化日志面板、安全可编辑文件（`editableFiles`）、可视化事件规则编辑器（`eventRules`）与聚光灯新手引导（`onboarding.json`）。
+- **声明式授权宿主（v1.3.0+）**：支持在 `plugin.json` 可选声明 `license` 元数据，宿主自动渲染通用激活、状态与解绑卡片，透传 `license-status` / `license-activate` / `license-unbind` 命令并对敏感凭据日志脱敏。
 - **包管理与在线更新**：ZIP/文件夹导入、`minBaseVersion` 版本门禁、不断播热更新与卸载清理。
 
 ### 底座提供给插件的数据

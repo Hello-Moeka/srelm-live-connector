@@ -41,7 +41,7 @@
   - `mode`：锁定形态（`fullscreen` / `window` / `browser`）
   - `unlockKey`：减数按键（支持 `x-keyCapture` 一键录制，默认 `Space`，不可与急停键相同）
   - `emergencyKey`：急停按键（支持 `x-keyCapture` 一键录制，默认 `F12`，按下立即隐藏覆盖层并释放键鼠、保留剩余次数）
-  - `overlayPort`：本地浏览器源端口（默认 `17880`，支持 `1024-65535`，端口被占用时自动向上顺延并在状态栏上报最新 `browserSourceUrl`）
+  - `overlayPort`：本地浏览器源端口（默认 `17880`，支持 `1024-65535`，端口被占用时自动向上顺延并在状态快照中上报最新 `browserSourceUrl`，同步至配置页浏览器源复制卡片）
   - `targetTitle`：目标窗口标题（`window` 形态下显示，支持点击「扫描」下发 `scan-windows` 获取当前窗口列表）
 - **快捷操作**：
   - **10 秒后继续本轮（`resume`）**：启动 10 秒倒计时（期间继续隐藏并放行输入），倒计时结束后恢复剩余次数与锁定；

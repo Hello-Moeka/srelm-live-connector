@@ -108,7 +108,7 @@
 **底座 → 插件**：
 
 ```json
-{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.3.0","protocol":1}}
+{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.3.1","protocol":1}}
 {"v":1,"type":"ping","id":"ping-42"}
 {"v":1,"type":"command","id":"reset","payload":{"cmd":"reset"}}
 {"v":1,"type":"command","id":"action:my-plugin:set-num:1734320000:1","payload":{"cmd":"set-num","value":12}}
@@ -128,6 +128,18 @@
 {"v":1,"type":"action","id":"options:my-plugin:target:1734320001:2","payload":{"options":{"target":["A","B"]}}}
 {"v":1,"type":"action","id":"event-rules:my-plugin:1734320002:3","payload":{"eventRules":{"ok":true}}}
 {"v":1,"type":"action","id":"event-rules:my-plugin:1734320003:4","payload":{"result":{"matched":true,"conditions":[],"valueBefore":0,"valueAfter":10,"delta":10,"multiplier":1}}}
+```
+
+若插件在 `plugin.json` 中声明 `license.required: true`，还需按请求 `id` 响应声明式授权命令（普通免费插件无需处理；完整字段约定见 [contracts/protocol.md#14-控制命令command](../contracts/protocol.md#14-控制命令command)）：
+
+```json
+// 底座 -> 插件
+{"v":1,"type":"command","id":"license:my-plugin:status:1","payload":{"cmd":"license-status"}}
+{"v":1,"type":"command","id":"license:my-plugin:activate:2","payload":{"cmd":"license-activate","key":"<license-key>"}}
+{"v":1,"type":"command","id":"license:my-plugin:unbind:3","payload":{"cmd":"license-unbind"}}
+
+// 插件 -> 底座（复用请求 id，严禁返回明文卡密）
+{"v":1,"type":"action","id":"license:my-plugin:status:1","payload":{"license":{"state":"active","maskedKey":"XXXX-****-****-ABCD","message":"授权有效"}}}
 ```
 
 ### 1.5 六类 `event` 完整样本
@@ -217,8 +229,9 @@ go run .\cmd\base -dir $work -sim
 
 ### 阶段 6：工作区回归与发布规范检查
 
-- 若插件属于本仓库，更新对应构建/测试/打包脚本后执行 `.\scripts\test-all.ps1` 并确保全绿；
-- 按 [AGENTS.md](../AGENTS.md) 强制规则向用户报告验收结果，**禁止擅自 `git push` 或远端发布**。
+- 若插件属于本开源仓库，更新对应构建/测试/打包脚本后执行 `.\scripts\test-all.ps1` 并确保全绿；
+- 按 [AGENTS.md](../AGENTS.md) 强制规则停止并向用户报告验收结果，**主动询问**是否提交推送至公开 GitHub（`Hello-Moeka/srelm-live-connector`）以及是否打包发布至上海阿里云（`https://update.srelm.cn`，发布后官网 `https://app.srelm.cn` 自动同步），**禁止擅自 `git push` 或远端发布**。
+- 若开发的是商业闭源插件，请转至私有工作区 `e:\OpenCode\Srelm商业化平台`，遵循「测试与混淆打包 → 询问是否自动注册 `CEK`（或手动登记）→ 询问推送私有 GitHub 与发布阿里云」流程。
 
 ---
 

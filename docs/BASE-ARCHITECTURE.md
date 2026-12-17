@@ -72,6 +72,7 @@
   - **生产环境防劫持（`!dev`）**：`internal/updater/keys_prod.go` 在正式生产构建中屏蔽 `SRELM_UPDATE_BASE_URL`、`SRELM_UPDATE_KEY_ID`、`SRELM_UPDATE_PUBKEY_B64` 环境变量覆盖，仅信任内置源与公钥（调试覆盖需显式传入 `-tags dev`）。
   - **底座原地热重启**：下载校验并暂存后记录运行中插件，停止服务并以 `.exe.old` 替换与 `--wait-pid` 绕过单实例互斥完成秒级重启，新实例启动后自动恢复原运行中插件。
   - **插件不断播热更新 & 在线安装**：在保持 B 站 WSS 连接与其他插件正常运行的前提下，后台预检验并原子交换插件目录后按原运行状态拉起；`base` 版用户也可在界面在线直接安装官方插件。
+  - **官网自动同步机制**：官方门户（`https://app.srelm.cn`）直接通过 `/api/update/v1/catalog.json` 与 `/api/update/v1/apps/srelm/manifest.json` 实时拉取签名清单（Nginx 静态直出 `max-age=60`，前端 `cache: 'no-store'`）；后续发版只需发布至 `https://update.srelm.cn`，官网与底座客户端即自动同步最新底座及插件状态，无需改动或重新部署官网。
 - **桌面端运行保障**：按程序目录隔离的 Windows 单实例互斥、系统托盘常驻、关闭前确认弹窗、最近真实业务事件流水列表及内置 5 类业务事件模拟触发器（`SendSimulator`）。
 
 ---
@@ -127,7 +128,7 @@
 | `internal/eventrules/` | 可视化规则数据模型、合法性校验、冲突预警与防溢出求值器 |
 | `internal/fsutil/` | 原子写文件与 Windows 重解析点/联接点检测 |
 | `internal/updater/` | Ed25519 验签更新客户端、PoW 求解、偏好设置与原地热替换 |
-| `scripts/` | `test-all.ps1`、`build-app.ps1`、`build-all.ps1`、`package-release.ps1`、`build-installer.ps1`、`publish-release.ps1` |
+| `scripts/` | `test-all.ps1`、`build-app.ps1`、`build-plugin.ps1`、`build-all.ps1`、`package-release.ps1`、`build-installer.ps1`、`publish-release.ps1` |
 
 ### 四层标准化文档体系
 
@@ -137,3 +138,17 @@
 | Layer 2 · 底座层 | 底座能力、架构规范、事件映射与规则引擎 | [README.md](../README.md)、本文档、[EVENT-MAPPING.md](./EVENT-MAPPING.md)、[EVENT-RULES.md](./EVENT-RULES.md) |
 | Layer 3 · 插件开发层 | 人类开发者指南、Agent 手册、硬规范、验收清单与示例 | [PLUGINS.md](./PLUGINS.md)、[PLUGIN-DEVELOPMENT-SPEC.md](./PLUGIN-DEVELOPMENT-SPEC.md)、[PLUGIN-DEVELOPMENT-GUIDE.md](./PLUGIN-DEVELOPMENT-GUIDE.md)、[PLUGIN-AGENT-PLAYBOOK.md](./PLUGIN-AGENT-PLAYBOOK.md)、[PLUGIN-ACCEPTANCE-CHECKLIST.md](./PLUGIN-ACCEPTANCE-CHECKLIST.md)、[minimal-plugin](./examples/minimal-plugin/README.md) |
 | Layer 4 · 独立插件层 | 各官方插件的独立设计、构建与运行说明 | [把你电脑锁起来](../plugins/srelm-chain/README.md)、[我爱捡叶子](../plugins/srelm-leaf/README.md) |
+
+---
+
+## 6. 开源版本发布与更新工作流
+
+公开底座与官方开源免费插件遵循以下标准发布链路（每步完成后按 [AGENTS.md](../AGENTS.md) 确认门禁执行）：
+
+1. **开发与基线同步**：完成底座或开源插件功能修改后，同步更新对应版本号、`CHANGELOG.md` 与文档基线。
+2. **全量自动化验证**：在仓库根目录运行 `powershell -ExecutionPolicy Bypass -File .\scripts\test-all.ps1`，确认 Go、前端与全部官方插件检查全绿通过。
+3. **本地构建与发布打包**：运行 `powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1 -Version <x.y.z> -Package` 生成 `base`、`bundle`、各官方开源插件 ZIP、`Setup` 安装程序及 `SHA256SUMS.txt`。
+4. **停止并向用户确认两项远端发布**：
+   - **公开 GitHub**：经确认后提交并推送至 `Hello-Moeka/srelm-live-connector`（及对应 Release 产物）。
+   - **上海阿里云更新服务**：经确认后运行 `.\scripts\publish-release.ps1`（全量、`-OnlyBase` 或 `-OnlyPlugin <插件名>`）签名并部署至 `https://update.srelm.cn`。
+5. **自动同步生效**：阿里云清单更新后，官网 `https://app.srelm.cn` 与已安装桌面底座的在线更新面板将在缓存窗口（`max-age=60`）后自动同步最新版本号与下载产物，无需额外改动官网。
