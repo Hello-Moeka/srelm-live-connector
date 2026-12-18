@@ -21,8 +21,8 @@
 
 | 组件 | 标识 / 目录 | 当前版本 | 核心协议与运行环境 |
 | --- | --- | --- | --- |
-| 桌面底座 | `SrelmB站玩法连接器`（`cmd/gui-wails/`） | `1.3.1` | Windows 10/11 x64，Go `1.26.5`，Wails `v2.10.1` + WebView2 |
-| CLI 底座 | `cmd/base/` | `1.3.1` | 本地协议演练（`-sim`）与离线导入（`import`） |
+| 桌面底座 | `SrelmB站玩法连接器`（`cmd/gui-wails/`） | `1.3.2` | Windows 10/11 x64，Go `1.26.5`，Wails `v2.10.1` + WebView2 |
+| CLI 底座 | `cmd/base/` | `1.3.2` | 本地协议演练（`-sim`）与离线导入（`import`） |
 | 传输与契约 | `contracts/` | `protocol=1` / `pluginApiVersion=1` / `eventSchemaVersion=1` | `eventRules.schemaVersion=1`，`onboarding.version=1` |
 | 官方插件 1 | `把你电脑锁起来`（`plugins/srelm-chain/`） | `1.1.12` | 独立 `go.mod`，键鼠钩子 + 原生覆盖层 + OBS 浏览器源 |
 | 官方插件 2 | `我爱捡叶子`（`plugins/srelm-leaf/`） | `1.0.7` | Go 后端 + Vue/PixiJS 前端 + SSE 补发 + 合批渲染 + 端口顺延持久化 |
@@ -56,6 +56,7 @@ scripts/                test-all.ps1、build-app.ps1、build-plugin.ps1、build-
 | 从零开发或改造插件（人类开发者） | [插件开发总览](./docs/PLUGINS.md) → [插件开发指南](./docs/PLUGIN-DEVELOPMENT-GUIDE.md) → [插件验收清单](./docs/PLUGIN-ACCEPTANCE-CHECKLIST.md) |
 | 修改底座能力、连接、进程托管或更新器 | [底座架构与独立更新规范](./docs/BASE-ARCHITECTURE.md) → [B 站事件映射与数据契约](./docs/EVENT-MAPPING.md) |
 | 接入或调试可视化事件规则编辑器 | [可视化事件规则手册](./docs/EVENT-RULES.md) |
+| 底座与插件测试（静态 + 网页/桌面实机） | [底座与插件测试规范](./docs/TESTING-SOP.md) |
 | 参考最小示例或官方插件实现 | [minimal-plugin](./docs/examples/minimal-plugin/README.md)、[把你电脑锁起来](./plugins/srelm-chain/README.md)、[我爱捡叶子](./plugins/srelm-leaf/README.md) |
 
 ---
@@ -88,6 +89,6 @@ go test -race -count=1 ./internal/... ./cmd/base ./cmd/gui-wails
 # 3. 使用 CLI 底座进行插件模拟事件联调（会创建并注入 SRELM_PLUGIN_DATA_DIR）
 go run .\cmd\base -dir <临时测试根目录> -sim
 
-# 4. 全量构建并打包发布产物与安装程序（当前底座版本 1.3.1）
-powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1 -Version 1.3.1 -Package
+# 4. 全量构建并打包发布产物与安装程序（当前底座版本 1.3.2）
+powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1 -Version 1.3.2 -Package
 ```

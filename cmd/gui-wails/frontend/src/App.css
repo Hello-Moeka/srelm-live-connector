@@ -1747,6 +1747,7 @@ tr:focus-visible {
 .status-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: -1px 0 0 -1px;
 }
 
 .status-item {
@@ -1756,10 +1757,43 @@ tr:focus-visible {
   justify-content: center;
   gap: 9px;
   padding: 14px 18px;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
 }
 
-.status-item + .status-item {
-  border-left: 1px solid var(--line);
+.status-item-url {
+  grid-column: 1 / -1;
+  min-height: 76px;
+  background: #f8fbfa;
+}
+
+.status-url-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.status-url-row code {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  padding: 8px 10px;
+  border: 1px solid #d7e4e2;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #24404a;
+  font-family: "Cascadia Mono", "Consolas", monospace;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: all;
+}
+
+.status-url-copy {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 0 11px;
 }
 
 .status-item span {
@@ -2586,15 +2620,6 @@ tr:focus-visible {
   .connection-footer {
     align-items: flex-start;
     flex-direction: column;
-  }
-
-  .status-item:nth-child(3) {
-    border-left: 0;
-    border-top: 1px solid var(--line);
-  }
-
-  .status-item:nth-child(4) {
-    border-top: 1px solid var(--line);
   }
 }
 

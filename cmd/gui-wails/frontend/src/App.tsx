@@ -2964,12 +2964,43 @@ function PluginDetailPage({
               </span>
             </div>
             <div className="status-grid">
-              {detail.plugin.statusFields.map((field) => (
-                <div className="status-item" key={field.key}>
-                  <span>{field.label}</span>
-                  <strong>{formatStatus(detail.plugin.state[field.key], field)}</strong>
-                </div>
-              ))}
+              {detail.plugin.statusFields.map((field) => {
+                const formatted = formatStatus(detail.plugin.state[field.key], field)
+                const urlValue = sanitizeBrowserSourceUrl(formatted)
+                if (urlValue) {
+                  return (
+                    <div className="status-item status-item-url" key={field.key}>
+                      <span>{field.label}</span>
+                      <div className="status-url-row">
+                        <code title={urlValue}>{urlValue}</code>
+                        <button
+                          className="button secondary status-url-copy"
+                          onClick={() => {
+                            ClipboardSetText(urlValue)
+                              .then((copied) =>
+                                onNotice(
+                                  copied ? `${field.label}已复制` : `复制${field.label}失败`,
+                                  copied ? 'success' : 'error',
+                                ),
+                              )
+                              .catch((error) => onNotice(formatError(error), 'error'))
+                          }}
+                          type="button"
+                        >
+                          <Clipboard size={14} />
+                          复制链接
+                        </button>
+                      </div>
+                    </div>
+                  )
+                }
+                return (
+                  <div className="status-item" key={field.key}>
+                    <span>{field.label}</span>
+                    <strong>{formatted}</strong>
+                  </div>
+                )
+              })}
               {detail.plugin.statusFields.length === 0 && (
                 <div className="empty-inline">插件未提供状态信息</div>
               )}
