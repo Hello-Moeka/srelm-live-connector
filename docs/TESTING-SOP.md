@@ -60,8 +60,9 @@
 1. **端口监听与冲突顺延**：
    - 使用 `Get-NetTCPConnection -State Listen` 确认插件仅绑定 `127.0.0.1:<port>`，不暴露 `0.0.0.0`；
    - 预先占用默认端口后重启插件，核实自动顺延端口、原子回写 `SRELM_PLUGIN_DATA_DIR/config.json`，并同步更新底座显示的 `browserSourceUrl`。
-2. **鉴权与响应头规范（含会话隔离插件）**：
-   - 对声明本地访问控制的网页端接口，验证未授权请求按预期拦截、接口与动态资源响应携带 `Cache-Control: no-store`；
+2. **鉴权与响应头规范（含持久化固定 Token 校验）**：
+   - 验证未带或携带错误 Token 请求本地页面、静态资源、状态 API 与 SSE/WS 时统一返回 `401`，非法 `Host` / 跨站请求返回 `403`，动态资源响应携带 `Cache-Control: no-store`；
+   - 验证携带持久化固定 `?token=` 访问返回 `200 OK` 并写入 30 天 HttpOnly Cookie，同一 `SRELM_PLUGIN_DATA_DIR` 重启插件后 URL Token 与 `browserSourceUrl` 保持完全一致；
    - 若插件提供会话保活接口，验证刷新或保活后 WS/SSE 连接不中断且状态无偏移。
 3. **多布局与分辨率渲染检查**：
    - 按插件声明的推荐分辨率逐一打开页面（横屏、竖屏、紧凑模式等），目视核查无遮挡、无裁切、无白屏；

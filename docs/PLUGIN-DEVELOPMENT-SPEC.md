@@ -186,12 +186,18 @@
 | `x-copyUrlTemplate` | string | 使用配置值替换 `{fieldName}`（URL 编码）生成可复制卡片；若状态上报了 `browserSourceUrl`，运行时优先显示状态值 |
 | `x-copyTitle` | string | 配合 `x-copyUrlTemplate` 自定义链接卡片标题（缺省显示 `"浏览器源"`） |
 
-### 7.3 本地 HTTP 端口顺延持久化规范（Web / OBS 插件）
+### 7.3 本地 HTTP 端口顺延与 OBS 浏览器源鉴权规范（Web / OBS 插件）
 
-若插件基于配置的端口（如 `browserPort` / `overlayPort`）启动本地 HTTP 服务且发生端口冲突并自动顺延至新可用端口：
-1. 必须仅监听回环地址 `127.0.0.1:<port>`（避免暴露到局域网/公网）；
-2. **必须**将实际监听端口原子回写持久化到 `<SRELM_PLUGIN_DATA_DIR>/config.json` 对应字段（保留其余字段不变），避免底座界面模板与下次重启端口不一致；
-3. **必须**通过 `action` 状态上报实际可访问地址（如 `browserSourceUrl` / `controlUrl`）。
+若插件基于配置的端口（如 `browserPort` / `overlayPort`）启动本地 HTTP 服务：
+1. **回环隔离与端口顺延持久化**：
+   - 必须仅监听回环地址 `127.0.0.1:<port>`，并校验 `Host`/`Origin` 为回环地址且拦截 `Sec-Fetch-Site: cross-site`（返回 `403`）；
+   - 发生端口冲突自动顺延至新可用端口后，**必须**将实际监听端口原子回写持久化到 `<SRELM_PLUGIN_DATA_DIR>/config.json` 对应字段（保留其余字段不变），避免底座界面模板与下次重启端口不一致；
+   - **必须**通过 `action` 状态上报实际可访问地址（如 `browserSourceUrl` / `controlUrl`）。
+2. **统一持久化固定 URL Token 鉴权**：
+   - 首次启动时使用 `crypto/rand` 生成至少 128-bit 高熵随机 URL-safe Token，原子持久化在插件数据目录（开源插件存 `<SRELM_PLUGIN_DATA_DIR>/config.json` 的 `browserToken`/`overlayToken`，商业插件由 `sdk.HTTPGuard` 默认存 `obs-token.txt`），后续重启保持不变，确保 OBS 浏览器源配置一次长期可用；
+   - 对外上报的 `browserSourceUrl`、`controlUrl`、`copy-obs-url` 及 `x-copyUrlTemplate` 统一携带 `?token=...`；
+   - 读请求（`GET`/`HEAD`、静态资源、SSE/WS）同时支持 `?token=`、`X-Srelm-Token`、`Authorization: Bearer ...` 与 HttpOnly Session Cookie；首次携显式 Token 访问页面时自动下发 30 天 HttpOnly `SameSite=Lax` Cookie 供子资源与流连接复用；未带或携带错误 Token 统一返回 **`401 Unauthorized`**（商业插件在未激活或锁定态优先返回 **`423 Locked`**）；
+   - 修改本地状态/配置的写接口（`POST`/`PUT`/`DELETE`）须校验 `Sec-Fetch-Site`（空或 `same-origin`）并强制显式携带 `X-Srelm-Token` / `Authorization: Bearer ...`（不接受仅凭 Cookie 触发写操作，防本机跨站 CSRF）。
 
 ---
 

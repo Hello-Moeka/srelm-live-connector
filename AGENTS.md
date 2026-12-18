@@ -24,8 +24,8 @@
 | 桌面底座 | `SrelmB站玩法连接器`（`cmd/gui-wails/`） | `1.3.3` | Windows 10/11 x64，Go `1.26.5`，Wails `v2.10.1` + WebView2 |
 | CLI 底座 | `cmd/base/` | `1.3.3` | 本地协议演练（`-sim`）与离线导入（`import`） |
 | 传输与契约 | `contracts/` | `protocol=1` / `pluginApiVersion=1` / `eventSchemaVersion=1` | `eventRules.schemaVersion=1`，`onboarding.version=1` |
-| 官方插件 1 | `把你电脑锁起来`（`plugins/srelm-chain/`） | `1.1.13` | 独立 `go.mod`，键鼠钩子 + 原生覆盖层 + OBS 浏览器源 |
-| 官方插件 2 | `我爱捡叶子`（`plugins/srelm-leaf/`） | `1.0.7` | Go 后端 + Vue/PixiJS 前端 + SSE 补发 + 合批渲染 + 端口顺延持久化 |
+| 官方插件 1 | `把你电脑锁起来`（`plugins/srelm-chain/`） | `1.1.14` | 独立 `go.mod`，键鼠钩子 + 原生覆盖层 + OBS 浏览器源 |
+| 官方插件 2 | `我爱捡叶子`（`plugins/srelm-leaf/`） | `1.0.8` | Go 后端 + Vue/PixiJS 前端 + SSE 补发 + 合批渲染 + 端口顺延持久化 |
 
 ---
 

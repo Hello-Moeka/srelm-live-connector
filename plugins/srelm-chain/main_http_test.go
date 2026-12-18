@@ -34,9 +34,46 @@ func TestOverlayHandlersRejectBadMethodAndToken(t *testing.T) {
 		}
 		rec = httptest.NewRecorder()
 		handler(rec, httptest.NewRequest(http.MethodGet, path+"?token=wrong", nil))
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("%s wrong token status = %d, want 403", path, rec.Code)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s wrong token status = %d, want 401", path, rec.Code)
 		}
+		rec = httptest.NewRecorder()
+		handler(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s missing token status = %d, want 401", path, rec.Code)
+		}
+	}
+}
+
+func TestOverlaySetsLongLivedCookieAndAcceptsHeaderOrCookie(t *testing.T) {
+	useTestToken(t, "test-token-cookie-123456")
+
+	recOverlay := httptest.NewRecorder()
+	overlayHandler(recOverlay, httptest.NewRequest(http.MethodGet, "/overlay?token=test-token-cookie-123456", nil))
+	if recOverlay.Code != http.StatusOK {
+		t.Fatalf("overlay status = %d, want 200", recOverlay.Code)
+	}
+	cookies := recOverlay.Result().Cookies()
+	if len(cookies) == 0 || cookies[0].Name != chainTokenCookieName || cookies[0].MaxAge != chainTokenCookieMaxAge {
+		t.Fatalf("expected 30d %s cookie, got %+v", chainTokenCookieName, cookies)
+	}
+
+	// /state works with session cookie alone
+	reqCookie := httptest.NewRequest(http.MethodGet, "/state", nil)
+	reqCookie.AddCookie(cookies[0])
+	recCookie := httptest.NewRecorder()
+	stateHandler(recCookie, reqCookie)
+	if recCookie.Code != http.StatusOK {
+		t.Fatalf("state with cookie status = %d, want 200", recCookie.Code)
+	}
+
+	// /state works with X-Srelm-Token header
+	reqHdr := httptest.NewRequest(http.MethodGet, "/state", nil)
+	reqHdr.Header.Set("X-Srelm-Token", "test-token-cookie-123456")
+	recHdr := httptest.NewRecorder()
+	stateHandler(recHdr, reqHdr)
+	if recHdr.Code != http.StatusOK {
+		t.Fatalf("state with X-Srelm-Token status = %d, want 200", recHdr.Code)
 	}
 }
 

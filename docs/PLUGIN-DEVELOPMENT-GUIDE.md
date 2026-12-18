@@ -156,9 +156,9 @@ func runLoop(r io.Reader) {
         "default": "17900",
         "pattern": "^[0-9]{1,5}$",
         "x-copyTitle": "OBS 透明画布地址",
-        "x-copyUrlTemplate": "http://127.0.0.1:{browserPort}/?token={apiToken}"
+        "x-copyUrlTemplate": "http://127.0.0.1:{browserPort}/?token={browserToken}"
       },
-      "apiToken": {
+      "browserToken": {
         "type": "string",
         "title": "本地访问密钥",
         "x-order": 50,

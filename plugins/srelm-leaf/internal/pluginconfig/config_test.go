@@ -90,3 +90,37 @@ func TestSaveBrowserPortPreservesFieldsAndGuardsCorrupt(t *testing.T) {
 		t.Fatalf("corrupt config was overwritten: %q", string(afterCorrupt))
 	}
 }
+
+func TestEnsureBrowserTokenPersistenceAndPortFallbackPreservation(t *testing.T) {
+	dir := t.TempDir()
+
+	// 1. First call generates a high-entropy URL-safe token and writes config.json
+	tok1, err := EnsureBrowserToken(dir)
+	if err != nil {
+		t.Fatalf("EnsureBrowserToken first error = %v", err)
+	}
+	if len(tok1) < 16 {
+		t.Fatalf("expected token length >= 16, got %q", tok1)
+	}
+
+	// 2. Subsequent call reuses identical token across restart
+	tok2, err := EnsureBrowserToken(dir)
+	if err != nil {
+		t.Fatalf("EnsureBrowserToken second error = %v", err)
+	}
+	if tok2 != tok1 {
+		t.Fatalf("expected persisted token %q, got %q", tok1, tok2)
+	}
+
+	// 3. Port fallback SaveBrowserPort must preserve browserToken
+	if err := SaveBrowserPort(dir, 17920); err != nil {
+		t.Fatalf("SaveBrowserPort error = %v", err)
+	}
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load after SaveBrowserPort error = %v", err)
+	}
+	if cfg.BrowserPort != 17920 || cfg.BrowserToken != tok1 {
+		t.Fatalf("expected port=17920 and preserved token=%q, got %+v", tok1, cfg)
+	}
+}

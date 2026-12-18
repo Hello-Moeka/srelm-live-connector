@@ -190,13 +190,70 @@ func protocolLog(level, msg string) {
 	})
 }
 
-func authorized(r *http.Request) bool {
+const (
+	chainTokenCookieName   = "srelm_chain_token"
+	chainTokenCookieMaxAge = 30 * 24 * 3600
+)
+
+func authorizeRequest(r *http.Request) (ok bool, explicit bool, tok string) {
 	want := configSnapshot().OverlayToken
-	got := r.URL.Query().Get("token")
-	if want == "" || got == "" {
-		return false
+	if want == "" {
+		return false, false, ""
 	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+	cands := make([]struct {
+		value    string
+		explicit bool
+	}, 0, 4)
+	if v := strings.TrimSpace(r.Header.Get("X-Srelm-Token")); v != "" {
+		cands = append(cands, struct {
+			value    string
+			explicit bool
+		}{value: v, explicit: true})
+	}
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+		if v := strings.TrimSpace(auth[7:]); v != "" {
+			cands = append(cands, struct {
+				value    string
+				explicit bool
+			}{value: v, explicit: true})
+		}
+	}
+	if v := strings.TrimSpace(r.URL.Query().Get("token")); v != "" {
+		cands = append(cands, struct {
+			value    string
+			explicit bool
+		}{value: v, explicit: true})
+	}
+	if c, err := r.Cookie(chainTokenCookieName); err == nil {
+		if v := strings.TrimSpace(c.Value); v != "" {
+			cands = append(cands, struct {
+				value    string
+				explicit bool
+			}{value: v, explicit: false})
+		}
+	}
+	for _, cand := range cands {
+		if len(cand.value) == len(want) && subtle.ConstantTimeCompare([]byte(cand.value), []byte(want)) == 1 {
+			return true, cand.explicit, cand.value
+		}
+	}
+	return false, false, ""
+}
+
+func authorized(r *http.Request) bool {
+	ok, _, _ := authorizeRequest(r)
+	return ok
+}
+
+func setChainTokenCookie(w http.ResponseWriter, tok string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     chainTokenCookieName,
+		Value:    tok,
+		Path:     "/",
+		MaxAge:   chainTokenCookieMaxAge,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
 }
 
 func isLoopbackHost(hostHeader string) bool {
@@ -255,9 +312,14 @@ func overlayHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !authorized(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
+	ok, explicit, tok := authorizeRequest(r)
+	if !ok {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
+	}
+	if explicit && tok != "" {
+		setChainTokenCookie(w, tok)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -298,7 +360,8 @@ func stateHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !authorized(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -317,7 +380,8 @@ func serveStateEvents(w http.ResponseWriter, r *http.Request, hub *liveStateHub)
 		return
 	}
 	if !authorized(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	flusher, ok := w.(http.Flusher)
@@ -1021,7 +1085,7 @@ func main() {
 	_ = emit(ipc.Message{
 		Type:    "ready",
 		ID:      "r1",
-		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.13"}),
+		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.14"}),
 	})
 	go emitStateChanges()
 

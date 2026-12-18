@@ -21,13 +21,22 @@ export interface BackendDropMeta {
   updatedAt: string;
 }
 
+function readInitialUrlToken(): string {
+  if (typeof window === 'undefined' || !window.location) return '';
+  try {
+    return new URLSearchParams(window.location.search).get('token')?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
 const localClientId =
   'leaf-' + Math.random().toString(36).slice(2, 10) + '-' + Date.now().toString(36);
 let backendEnabled = false;
 let hydrating = false;
 let serverRevision = 0;
 let serverSaveRevision = 0;
-let writeToken = '';
+let writeToken = readInitialUrlToken();
 let pendingPatch: Record<string, unknown> = {};
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
 let inflightSync: Promise<void> | null = null;
@@ -73,6 +82,10 @@ function buildWriteHeaders(base?: Record<string, string>): Record<string, string
     headers['X-Srelm-Token'] = writeToken;
   }
   return headers;
+}
+
+function buildAuthHeaders(base?: Record<string, string>): Record<string, string> {
+  return buildWriteHeaders(base);
 }
 
 export function setStateSyncListener(
@@ -300,6 +313,8 @@ export async function fetchBackendState(timeoutMs = 1500): Promise<BackendStateR
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     const res = await fetch('/api/state', {
+      headers: buildAuthHeaders(),
+      credentials: 'same-origin',
       cache: 'no-store',
       signal: controller?.signal,
     });
@@ -330,6 +345,8 @@ export async function listBackendDrops(
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     const res = await fetch('/api/drops', {
+      headers: buildAuthHeaders(),
+      credentials: 'same-origin',
       cache: 'no-store',
       signal: controller?.signal,
     });
@@ -349,7 +366,10 @@ export async function listBackendDrops(
 export async function fetchBackendDropBlob(id: string): Promise<Blob | null> {
   if (!isHttpRuntime()) return null;
   try {
-    const res = await fetch(`/api/drops/${encodeURIComponent(id)}`);
+    const res = await fetch(`/api/drops/${encodeURIComponent(id)}`, {
+      headers: buildAuthHeaders(),
+      credentials: 'same-origin',
+    });
     if (!res.ok) return null;
     return await res.blob();
   } catch {

@@ -2,6 +2,8 @@ package pluginconfig
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -19,11 +22,32 @@ const (
 )
 
 type Config struct {
-	BrowserPort int
+	BrowserPort  int
+	BrowserToken string
 }
 
 func Default() Config {
 	return Config{BrowserPort: DefaultBrowserPort}
+}
+
+func NewRandomBrowserToken() string {
+	var raw [24]byte
+	if _, err := rand.Read(raw[:]); err == nil {
+		return base64.RawURLEncoding.EncodeToString(raw[:])
+	}
+	return fmt.Sprintf("srelm-%d", time.Now().UnixNano())
+}
+
+func isValidBrowserToken(tok string) bool {
+	if len(tok) < 16 {
+		return false
+	}
+	for _, r := range tok {
+		if unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func Load(dir string) (Config, error) {
@@ -43,17 +67,64 @@ func Load(dir string) (Config, error) {
 	if err := json.Unmarshal(raw, &values); err != nil {
 		return cfg, fmt.Errorf("pluginconfig: decode %s: %w", FileName, err)
 	}
-	portRaw, ok := values["browserPort"]
-	if !ok || len(bytes.TrimSpace(portRaw)) == 0 || bytes.Equal(bytes.TrimSpace(portRaw), []byte("null")) {
-		return cfg, nil
+	if portRaw, ok := values["browserPort"]; ok && len(bytes.TrimSpace(portRaw)) > 0 && !bytes.Equal(bytes.TrimSpace(portRaw), []byte("null")) {
+		port, err := decodePort(portRaw)
+		if err != nil {
+			return cfg, err
+		}
+		cfg.BrowserPort = port
 	}
 
-	port, err := decodePort(portRaw)
-	if err != nil {
-		return cfg, err
+	if tokRaw, ok := values["browserToken"]; ok && len(bytes.TrimSpace(tokRaw)) > 0 && !bytes.Equal(bytes.TrimSpace(tokRaw), []byte("null")) {
+		var tok string
+		if err := json.Unmarshal(tokRaw, &tok); err == nil {
+			tok = strings.TrimSpace(tok)
+			if isValidBrowserToken(tok) {
+				cfg.BrowserToken = tok
+			}
+		}
 	}
-	cfg.BrowserPort = port
 	return cfg, nil
+}
+
+// EnsureBrowserToken loads an existing persistent browserToken from config.json,
+// or generates a high-entropy random token and persists it atomically while preserving other fields.
+func EnsureBrowserToken(dir string) (string, error) {
+	if strings.TrimSpace(dir) == "" {
+		return NewRandomBrowserToken(), nil
+	}
+	target := filepath.Join(dir, FileName)
+	values := make(map[string]any)
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return NewRandomBrowserToken(), fmt.Errorf("pluginconfig: read %s: %w", FileName, err)
+		}
+	} else {
+		trimmed := bytes.TrimSpace(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}))
+		if len(trimmed) > 0 {
+			if err := json.Unmarshal(trimmed, &values); err != nil {
+				return NewRandomBrowserToken(), fmt.Errorf("pluginconfig: decode %s before save token: %w", FileName, err)
+			}
+			if values == nil {
+				return NewRandomBrowserToken(), fmt.Errorf("pluginconfig: decode %s before save token: expected object", FileName)
+			}
+		}
+	}
+
+	if rawTok, ok := values["browserToken"].(string); ok {
+		tok := strings.TrimSpace(rawTok)
+		if isValidBrowserToken(tok) {
+			return tok, nil
+		}
+	}
+
+	tok := NewRandomBrowserToken()
+	values["browserToken"] = tok
+	if err := saveConfigValuesAtomic(dir, values); err != nil {
+		return tok, err
+	}
+	return tok, nil
 }
 
 func decodePort(raw json.RawMessage) (int, error) {
@@ -120,6 +191,14 @@ func SaveBrowserPort(dir string, port int) error {
 	}
 
 	values["browserPort"] = strconv.Itoa(validPort)
+	return saveConfigValuesAtomic(dir, values)
+}
+
+func saveConfigValuesAtomic(dir string, values map[string]any) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("pluginconfig: create dir: %w", err)
+	}
+	target := filepath.Join(dir, FileName)
 	encoded, err := json.MarshalIndent(values, "", "  ")
 	if err != nil {
 		return fmt.Errorf("pluginconfig: encode %s: %w", FileName, err)

@@ -39,7 +39,7 @@
         "title": "浏览器源端口",
         "x-order": 10,
         "x-copyTitle": "OBS 浏览器源",
-        "x-copyUrlTemplate": "http://127.0.0.1:{browserPort}/",
+        "x-copyUrlTemplate": "http://127.0.0.1:{browserPort}/?token={browserToken}",
         "default": "17910",
         "pattern": "^[0-9]{1,5}$"
       }

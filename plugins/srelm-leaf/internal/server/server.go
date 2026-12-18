@@ -5,7 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
-	"encoding/hex"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,12 +26,14 @@ import (
 )
 
 const (
-	eventBufferTTL       = 5 * time.Minute
-	eventBufferMax       = 256
-	undeliveredReplayTTL = 2 * time.Minute
-	clientQueueCapacity  = 256
-	maxSSEClients        = 32
-	maxWriteReadDeadline = 15 * time.Second
+	eventBufferTTL        = 5 * time.Minute
+	eventBufferMax        = 256
+	undeliveredReplayTTL  = 2 * time.Minute
+	clientQueueCapacity   = 256
+	maxSSEClients         = 32
+	maxWriteReadDeadline  = 15 * time.Second
+	leafTokenCookieName   = "srelm_leaf_token"
+	leafTokenCookieMaxAge = 30 * 24 * 3600
 )
 
 var gzipWriterPool = sync.Pool{
@@ -85,6 +87,7 @@ type Options struct {
 	Version             string
 	Mode                string
 	WebDir              string
+	AccessToken         string
 	Store               *storage.Store
 	EnableDebugEndpoint bool
 	OnClientsChange     func(clients int)
@@ -126,12 +129,14 @@ func New(opts Options) (*Server, error) {
 		staticFS = sub
 	}
 
-	tokenBytes := make([]byte, 16)
-	var writeToken string
-	if _, err := rand.Read(tokenBytes); err == nil {
-		writeToken = hex.EncodeToString(tokenBytes)
-	} else {
-		writeToken = fmt.Sprintf("%032x", time.Now().UnixNano())
+	writeToken := strings.TrimSpace(opts.AccessToken)
+	if writeToken == "" {
+		tokenBytes := make([]byte, 24)
+		if _, err := rand.Read(tokenBytes); err == nil {
+			writeToken = base64.RawURLEncoding.EncodeToString(tokenBytes)
+		} else {
+			writeToken = fmt.Sprintf("srelm-%d", time.Now().UnixNano())
+		}
 	}
 
 	s := &Server{
@@ -170,6 +175,51 @@ func (s *Server) WriteToken() string {
 	return s.writeToken
 }
 
+func (s *Server) AccessToken() string {
+	return s.writeToken
+}
+
+func (s *Server) validateToken(r *http.Request) (valid bool, explicit bool) {
+	cands := make([]struct {
+		value    string
+		explicit bool
+	}, 0, 4)
+	if v := strings.TrimSpace(r.Header.Get("X-Srelm-Token")); v != "" {
+		cands = append(cands, struct {
+			value    string
+			explicit bool
+		}{value: v, explicit: true})
+	}
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+		if v := strings.TrimSpace(auth[7:]); v != "" {
+			cands = append(cands, struct {
+				value    string
+				explicit bool
+			}{value: v, explicit: true})
+		}
+	}
+	if v := strings.TrimSpace(r.URL.Query().Get("token")); v != "" {
+		cands = append(cands, struct {
+			value    string
+			explicit bool
+		}{value: v, explicit: true})
+	}
+	if c, err := r.Cookie(leafTokenCookieName); err == nil {
+		if v := strings.TrimSpace(c.Value); v != "" {
+			cands = append(cands, struct {
+				value    string
+				explicit bool
+			}{value: v, explicit: false})
+		}
+	}
+	for _, cand := range cands {
+		if len(cand.value) == len(s.writeToken) && subtle.ConstantTimeCompare([]byte(cand.value), []byte(s.writeToken)) == 1 {
+			return true, cand.explicit
+		}
+	}
+	return false, false
+}
+
 func isLoopbackHostname(rawHost string) bool {
 	host := strings.TrimSpace(rawHost)
 	if host == "" {
@@ -205,10 +255,32 @@ func (s *Server) localLoopbackSecurityMiddleware(next http.Handler) http.Handler
 				http.Error(w, "forbidden cross-site mutation", http.StatusForbidden)
 				return
 			}
-			tok := r.Header.Get("X-Srelm-Token")
-			if subtle.ConstantTimeCompare([]byte(tok), []byte(s.writeToken)) != 1 {
+			tok := strings.TrimSpace(r.Header.Get("X-Srelm-Token"))
+			if tok == "" {
+				if auth := strings.TrimSpace(r.Header.Get("Authorization")); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+					tok = strings.TrimSpace(auth[7:])
+				}
+			}
+			if len(tok) != len(s.writeToken) || subtle.ConstantTimeCompare([]byte(tok), []byte(s.writeToken)) != 1 {
 				http.Error(w, "forbidden write token", http.StatusForbidden)
 				return
+			}
+		} else {
+			valid, explicit := s.validateToken(r)
+			if !valid {
+				w.Header().Set("Cache-Control", "no-store")
+				http.Error(w, "401 Unauthorized: missing or invalid session token", http.StatusUnauthorized)
+				return
+			}
+			if explicit {
+				http.SetCookie(w, &http.Cookie{
+					Name:     leafTokenCookieName,
+					Value:    s.writeToken,
+					Path:     "/",
+					MaxAge:   leafTokenCookieMaxAge,
+					HttpOnly: true,
+					SameSite: http.SameSiteLaxMode,
+				})
 			}
 		}
 		next.ServeHTTP(w, r)

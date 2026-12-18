@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/signal"
 	"sync"
@@ -23,7 +24,7 @@ import (
 
 const (
 	pluginName    = "捡叶子模拟器"
-	pluginVersion = "1.0.7"
+	pluginVersion = "1.0.8"
 )
 
 type pluginStatus struct {
@@ -34,6 +35,22 @@ type pluginStatus struct {
 	lastEvent     string
 	discarded     int64
 	browserPort   int
+	browserToken  string
+}
+
+func buildBrowserURL(port int, token string, debug bool) string {
+	base := fmt.Sprintf("http://127.0.0.1:%d/", port)
+	q := url.Values{}
+	if debug {
+		q.Set("debug", "1")
+	}
+	if token != "" {
+		q.Set("token", token)
+	}
+	if len(q) == 0 {
+		return base
+	}
+	return base + "?" + q.Encode()
 }
 
 func (ps *pluginStatus) snapshot() map[string]any {
@@ -46,7 +63,7 @@ func (ps *pluginStatus) snapshot() map[string]any {
 		"lastEvent":        ps.lastEvent,
 		"discarded":        ps.discarded,
 		"browserPort":      ps.browserPort,
-		"browserSourceUrl": fmt.Sprintf("http://127.0.0.1:%d/", ps.browserPort),
+		"browserSourceUrl": buildBrowserURL(ps.browserPort, ps.browserToken, false),
 	}
 }
 
@@ -182,23 +199,33 @@ func runStandalone(port int, webDir, dataDir string) error {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: persistent storage disabled (%v)\n", err)
 	}
+	var accessToken string
+	if dataDir != "" {
+		tok, tokErr := pluginconfig.EnsureBrowserToken(dataDir)
+		if tokErr != nil {
+			fmt.Fprintf(os.Stderr, "warning: persist browserToken failed (%v)\n", tokErr)
+		}
+		accessToken = tok
+	}
 	srv, err := server.New(server.Options{
-		Port:    port,
-		Version: pluginVersion,
-		Mode:    "standalone",
-		WebDir:  webDir,
-		Store:   store,
+		Port:        port,
+		Version:     pluginVersion,
+		Mode:        "standalone",
+		WebDir:      webDir,
+		AccessToken: accessToken,
+		Store:       store,
 	})
 	if err != nil {
 		return err
 	}
-	addr, err := srv.Start()
-	if err != nil {
+	if _, err := srv.Start(); err != nil {
 		return err
 	}
+	actualPort := srv.ActualPort()
+	tok := srv.AccessToken()
 	fmt.Printf("我爱捡叶子 v%s 独立模式已启动:\n", pluginVersion)
-	fmt.Printf("  游戏地址: http://%s/\n", addr)
-	fmt.Printf("  调试地址: http://%s/?debug=1\n", addr)
+	fmt.Printf("  游戏地址: %s\n", buildBrowserURL(actualPort, tok, false))
+	fmt.Printf("  调试地址: %s\n", buildBrowserURL(actualPort, tok, true))
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
@@ -256,7 +283,15 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 		}
 	}
 
-	status := &pluginStatus{browserPort: cfg.BrowserPort}
+	browserToken, tokErr := pluginconfig.EnsureBrowserToken(dataDir)
+	if tokErr != nil {
+		_ = writer.Log("log-token", "warn", "持久化浏览器源 Token 失败，已临时使用内存随机 Token："+tokErr.Error())
+	}
+
+	status := &pluginStatus{
+		browserPort:  cfg.BrowserPort,
+		browserToken: browserToken,
+	}
 	dedupWin := dedup.NewEventWindow(dedup.DefaultWindowTTL, dedup.DefaultMaxItems)
 	store, storeErr := storage.New(dataDir)
 	if storeErr != nil {
@@ -269,11 +304,12 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 	}
 
 	srv, err = server.New(server.Options{
-		Port:    cfg.BrowserPort,
-		Version: pluginVersion,
-		Mode:    "plugin",
-		WebDir:  webDir,
-		Store:   store,
+		Port:        cfg.BrowserPort,
+		Version:     pluginVersion,
+		Mode:        "plugin",
+		WebDir:      webDir,
+		AccessToken: browserToken,
+		Store:       store,
 		OnClientsChange: func(clients int) {
 			status.setClients(clients)
 			publishStatus("status-clients")
@@ -334,7 +370,7 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 			eventStatusThrottler.Trigger()
 			return nil
 		case "command":
-			handlePluginCommand(msg.ID, msg.Payload, activePort, dataDir, status, writer)
+			handlePluginCommand(msg.ID, msg.Payload, activePort, browserToken, dataDir, status, writer)
 			return nil
 		default:
 			return nil
@@ -376,6 +412,7 @@ func handlePluginCommand(
 	reqID string,
 	raw json.RawMessage,
 	activePort int,
+	browserToken string,
 	dataDir string,
 	status *pluginStatus,
 	writer *ipc.Writer,
@@ -401,19 +438,19 @@ func handlePluginCommand(
 			"restartRequired": restartRequired,
 		})
 	case "copy-obs-url":
-		url := fmt.Sprintf("http://127.0.0.1:%d/", activePort)
-		if err := clipboard.WriteText(url); err != nil {
+		targetURL := buildBrowserURL(activePort, browserToken, false)
+		if err := clipboard.WriteText(targetURL); err != nil {
 			_ = writer.Action(reqID, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		_ = writer.Action(reqID, map[string]any{"ok": true, "url": url})
+		_ = writer.Action(reqID, map[string]any{"ok": true, "url": targetURL})
 	case "copy-debug-url":
-		url := fmt.Sprintf("http://127.0.0.1:%d/?debug=1", activePort)
-		if err := clipboard.WriteText(url); err != nil {
+		targetURL := buildBrowserURL(activePort, browserToken, true)
+		if err := clipboard.WriteText(targetURL); err != nil {
 			_ = writer.Action(reqID, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		_ = writer.Action(reqID, map[string]any{"ok": true, "url": url})
+		_ = writer.Action(reqID, map[string]any{"ok": true, "url": targetURL})
 	default:
 		res := status.snapshot()
 		res["ignored"] = true

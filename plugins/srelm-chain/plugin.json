@@ -1,7 +1,7 @@
 {
   "name": "Srelm锁链整蛊",
   "displayName": "把你电脑锁起来",
-  "version": "1.1.13",
+  "version": "1.1.14",
   "pluginApiVersion": 1,
   "eventSchemaVersion": 1,
   "entry": {"command": ["Srelm锁链整蛊.exe"]},
@@ -100,6 +100,7 @@
   ],
   "status": {
     "fields": [
+      {"key": "browserSourceUrl", "label": "浏览器源地址"},
       {
         "key": "mode",
         "label": "锁定形态",

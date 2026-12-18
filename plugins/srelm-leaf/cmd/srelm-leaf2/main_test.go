@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -109,9 +110,15 @@ func TestPluginProcessContract(t *testing.T) {
 		t.Fatalf("expected initial status action, got %+v err=%v", f2, err)
 	}
 	initPayload, _ := f2["payload"].(map[string]any)
-	wantURL := fmt.Sprintf("http://127.0.0.1:%d/", port)
-	if initPayload["browserSourceUrl"] != wantURL {
-		t.Fatalf("expected browserSourceUrl=%q in status-init, got %+v", wantURL, initPayload)
+	browserURL, _ := initPayload["browserSourceUrl"].(string)
+	parsedBrowserURL, parseErr := url.Parse(browserURL)
+	urlToken := ""
+	if parseErr == nil {
+		urlToken = parsedBrowserURL.Query().Get("token")
+	}
+	wantPrefix := fmt.Sprintf("http://127.0.0.1:%d/?token=", port)
+	if !strings.HasPrefix(browserURL, wantPrefix) || len(urlToken) < 16 {
+		t.Fatalf("expected browserSourceUrl with persistent token (%q...), got %+v", wantPrefix, initPayload)
 	}
 
 	// 2. Send hello (v1.2.12) + ping -> expect pong with matching id
@@ -125,10 +132,19 @@ func TestPluginProcessContract(t *testing.T) {
 
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
 
-	// 3. Connect SSE client before sending real live gift event
+	// 3. Verify unauthenticated GET is rejected with 401, then connect SSE with persistent token
+	unauthResp, err := http.Get(baseURL + "/api/state")
+	if err != nil {
+		t.Fatalf("unauth GET /api/state: %v", err)
+	}
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", unauthResp.StatusCode)
+	}
+
 	sseCtx, sseCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer sseCancel()
-	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, baseURL+"/api/events", nil)
+	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, baseURL+"/api/events?token="+url.QueryEscape(urlToken), nil)
 	sseResp, err := http.DefaultClient.Do(sseReq)
 	if err != nil {
 		t.Fatalf("connect SSE: %v", err)
@@ -153,7 +169,7 @@ func TestPluginProcessContract(t *testing.T) {
 		t.Fatalf("expected status-event action after gift: %v", err)
 	}
 	payload, _ := evStatus["payload"].(map[string]any)
-	if payload["events"] != float64(1) || payload["discarded"] != float64(0) || payload["lastEvent"] != "gift" || payload["browserSourceUrl"] != wantURL {
+	if payload["events"] != float64(1) || payload["discarded"] != float64(0) || payload["lastEvent"] != "gift" || payload["browserSourceUrl"] != browserURL {
 		t.Fatalf("gift with user.face was not accepted cleanly: payload=%+v", payload)
 	}
 
@@ -199,7 +215,7 @@ func TestPluginProcessContract(t *testing.T) {
 	}
 
 	// 5. Fetch writeToken from /api/state, verify plugin mode still disables POST /api/debug/event (404)
-	stateTokResp, err := http.Get(baseURL + "/api/state")
+	stateTokResp, err := http.Get(baseURL + "/api/state?token=" + url.QueryEscape(urlToken))
 	if err != nil {
 		t.Fatalf("GET /api/state for token failed: %v", err)
 	}
@@ -207,8 +223,8 @@ func TestPluginProcessContract(t *testing.T) {
 	_ = json.NewDecoder(stateTokResp.Body).Decode(&tokDoc)
 	_ = stateTokResp.Body.Close()
 	writeTok, _ := tokDoc["writeToken"].(string)
-	if writeTok == "" {
-		t.Fatalf("expected non-empty writeToken in GET /api/state, got %+v", tokDoc)
+	if writeTok == "" || writeTok != urlToken {
+		t.Fatalf("expected writeToken == persistent urlToken (%q), got %+v", urlToken, tokDoc)
 	}
 
 	dbgReq, _ := http.NewRequest(http.MethodPost, baseURL+"/api/debug/event", strings.NewReader(`{"price":10}`))
@@ -235,7 +251,7 @@ func TestPluginProcessContract(t *testing.T) {
 		t.Fatalf("PUT /api/state expected 200, got %d", putResp.StatusCode)
 	}
 
-	getResp, err := http.Get(baseURL + "/api/state")
+	getResp, err := http.Get(baseURL + "/api/state?token=" + url.QueryEscape(urlToken))
 	if err != nil {
 		t.Fatalf("GET /api/state failed: %v", err)
 	}
@@ -252,7 +268,7 @@ func TestPluginProcessContract(t *testing.T) {
 	}
 
 	// 7. Verify HTTP health endpoint
-	resp, err := http.Get(baseURL + "/api/health")
+	resp, err := http.Get(baseURL + "/api/health?token=" + url.QueryEscape(urlToken))
 	if err != nil {
 		t.Fatalf("HTTP health check failed: %v", err)
 	}
@@ -283,4 +299,65 @@ func TestPluginProcessContract(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatalf("plugin did not exit promptly after shutdown")
 	}
+
+	// 10. Restart with same SRELM_PLUGIN_DATA_DIR -> browserSourceUrl & token must remain identical
+	port2 := reserveTestPort(t)
+	cmd2 := exec.Command("go", "run", ".", "--port", fmt.Sprintf("%d", port2))
+	cmd2.Env = append(os.Environ(), "SRELM_PLUGIN_DATA_DIR="+dataDir)
+	stdin2, err := cmd2.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout2, err := cmd2.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd2.Start(); err != nil {
+		t.Fatalf("restart plugin process: %v", err)
+	}
+	defer func() {
+		if cmd2.Process != nil {
+			_ = cmd2.Process.Kill()
+		}
+	}()
+	reader2 := bufio.NewReader(stdout2)
+	readFrame2 := func(timeout time.Duration) (map[string]any, error) {
+		ch := make(chan string, 1)
+		errCh := make(chan error, 1)
+		go func() {
+			line, err := reader2.ReadString('\n')
+			if err != nil {
+				errCh <- err
+				return
+			}
+			ch <- line
+		}()
+		select {
+		case line := <-ch:
+			var m map[string]any
+			if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &m); err != nil {
+				return nil, err
+			}
+			return m, nil
+		case err := <-errCh:
+			return nil, err
+		case <-time.After(timeout):
+			return nil, io.ErrNoProgress
+		}
+	}
+	if _, err := readFrame2(10 * time.Second); err != nil {
+		t.Fatalf("restart ready: %v", err)
+	}
+	fInit2, err := readFrame2(3 * time.Second)
+	if err != nil {
+		t.Fatalf("restart status-init: %v", err)
+	}
+	p2, _ := fInit2["payload"].(map[string]any)
+	u2, _ := p2["browserSourceUrl"].(string)
+	parsed2, err := url.Parse(u2)
+	if err != nil || parsed2.Query().Get("token") != urlToken {
+		t.Fatalf("expected persisted token %q after restart, got %q (err=%v)", urlToken, u2, err)
+	}
+	_, _ = io.WriteString(stdin2, `{"v":1,"type":"shutdown","id":"bye2"}`+"\n")
+	_ = cmd2.Wait()
 }

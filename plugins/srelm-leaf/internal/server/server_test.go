@@ -38,8 +38,17 @@ func TestServerHealthStaticAndSSE(t *testing.T) {
 
 	baseURL := "http://" + addr
 
-	// 1. Health endpoint
-	resp, err := http.Get(baseURL + "/api/health")
+	// 1. Health endpoint without token returns 401; with token returns 200 and sets 30d cookie
+	unauthResp, err := http.Get(baseURL + "/api/health")
+	if err != nil {
+		t.Fatalf("unauthenticated health GET: %v", err)
+	}
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token on /api/health, got %d", unauthResp.StatusCode)
+	}
+
+	resp, err := http.Get(baseURL + "/api/health?token=" + srv.AccessToken())
 	if err != nil {
 		t.Fatalf("health GET: %v", err)
 	}
@@ -52,8 +61,8 @@ func TestServerHealthStaticAndSSE(t *testing.T) {
 		t.Fatalf("expected health ok=true, got %+v", health)
 	}
 
-	// 2. Root index.html (with Accept-Encoding: gzip)
-	gzReq, _ := http.NewRequest(http.MethodGet, baseURL+"/", nil)
+	// 2. Root index.html with ?token= (with Accept-Encoding: gzip) sets 30-day HttpOnly cookie
+	gzReq, _ := http.NewRequest(http.MethodGet, baseURL+"/?token="+srv.AccessToken(), nil)
 	gzReq.Header.Set("Accept-Encoding", "gzip")
 	tr := &http.Transport{DisableCompression: true}
 	defer tr.CloseIdleConnections()
@@ -68,6 +77,16 @@ func TestServerHealthStaticAndSSE(t *testing.T) {
 	if idxResp.Header.Get("Content-Encoding") != "gzip" {
 		t.Fatalf("expected gzip Content-Encoding on /, got %q", idxResp.Header.Get("Content-Encoding"))
 	}
+	var tokenCookie *http.Cookie
+	for _, c := range idxResp.Cookies() {
+		if c.Name == leafTokenCookieName {
+			tokenCookie = c
+			break
+		}
+	}
+	if tokenCookie == nil || tokenCookie.Value != srv.AccessToken() || tokenCookie.MaxAge != leafTokenCookieMaxAge {
+		t.Fatalf("expected 30d %s cookie, got %+v", leafTokenCookieName, idxResp.Cookies())
+	}
 	gzReader, err := gzip.NewReader(idxResp.Body)
 	if err != nil {
 		t.Fatalf("gzip NewReader: %v", err)
@@ -79,10 +98,11 @@ func TestServerHealthStaticAndSSE(t *testing.T) {
 		t.Fatalf("expected valid gzipped html, err=%v", err)
 	}
 
-	// 3. SSE connect + BroadcastLeafEvent (must never be gzipped)
+	// 3. SSE connect via session cookie + BroadcastLeafEvent (must never be gzipped)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/events", nil)
+	req.AddCookie(tokenCookie)
 	req.Header.Set("Accept-Encoding", "gzip")
 	sseResp, err := rawClient.Do(req)
 	if err != nil {
@@ -167,7 +187,7 @@ func TestServerSSEReplayAndDebugModeGuard(t *testing.T) {
 
 	ctx1, cancel1 := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel1()
-	req1, _ := http.NewRequestWithContext(ctx1, http.MethodGet, baseURL+"/api/events", nil)
+	req1, _ := http.NewRequestWithContext(ctx1, http.MethodGet, baseURL+"/api/events?token="+srv.AccessToken(), nil)
 	resp1, err := http.DefaultClient.Do(req1)
 	if err != nil {
 		t.Fatalf("SSE 1: %v", err)
@@ -198,6 +218,7 @@ func TestServerSSEReplayAndDebugModeGuard(t *testing.T) {
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel2()
 	req2, _ := http.NewRequestWithContext(ctx2, http.MethodGet, baseURL+"/api/events", nil)
+	req2.Header.Set("X-Srelm-Token", srv.AccessToken())
 	req2.Header.Set("Last-Event-ID", firstReplayID)
 	resp2, err := http.DefaultClient.Do(req2)
 	if err != nil {
@@ -272,7 +293,7 @@ func TestServerStateAndDropsAPI(t *testing.T) {
 		t.Fatalf("PUT /api/state status=%d", putResp.StatusCode)
 	}
 
-	getResp, err := http.Get(baseURL + "/api/state")
+	getResp, err := http.Get(baseURL + "/api/state?token=" + srv.AccessToken())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +330,7 @@ func TestServerStateAndDropsAPI(t *testing.T) {
 		t.Fatalf("PUT /api/drops status=%d", putDropResp.StatusCode)
 	}
 
-	getDropResp, err := http.Get(baseURL + "/api/drops/custom-1")
+	getDropResp, err := http.Get(baseURL + "/api/drops/custom-1?token=" + srv.AccessToken())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +351,7 @@ func TestServerStateAndDropsAPI(t *testing.T) {
 		t.Fatalf("DELETE /api/drops status=%d", delResp.StatusCode)
 	}
 
-	afterDelResp, err := http.Get(baseURL + "/api/drops/custom-1")
+	afterDelResp, err := http.Get(baseURL + "/api/drops/custom-1?token=" + srv.AccessToken())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +390,7 @@ func TestServerPortConflictFallback(t *testing.T) {
 	if srv.ActualPort() == occupiedPort || srv.ActualPort() <= occupiedPort {
 		t.Fatalf("expected fallback port > %d, got %d (addr=%s)", occupiedPort, srv.ActualPort(), addr)
 	}
-	resp, err := http.Get("http://" + addr + "/api/health")
+	resp, err := http.Get("http://" + addr + "/api/health?token=" + srv.AccessToken())
 	if err != nil {
 		t.Fatalf("health GET on fallback port: %v", err)
 	}
@@ -410,7 +431,7 @@ func TestServerOptimisticLockSecurityAndSSECap(t *testing.T) {
 	baseURL := "http://" + addr
 
 	// GET /api/state exposes writeToken
-	getStateResp, err := http.Get(baseURL + "/api/state")
+	getStateResp, err := http.Get(baseURL + "/api/state?token=" + srv.AccessToken())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,8 +505,8 @@ func TestServerOptimisticLockSecurityAndSSECap(t *testing.T) {
 		t.Fatalf("expected revision=2 saveRevision=1, got %+v", settingsBody)
 	}
 
-	// Cross-site request and wrong debug Content-Type must be rejected
-	badHostReq, _ := http.NewRequest(http.MethodGet, baseURL+"/api/state", nil)
+	// Cross-site request, missing token, and wrong debug Content-Type must be rejected
+	badHostReq, _ := http.NewRequest(http.MethodGet, baseURL+"/api/state?token="+srv.AccessToken(), nil)
 	badHostReq.Host = "evil.example:17882"
 	badHostResp, err := http.DefaultClient.Do(badHostReq)
 	if err != nil {
@@ -528,7 +549,7 @@ func TestServerOptimisticLockSecurityAndSSECap(t *testing.T) {
 	for i := 0; i < maxSSEClients; i++ {
 		sseCtx, sseCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		sseCancels = append(sseCancels, sseCancel)
-		sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, baseURL+"/api/events", nil)
+		sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, baseURL+"/api/events?token="+srv.AccessToken(), nil)
 		sseResp, err := http.DefaultClient.Do(sseReq)
 		if err != nil {
 			t.Fatalf("open SSE #%d: %v", i, err)
@@ -539,7 +560,7 @@ func TestServerOptimisticLockSecurityAndSSECap(t *testing.T) {
 		}
 		sseBodies = append(sseBodies, sseResp.Body)
 	}
-	extraResp, err := http.Get(baseURL + "/api/events")
+	extraResp, err := http.Get(baseURL + "/api/events?token=" + srv.AccessToken())
 	if err != nil {
 		t.Fatal(err)
 	}

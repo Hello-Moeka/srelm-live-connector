@@ -83,7 +83,7 @@
 - [ ] `configSchema` 仅使用受支持类型及 8 个标准 `x-*` 扩展（`x-order`、`x-enumLabels`、`x-secret`、`x-keyCapture`、`x-optionsCommand`、`x-showWhen`、`x-copyUrlTemplate`、`x-copyTitle`）。
 - [ ] 持久化文件统一使用「写临时文件 + `Sync` + `Rename`」原子落盘，`shutdown` 与 `defer` 均执行刷盘。
 - [ ] 持久化 JSON 损坏或 schema 不兼容时，先备份 `.corrupt-<ts>.bak` 并上报 `log`，再回退安全默认值。
-- [ ] **本地 HTTP / OBS 插件**：仅绑定 `127.0.0.1`；发生端口冲突顺延后，将新端口原子回写至 `config.json` 并通过状态上报 `browserSourceUrl`。
+- [ ] **本地 HTTP / OBS 插件**：仅绑定 `127.0.0.1` 并校验回环 `Host`/`Origin`；首次随机生成并原子持久化固定 URL Token（重启不变），未带/错 Token 返回 `401`（写操作强制显式 `X-Srelm-Token`），首次访问写入 30 天 HttpOnly Cookie；发生端口冲突顺延后，将新端口原子回写至 `config.json`（保留原 Token）并通过状态上报带 Token 的 `browserSourceUrl`。
 
 ---
 

@@ -2,7 +2,7 @@ import { resolveDropPoolForEvent } from '../game/customDrops';
 import { leafQueue } from '../game/state';
 import { uiState } from '../game/uiBridge';
 import { applyRemoteSyncState } from './hydrate';
-import { fetchBackendState, getClientId, getServerRevision } from './persistence';
+import { fetchBackendState, getClientId, getServerRevision, getWriteToken } from './persistence';
 
 export interface SrelmLeafEvent {
   id: string;
@@ -51,13 +51,27 @@ export function processIncomingLeafEvent(ev: SrelmLeafEvent): boolean {
   return true;
 }
 
+function buildAuthenticatedEventsEndpoint(endpoint: string): string {
+  let tok = getWriteToken();
+  if (!tok && typeof window !== 'undefined' && window.location) {
+    try {
+      tok = new URLSearchParams(window.location.search).get('token')?.trim() || '';
+    } catch {
+      tok = '';
+    }
+  }
+  if (!tok) return endpoint;
+  const sep = endpoint.includes('?') ? '&' : '?';
+  return `${endpoint}${sep}token=${encodeURIComponent(tok)}`;
+}
+
 export function connectSrelmEvents(endpoint = '/api/events'): () => void {
   if (typeof EventSource === 'undefined') {
     uiState.srelmStatus = 'reconnecting';
     return () => {};
   }
   uiState.srelmStatus = 'connecting';
-  const source = new EventSource(endpoint);
+  const source = new EventSource(buildAuthenticatedEventsEndpoint(endpoint));
   source.addEventListener('open', () => {
     uiState.srelmStatus = 'connected';
   });

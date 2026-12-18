@@ -91,8 +91,8 @@
 
 | 插件 | `name`（稳定 ID） | 版本 | 订阅事件 | 核心能力 | 打包归属 | 文档 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `把你电脑锁起来` | `Srelm锁链整蛊` | `v1.1.13` | `danmu` / `gift` / `guard` / `superchat` / `interact` | 直播事件换算为锁链计数，支持全屏覆盖、窗口跟随与 OBS 浏览器源，接入 `eventRules`（含翻倍与导入导出）与 9 步引导 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-chain/README.md) |
-| `我爱捡叶子` | `捡叶子模拟器` | `v1.0.7` | `gift` / `guard` / `superchat` | Vue 3 + PixiJS v8 互动挂机游戏，含 25 节点技能树、特殊叶合批渲染、SSE `Last-Event-ID` 补发与端口顺延回写 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-leaf/README.md) |
+| `把你电脑锁起来` | `Srelm锁链整蛊` | `v1.1.14` | `danmu` / `gift` / `guard` / `superchat` / `interact` | 直播事件换算为锁链计数，支持全屏覆盖、窗口跟随与 OBS 浏览器源，接入 `eventRules`（含翻倍与导入导出）与 9 步引导 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-chain/README.md) |
+| `我爱捡叶子` | `捡叶子模拟器` | `v1.0.8` | `gift` / `guard` / `superchat` | Vue 3 + PixiJS v8 互动挂机游戏，含 25 节点技能树、特殊叶合批渲染、SSE `Last-Event-ID` 补发与端口顺延回写 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-leaf/README.md) |
 
 > 本工作区仅维护官方开源免费插件；官方精选商业闭源插件由官方门户 [https://app.srelm.cn/plugins](https://app.srelm.cn/plugins) 与底座内置在线安装/热更新统一分发。
 
@@ -212,8 +212,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version 
 ```text
 dist/srelm-live-connector-v1.3.3-base.zip
 dist/srelm-live-connector-v1.3.3-bundle.zip
-dist/srelm-chain-prank-v1.1.13-plugin.zip
-dist/srelm-leaf-simulator-v1.0.7-plugin.zip
+dist/srelm-chain-prank-v1.1.14-plugin.zip
+dist/srelm-leaf-simulator-v1.0.8-plugin.zip
 dist/SrelmB站玩法连接器-Setup-v1.3.3.exe
 dist/SHA256SUMS.txt
 ```
