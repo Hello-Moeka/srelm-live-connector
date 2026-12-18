@@ -129,6 +129,10 @@ export function isHydrating(): boolean {
   return hydrating;
 }
 
+export function hasPendingStateSync(): boolean {
+  return Object.keys(pendingPatch).length > 0 || syncTimer !== null;
+}
+
 export function scheduleStateSync(patch: Record<string, unknown>): void {
   if (!backendEnabled || hydrating || !isHttpRuntime() || isReadonlyMode()) return;
   Object.assign(pendingPatch, patch);

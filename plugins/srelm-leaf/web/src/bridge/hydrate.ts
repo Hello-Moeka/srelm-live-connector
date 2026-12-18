@@ -18,7 +18,7 @@ import {
   getCustomDrops,
   saveCustomDropsToStorage,
 } from '../game/customDrops';
-import { loadLocalDropImages } from '../game/dropDb';
+import { loadLocalDropImages, syncDropTextures } from '../game/dropDb';
 import {
   applySavePayload,
   buildSavePayload,
@@ -38,7 +38,7 @@ import {
   saveSettingsToStorage,
 } from '../game/settings';
 import { leafQueue } from '../game/state';
-import { syncUiSettingsFromStorage } from '../game/uiBridge';
+import { notifyCustomDropsSynced, syncUiSettingsFromStorage } from '../game/uiBridge';
 
 export function applyRemoteSyncState(remote: BackendStateResponse): void {
   if (!remote || !remote.enabled) return;
@@ -65,6 +65,7 @@ export function applyRemoteSyncState(remote: BackendStateResponse): void {
   setHydrating(true);
   let shouldNotifyEngine = false;
   let saveCleared = false;
+  let customDropsChanged = false;
   try {
     if (shouldApplySave) {
       if (remote.save === null) {
@@ -102,6 +103,8 @@ export function applyRemoteSyncState(remote: BackendStateResponse): void {
     if (Array.isArray(remote.customDrops)) {
       applyCustomDropsData(remote.customDrops);
       saveCustomDropsToStorage();
+      notifyCustomDropsSynced();
+      customDropsChanged = true;
     }
     if (shouldNotifyEngine) {
       notifyLiveSaveSync(saveCleared);
@@ -109,6 +112,9 @@ export function applyRemoteSyncState(remote: BackendStateResponse): void {
     }
   } finally {
     setHydrating(false);
+  }
+  if (customDropsChanged) {
+    void syncDropTextures();
   }
 }
 

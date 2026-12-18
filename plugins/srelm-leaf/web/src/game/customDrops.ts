@@ -1,6 +1,7 @@
 import { scheduleStateSync } from '../bridge/persistence';
 import {
   eventMatchTokens,
+  getCustomDropMode,
   IncomingEventKind,
   matchesPresetWhitelist,
 } from './settings';
@@ -66,8 +67,17 @@ export function resolveDropPoolForEvent(
   guardLevel?: number,
   blindGiftName?: string
 ): DropPoolSpec | null {
-  const usePresets = matchesPresetWhitelist(kind, giftName, guardLevel, blindGiftName);
+  const mode = getCustomDropMode();
   const custom = matchCustomDrops(kind, giftName, guardLevel, blindGiftName);
+  let usePresets: boolean;
+  if (mode === 'customOnly') {
+    usePresets = false;
+  } else if (mode === 'replace') {
+    usePresets =
+      custom.length === 0 && matchesPresetWhitelist(kind, giftName, guardLevel, blindGiftName);
+  } else {
+    usePresets = matchesPresetWhitelist(kind, giftName, guardLevel, blindGiftName);
+  }
   if (!usePresets && custom.length === 0) return null;
   return {
     usePresets,

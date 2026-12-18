@@ -2,7 +2,7 @@ import { Application, Assets, FederatedPointerEvent, Texture } from 'pixi.js';
 import { LeafSoundPool, UiSoundBank } from './audio';
 import { LeafBag } from './bag';
 import { clearAllDropTextures, getDropDisplayWidth, getDropTexture, syncDropTextures } from './dropDb';
-import { getCustomDropsVersion } from './customDrops';
+import { getCustomDropsVersion, resolveDropPoolForEvent } from './customDrops';
 import { Decimal } from './decimal';
 import { CursorFX, FXLayer, GoldParticles, resetEffectsTextures } from './effects';
 import {
@@ -68,7 +68,7 @@ import {
   addGold,
   addPpProgress,
 } from './skills';
-import { DropPoolSpec, leafQueue, MAX_ON_SCREEN } from './state';
+import { DEFAULT_POOL, DropPoolSpec, leafQueue, MAX_ON_SCREEN } from './state';
 import { computeSeqBoxGeometry, DirectionIcons, DirectionKey, ThrownBag } from './thrownBag';
 import { syncTutorialOverlay, TutorialController, TutorialHost, TutorialSpot } from './tutorial';
 import {
@@ -141,6 +141,7 @@ export class LeafEngine implements TutorialHost {
   private presetTextures: Texture[] = [];
   private dropTexVersion = -1;
   private dropSyncBusy = false;
+  private remoteSyncGen = 0;
 
   private leafBag: LeafBag | null = null;
   private cursorFX: CursorFX | null = null;
@@ -339,6 +340,7 @@ export class LeafEngine implements TutorialHost {
   private applyRemoteStateToLiveEngine(cleared: boolean): void {
     const app = this.app;
     if (!app) return;
+    const gen = ++this.remoteSyncGen;
 
     this.layers?.clearEffects();
     for (const leaf of this.leaves) {
@@ -378,7 +380,17 @@ export class LeafEngine implements TutorialHost {
     this.syncBagSkills(false);
     const savedBoard = consumePendingBoardRestore();
     if (savedBoard) {
-      this.restoreBoard(savedBoard);
+      const missingDropTex = savedBoard.dropIds.some((id) => !getDropTexture(id));
+      if (!missingDropTex) {
+        this.restoreBoard(savedBoard);
+      } else {
+        void syncDropTextures().then(() => {
+          if (!this.app || this.remoteSyncGen !== gen) return;
+          this.dropTexVersion = getCustomDropsVersion();
+          this.restoreBoard(savedBoard);
+          syncSavedFingerprint();
+        });
+      }
     }
     const savedBag = consumePendingBagRestore();
     this.leafBag?.restoreCount(savedBag?.bagCount ?? 0);
@@ -450,6 +462,7 @@ export class LeafEngine implements TutorialHost {
     this.presetTextures = [];
     clearAllDropTextures();
     this.dropTexVersion = -1;
+    this.remoteSyncGen++;
   }
 
   private onBagIntake = (count: number) => {
@@ -587,14 +600,12 @@ export class LeafEngine implements TutorialHost {
 
   private pollDropTextures(): void {
     const ver = getCustomDropsVersion();
-    if (ver === this.dropTexVersion) return;
+    if (ver === this.dropTexVersion || this.dropSyncBusy) return;
     this.dropTexVersion = ver;
-    if (!this.dropSyncBusy) {
-      this.dropSyncBusy = true;
-      void syncDropTextures().finally(() => {
-        this.dropSyncBusy = false;
-      });
-    }
+    this.dropSyncBusy = true;
+    void syncDropTextures().finally(() => {
+      this.dropSyncBusy = false;
+    });
   }
 
   private dispatchSpawns(dtMs: number): void {
@@ -1890,22 +1901,23 @@ export class LeafEngine implements TutorialHost {
     uiState.goldPulseSeq += 1;
   }
 
-  spawnKindForDebug(kind: LeafKind, count = 20): void {
+  spawnKindForDebug(kind: LeafKind, count = 20, giftName?: string): void {
     if (!this.app || !this.layers || this.presetTextures.length === 0) {
       console.warn('[LeafEngine] spawnKindForDebug 等待挂载完成…');
       return;
     }
+    const pool = resolveDropPoolForEvent('gift', giftName) ?? DEFAULT_POOL;
+    const specs = this.resolvePoolTextures(pool);
+    if (specs.length === 0) return;
     const { width, height } = this.app.screen;
     let spawned = 0;
     for (let i = 0; i < count; i++) {
-      const presetIndex = i % this.presetTextures.length;
-      const tex = this.presetTextures[presetIndex];
-      if (!tex) continue;
-      const displaySize = Math.round(tex.width * LEAF_BASE_SCALE);
-      const leaf = new LeafSprite({ texture: tex, displaySize, presetIndex }, kind);
+      const spec = specs[i % specs.length];
+      if (!spec) continue;
+      const leaf = new LeafSprite(spec, kind);
       const target = this.pickScatterTarget(width, height);
       const sx = target.x + (Math.random() * 2 - 1) * 30;
-      const sy = -displaySize - 20 - Math.random() * 80;
+      const sy = -spec.displaySize - 20 - Math.random() * 80;
       leaf.startEnter(sx, sy, target.x, target.y, 700);
       this.addActiveLeaf(leaf, this.app);
       this.cellByLeaf.set(leaf, target.cell);

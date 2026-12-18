@@ -95,6 +95,13 @@ export async function loadAllDropImages(): Promise<Map<string, Blob>> {
   if (isBackendPersistenceEnabled()) {
     const remote = await listBackendDrops();
     if (remote && remote.enabled) {
+      const remoteIds = new Set(remote.drops.map((meta) => meta.id));
+      for (const localId of [...out.keys()]) {
+        if (!remoteIds.has(localId)) {
+          out.delete(localId);
+          await runTx('readwrite', (store) => store.delete(localId)).catch(() => {});
+        }
+      }
       for (const meta of remote.drops) {
         if (!out.has(meta.id)) {
           const blob = await fetchBackendDropBlob(meta.id);

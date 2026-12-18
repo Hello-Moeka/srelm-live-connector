@@ -1,11 +1,14 @@
 import { scheduleStateSync } from '../bridge/persistence';
 
 export type ProgressBarMode = 'none' | 'bar' | 'count' | 'both';
+export type CustomDropMode = 'replace' | 'mix' | 'customOnly';
 export type IncomingEventKind = 'gift' | 'superchat' | 'guard' | string;
 
 export const SETTINGS_STORAGE_KEY = 'srelm-leaf2-settings-v1';
 export const DEFAULT_PROGRESS_MODE: ProgressBarMode = 'both';
 export const PROGRESS_MODES: ProgressBarMode[] = ['none', 'bar', 'count', 'both'];
+export const DEFAULT_CUSTOM_DROP_MODE: CustomDropMode = 'replace';
+export const CUSTOM_DROP_MODES: CustomDropMode[] = ['replace', 'mix', 'customOnly'];
 export const DEFAULT_MASTER_VOLUME = 60;
 export const DEFAULT_SHADERS_ENABLED = true;
 
@@ -23,9 +26,16 @@ export function normalizeProgressMode(mode: unknown): ProgressBarMode {
     : DEFAULT_PROGRESS_MODE;
 }
 
+export function normalizeCustomDropMode(mode: unknown): CustomDropMode {
+  return typeof mode === 'string' && CUSTOM_DROP_MODES.includes(mode as CustomDropMode)
+    ? (mode as CustomDropMode)
+    : DEFAULT_CUSTOM_DROP_MODE;
+}
+
 const settingsState = {
   giftFilterRaw: WILDCARD_TOKEN,
   progressBarMode: DEFAULT_PROGRESS_MODE as ProgressBarMode,
+  customDropMode: DEFAULT_CUSTOM_DROP_MODE as CustomDropMode,
   masterVolume: DEFAULT_MASTER_VOLUME,
   shadersEnabled: DEFAULT_SHADERS_ENABLED,
 };
@@ -147,9 +157,22 @@ export function setShadersEnabled(enabled: boolean): void {
   }
 }
 
+export function getCustomDropMode(): CustomDropMode {
+  return settingsState.customDropMode;
+}
+
+export function setCustomDropMode(mode: CustomDropMode): void {
+  const next = normalizeCustomDropMode(mode);
+  if (settingsState.customDropMode !== next) {
+    settingsState.customDropMode = next;
+    saveSettingsToStorage();
+  }
+}
+
 export interface SettingsSnapshot {
   giftFilterRaw: string;
   progressBarMode: ProgressBarMode;
+  customDropMode: CustomDropMode;
   masterVolume: number;
   shadersEnabled: boolean;
 }
@@ -158,6 +181,7 @@ export function getSettingsSnapshot(): SettingsSnapshot {
   return {
     giftFilterRaw: settingsState.giftFilterRaw,
     progressBarMode: settingsState.progressBarMode,
+    customDropMode: settingsState.customDropMode,
     masterVolume: settingsState.masterVolume,
     shadersEnabled: settingsState.shadersEnabled,
   };
@@ -176,6 +200,7 @@ export function applySettingsData(rawData: unknown): void {
   const data = rawData as {
     giftFilterRaw?: unknown;
     progressBarMode?: unknown;
+    customDropMode?: unknown;
     masterVolume?: unknown;
     shadersEnabled?: unknown;
   };
@@ -186,6 +211,9 @@ export function applySettingsData(rawData: unknown): void {
   }
   if (data.progressBarMode !== undefined) {
     settingsState.progressBarMode = normalizeProgressMode(data.progressBarMode);
+  }
+  if (data.customDropMode !== undefined) {
+    settingsState.customDropMode = normalizeCustomDropMode(data.customDropMode);
   }
   if (data.masterVolume !== undefined) {
     settingsState.masterVolume = normalizeMasterVolume(data.masterVolume);

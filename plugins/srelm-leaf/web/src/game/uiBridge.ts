@@ -1,8 +1,11 @@
 import { reactive } from 'vue';
 import {
+  CustomDropMode,
+  DEFAULT_CUSTOM_DROP_MODE,
   DEFAULT_MASTER_VOLUME,
   DEFAULT_PROGRESS_MODE,
   DEFAULT_SHADERS_ENABLED,
+  getCustomDropMode,
   getMasterVolume,
   getProgressBarMode,
   getShadersEnabled,
@@ -24,28 +27,40 @@ export const uiState = reactive<{
   endShiftModalOpen: boolean;
   srelmStatus: SrelmConnectionStatus;
   progressBarMode: ProgressBarMode;
+  customDropMode: CustomDropMode;
   masterVolume: number;
   shadersEnabled: boolean;
   intakeRate: number;
   intakeVisible: boolean;
   goldPulseSeq: number;
+  settingsSyncSeq: number;
+  customDropsSyncSeq: number;
 }>({
   panelOpen: false,
   activeTab: 'skills',
   endShiftModalOpen: false,
   srelmStatus: 'connecting',
   progressBarMode: DEFAULT_PROGRESS_MODE,
+  customDropMode: DEFAULT_CUSTOM_DROP_MODE,
   masterVolume: DEFAULT_MASTER_VOLUME,
   shadersEnabled: DEFAULT_SHADERS_ENABLED,
   intakeRate: 0,
   intakeVisible: false,
   goldPulseSeq: 0,
+  settingsSyncSeq: 0,
+  customDropsSyncSeq: 0,
 });
 
 export function syncUiSettingsFromStorage(): void {
   uiState.progressBarMode = getProgressBarMode();
+  uiState.customDropMode = getCustomDropMode();
   uiState.masterVolume = getMasterVolume();
   uiState.shadersEnabled = getShadersEnabled();
+  uiState.settingsSyncSeq += 1;
+}
+
+export function notifyCustomDropsSynced(): void {
+  uiState.customDropsSyncSeq += 1;
 }
 
 const RATE_WINDOW_MS = 1000;

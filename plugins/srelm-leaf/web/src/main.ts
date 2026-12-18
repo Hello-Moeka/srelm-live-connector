@@ -3,7 +3,7 @@ import App from './App.vue';
 import './style.css';
 import './styles/herbarium.css';
 import { applyRemoteSyncState, hydrateFromBackend } from './bridge/hydrate';
-import { flushStateSync, setStateSyncListener } from './bridge/persistence';
+import { flushStateSync, hasPendingStateSync, setStateSyncListener } from './bridge/persistence';
 import { loadCustomDropsFromStorage } from './game/customDrops';
 import {
   isSaveDirty,
@@ -31,15 +31,21 @@ async function bootstrap() {
   startAutoSave();
 
   window.addEventListener('beforeunload', () => {
-    if (isSaveSuppressedOnUnload() || !isSaveDirty()) return;
-    saveToStorage();
-    void flushStateSync(true);
+    if (!isSaveSuppressedOnUnload() && isSaveDirty()) {
+      saveToStorage();
+    }
+    if (hasPendingStateSync()) {
+      void flushStateSync(true);
+    }
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
-      if (isSaveSuppressedOnUnload() || !isSaveDirty()) return;
-      saveToStorage();
-      void flushStateSync(false);
+      if (!isSaveSuppressedOnUnload() && isSaveDirty()) {
+        saveToStorage();
+      }
+      if (hasPendingStateSync()) {
+        void flushStateSync(false);
+      }
     }
   });
 }

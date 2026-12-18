@@ -186,7 +186,8 @@ function fillBag() {
 }
 
 function spawnSpecial(kind: LeafKind, count = 30) {
-  getEngine()?.spawnKindForDebug(kind, count);
+  const trimmed = (giftName.value ?? '').trim();
+  getEngine()?.spawnKindForDebug(kind, count, trimmed.length > 0 ? trimmed : undefined);
 }
 
 function unlockSpecials() {

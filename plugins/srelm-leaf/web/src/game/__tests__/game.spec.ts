@@ -4,6 +4,7 @@ import { applyRemoteSyncState, hydrateFromBackend } from '../../bridge/hydrate';
 import {
   flushStateSync,
   getClientId,
+  hasPendingStateSync,
   scheduleStateSync,
   setBackendPersistenceEnabled,
   setHydrating,
@@ -13,7 +14,13 @@ import {
 } from '../../bridge/persistence';
 import { processIncomingLeafEvent } from '../../bridge/srelmClient';
 import { LeafBag } from '../bag';
+import {
+  addCustomDrop,
+  applyCustomDropsData,
+  resolveDropPoolForEvent,
+} from '../customDrops';
 import { formatDecimal, formatWholeDecimal } from '../decimal';
+import { loadAllDropImages } from '../dropDb';
 import { LeafLayerManager, LeafSprite } from '../leaf';
 import {
   applySavePayload,
@@ -44,9 +51,12 @@ import {
   stopAutoSave,
 } from '../save';
 import {
+  applySettingsData,
+  getCustomDropMode,
   getMasterVolume,
   getShadersEnabled,
   loadSettingsFromStorage,
+  setCustomDropMode,
   setGiftFilterRaw,
   setMasterVolume,
   setShadersEnabled,
@@ -104,11 +114,14 @@ describe('Leaf game formulas and Srelm bridge', () => {
   const origLocalStorageDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const origWindowDesc = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const origFetchDesc = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+  const origIndexedDbDesc = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
 
   beforeEach(() => {
     resetProgressState();
     leafQueue.resetAll();
     setGiftFilterRaw('*');
+    setCustomDropMode('replace');
+    applyCustomDropsData([]);
     setBoardSnapshotProvider(null);
     setBagSnapshotProvider(null);
     setLiveSaveSyncHandler(null);
@@ -148,6 +161,11 @@ describe('Leaf game formulas and Srelm bridge', () => {
       Object.defineProperty(globalThis, 'fetch', origFetchDesc);
     } else {
       delete (globalThis as Record<string, unknown>).fetch;
+    }
+    if (origIndexedDbDesc) {
+      Object.defineProperty(globalThis, 'indexedDB', origIndexedDbDesc);
+    } else {
+      delete (globalThis as Record<string, unknown>).indexedDB;
     }
   });
 
@@ -832,5 +850,230 @@ describe('Leaf game formulas and Srelm bridge', () => {
     thrown.setDegrading(true, 10);
     expect(thrown.update(500, { width: 1280, height: 720 })).toBeNull();
     thrown.destroy({ children: true });
+  });
+
+  it('resolves drop pool across replace (default), mix, and customOnly modes', () => {
+    applyCustomDropsData([
+      { id: 'drop-flower', label: '花花', triggersRaw: '小花花' },
+      { id: 'drop-star', label: '星星', triggersRaw: '星星, SC' },
+    ]);
+    setGiftFilterRaw('小花花, 辣条');
+
+    // Default mode: replace
+    expect(getCustomDropMode()).toBe('replace');
+    expect(resolveDropPoolForEvent('gift', '小花花')).toEqual({
+      usePresets: false,
+      customIds: ['drop-flower'],
+    });
+    expect(resolveDropPoolForEvent('gift', '辣条')).toEqual({
+      usePresets: true,
+      customIds: [],
+    });
+    expect(resolveDropPoolForEvent('gift', '未知礼物')).toBeNull();
+    // Wildcard custom drop replaces built-in leaves for every gift
+    applyCustomDropsData([{ id: 'drop-all', label: '全部', triggersRaw: '*' }]);
+    setGiftFilterRaw('*');
+    expect(resolveDropPoolForEvent('gift', '任意礼物')).toEqual({
+      usePresets: false,
+      customIds: ['drop-all'],
+    });
+
+    // mix mode: custom + built-in presets share the pool
+    applyCustomDropsData([{ id: 'drop-flower', label: '花花', triggersRaw: '小花花' }]);
+    setCustomDropMode('mix');
+    setGiftFilterRaw('小花花, 辣条');
+    expect(resolveDropPoolForEvent('gift', '小花花')).toEqual({
+      usePresets: true,
+      customIds: ['drop-flower'],
+    });
+    expect(resolveDropPoolForEvent('gift', '辣条')).toEqual({
+      usePresets: true,
+      customIds: [],
+    });
+
+    // customOnly mode: built-in presets completely disabled even when whitelist matches
+    setCustomDropMode('customOnly');
+    expect(resolveDropPoolForEvent('gift', '小花花')).toEqual({
+      usePresets: false,
+      customIds: ['drop-flower'],
+    });
+    expect(resolveDropPoolForEvent('gift', '辣条')).toBeNull();
+  });
+
+  it('persists customDropMode and falls back to replace for legacy settings without it', () => {
+    installMemoryLocalStorage();
+    setCustomDropMode('mix');
+    expect(getCustomDropMode()).toBe('mix');
+    setCustomDropMode('customOnly');
+    expect(getCustomDropMode()).toBe('customOnly');
+
+    // Reload from localStorage without overwriting stored value
+    applySettingsData({ customDropMode: 'replace' });
+    expect(getCustomDropMode()).toBe('replace');
+    loadSettingsFromStorage();
+    expect(getCustomDropMode()).toBe('customOnly');
+
+    // Missing or invalid customDropMode falls back to default 'replace'
+    applySettingsData({ customDropMode: 'invalid-mode' });
+    expect(getCustomDropMode()).toBe('replace');
+    setCustomDropMode('mix');
+    applySettingsData({ masterVolume: 50 });
+    expect(getCustomDropMode()).toBe('mix');
+    applySettingsData({ customDropMode: null });
+    expect(getCustomDropMode()).toBe('replace');
+  });
+
+  it('reports pending sync for custom drops/settings changes until flushed', async () => {
+    vi.useFakeTimers();
+    installMemoryLocalStorage();
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { location: { protocol: 'http:' } },
+    });
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ enabled: true, persisted: true, revision: 1, saveRevision: 0 }), {
+        status: 200,
+      })
+    );
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+
+    setBackendPersistenceEnabled(true);
+    expect(hasPendingStateSync()).toBe(false);
+
+    addCustomDrop({ id: 'drop-sync-1', label: '测试', triggersRaw: '*' });
+    expect(hasPendingStateSync()).toBe(true);
+
+    await flushStateSync(false);
+    expect(hasPendingStateSync()).toBe(false);
+
+    setCustomDropMode('customOnly');
+    expect(hasPendingStateSync()).toBe(true);
+
+    await flushStateSync(true);
+    expect(hasPendingStateSync()).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('prunes stale local IndexedDB drop images removed on backend during loadAllDropImages', async () => {
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { location: { protocol: 'http:' } },
+    });
+
+    const idbData = new Map<string, Blob>([
+      ['keep-id', new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })],
+      ['stale-id', new Blob([new Uint8Array([4, 5, 6])], { type: 'image/png' })],
+    ]);
+    const deletedKeys: string[] = [];
+
+    const makeReq = <T,>(run: () => T, onDone?: () => void) => {
+      const req: {
+        result: T | undefined;
+        error: Error | null;
+        onsuccess: (() => void) | null;
+        onerror: (() => void) | null;
+        onupgradeneeded: (() => void) | null;
+      } = { result: undefined, error: null, onsuccess: null, onerror: null, onupgradeneeded: null };
+      queueMicrotask(() => {
+        try {
+          req.result = run();
+          req.onsuccess?.();
+        } catch (err) {
+          req.error = err as Error;
+          req.onerror?.();
+        } finally {
+          onDone?.();
+        }
+      });
+      return req;
+    };
+
+    const mockDb = {
+      objectStoreNames: { contains: () => true },
+      createObjectStore: () => ({}),
+      transaction: () => {
+        const tx: { oncomplete: (() => void) | null; onerror: (() => void) | null; error: Error | null } = {
+          oncomplete: null,
+          onerror: null,
+          error: null,
+        };
+        let pending = 0;
+        const done = () => {
+          pending--;
+          if (pending === 0) tx.oncomplete?.();
+        };
+        const wrap = <T,>(fn: () => T) => {
+          pending++;
+          return makeReq(fn, done);
+        };
+        return {
+          get oncomplete() {
+            return tx.oncomplete;
+          },
+          set oncomplete(fn: (() => void) | null) {
+            tx.oncomplete = fn;
+          },
+          get onerror() {
+            return tx.onerror;
+          },
+          set onerror(fn: (() => void) | null) {
+            tx.onerror = fn;
+          },
+          objectStore: () => ({
+            getAllKeys: () => wrap(() => Array.from(idbData.keys())),
+            getAll: () => wrap(() => Array.from(idbData.values())),
+            put: (val: Blob, key: string) =>
+              wrap(() => {
+                idbData.set(key, val);
+                return key;
+              }),
+            delete: (key: string) =>
+              wrap(() => {
+                deletedKeys.push(key);
+                idbData.delete(key);
+                return undefined;
+              }),
+          }),
+        };
+      },
+    };
+
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      value: {
+        open: () => makeReq(() => mockDb),
+      },
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/drops') {
+        return new Response(
+          JSON.stringify({
+            enabled: true,
+            drops: [
+              { id: 'keep-id', contentType: 'image/png', size: 3, updatedAt: '' },
+              { id: 'remote-new', contentType: 'image/png', size: 2, updatedAt: '' },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === '/api/drops/remote-new') {
+        return new Response(new Uint8Array([7, 8]), {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+
+    setBackendPersistenceEnabled(true);
+    const result = await loadAllDropImages();
+    expect(Array.from(result.keys()).sort()).toEqual(['keep-id', 'remote-new']);
+    expect(deletedKeys).toContain('stale-id');
+    expect(idbData.has('stale-id')).toBe(false);
+    expect(idbData.has('remote-new')).toBe(true);
   });
 });

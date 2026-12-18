@@ -274,13 +274,12 @@ func detectImageContentType(declared string, data []byte) (string, bool) {
 		return sniffed, true
 	}
 	// http.DetectContentType in some Go builds returns application/octet-stream for AVIF/ICO edge cases,
-	// while WebP/PNG/GIF/JPEG/BMP return image/*. Allow explicit image/* only for safe raster formats
-	// if magic header is explicitly recognized as WebP/AVIF.
-	decl := strings.ToLower(strings.TrimSpace(strings.Split(declared, ";")[0]))
+	// while WebP/PNG/GIF/JPEG/BMP return image/*. Allow safe raster formats recognized by magic header.
+	_ = declared
 	if isWebP(data) {
 		return "image/webp", true
 	}
-	if decl == "image/avif" && isAVIF(data) {
+	if isAVIF(data) {
 		return "image/avif", true
 	}
 	return "", false

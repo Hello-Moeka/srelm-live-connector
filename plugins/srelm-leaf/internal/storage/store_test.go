@@ -225,6 +225,13 @@ func TestStoreRevisionConflictCorruptBackupAndImageBounds(t *testing.T) {
 	if _, err := s.PutDrop("ok-avif", "image/avif", makeAVIF(128, 128)); err != nil {
 		t.Fatalf("expected valid AVIF PutDrop to succeed, got %v", err)
 	}
+	metaNoCT, err := s.PutDrop("ok-avif-no-ct", "", makeAVIF(128, 128))
+	if err != nil {
+		t.Fatalf("expected valid AVIF PutDrop without content-type to succeed, got %v", err)
+	}
+	if metaNoCT.ContentType != "image/avif" {
+		t.Fatalf("expected sniffed content-type image/avif, got %q", metaNoCT.ContentType)
+	}
 	if _, err := s.PutDrop("huge-avif", "image/avif", makeAVIF(MaxDropDimension+10, 128)); !errors.Is(err, ErrInvalidImage) {
 		t.Fatalf("expected ErrInvalidImage for huge AVIF, got %v", err)
 	}

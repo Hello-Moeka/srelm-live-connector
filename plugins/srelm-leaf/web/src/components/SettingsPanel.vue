@@ -11,6 +11,14 @@
           设置哪些礼物可以掉落内置树叶。支持输入礼物体名、<code>SC</code>、<code>大航海</code> 或
           <code>舰长/提督/总督</code>；空列表或 <code>*</code> 表示允许所有礼物。
         </p>
+        <p
+          v-if="uiState.customDropMode === 'customOnly'"
+          class="hb-section-desc"
+          style="color: var(--hb-gold-bright); margin-top: -6px;"
+          data-testid="whitelist-disabled-hint"
+        >
+          当前已设为「完全关闭内置叶」，上方白名单暂不生效。
+        </p>
 
         <div class="hb-tag-list">
           <span v-if="tags.length === 0" class="hb-tag-chip" style="border-style: dashed; color: var(--hb-gold-bright);">
@@ -113,6 +121,25 @@
           上传自定义 PNG/GIF/WebP 图标作为礼物触发掉落叶。支持多张图片拖拽上传，并可按礼物名单独指定触发条件（<code>*</code> 代表全部礼物）。
         </p>
 
+        <div style="margin-bottom: 12px;">
+          <div style="font-size: 13px; color: var(--hb-ink-soft); margin-bottom: 8px;">与内置树叶的掉落关系</div>
+          <div class="hb-segmented">
+            <button
+              v-for="item in CUSTOM_DROP_MODE_ITEMS"
+              :key="item.mode"
+              type="button"
+              :class="['hb-seg-btn', { active: uiState.customDropMode === item.mode }]"
+              :data-testid="`custom-drop-mode-${item.mode}`"
+              @click="selectCustomDropMode(item.mode)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+          <div style="font-size: 12px; color: var(--hb-ink-dim); margin-top: 6px;">
+            {{ currentCustomDropModeDesc }}
+          </div>
+        </div>
+
         <div
           :class="['hb-dropzone', { over: dragOver }]"
           @click="triggerFilePicker"
@@ -126,6 +153,7 @@
             accept="image/*"
             multiple
             style="display: none;"
+            @click.stop
             @change="onFilePicked"
           />
           <div style="font-size: 14px; color: var(--hb-gold-bright); font-weight: 500;">
@@ -171,7 +199,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { flushStateSync } from '../bridge/persistence';
 import {
   addCustomDrop,
   CustomDropItem,
@@ -188,9 +217,11 @@ import {
 } from '../game/dropDb';
 import type { LeafEngine } from '../game/engine';
 import {
+  CustomDropMode,
   getGiftFilterPreview,
   getGiftFilterRaw,
   ProgressBarMode,
+  setCustomDropMode,
   setGiftFilterRaw,
   setProgressBarMode,
   WILDCARD_TOKEN,
@@ -207,6 +238,30 @@ const PROGRESS_MODE_ITEMS: Array<{ mode: ProgressBarMode; label: string }> = [
   { mode: 'count', label: '仅数量' },
   { mode: 'both', label: '进度与数量' },
 ];
+
+const CUSTOM_DROP_MODE_ITEMS: Array<{ mode: CustomDropMode; label: string; desc: string }> = [
+  {
+    mode: 'replace',
+    label: '命中时替换内置叶',
+    desc: '礼物命中自定义贴图时 100% 掉落该贴图，未命中时按上方白名单掉内置树叶。',
+  },
+  {
+    mode: 'mix',
+    label: '与内置树叶混掉',
+    desc: '命中时自定义贴图与内置树叶同池混合随机掉落。',
+  },
+  {
+    mode: 'customOnly',
+    label: '完全关闭内置叶',
+    desc: '仅掉落命中的自定义贴图，内置树叶完全关闭。',
+  },
+];
+
+const currentCustomDropModeDesc = computed(
+  () =>
+    CUSTOM_DROP_MODE_ITEMS.find((item) => item.mode === uiState.customDropMode)?.desc ??
+    CUSTOM_DROP_MODE_ITEMS[0].desc
+);
 
 const tags = ref<string[]>([]);
 const newTagInput = ref('');
@@ -267,6 +322,12 @@ function selectProgressMode(mode: ProgressBarMode) {
   props.engine.playUiSfx('highlight');
 }
 
+function selectCustomDropMode(mode: CustomDropMode) {
+  setCustomDropMode(mode);
+  uiState.customDropMode = mode;
+  props.engine.playUiSfx('highlight');
+}
+
 const volumePercent = computed({
   get: () => uiState.masterVolume,
   set: (v: number) => props.engine.setMasterVolume(v),
@@ -324,15 +385,22 @@ function triggerFilePicker() {
 
 const MAX_DROP_BYTES = 5 * 1024 * 1024;
 const MAX_DROPS_COUNT = 64;
+const SUPPORTED_IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|avif|ico)$/i;
 
 async function handleFiles(files: FileList | null) {
   if (!files || files.length === 0) return;
   let added = 0;
   let lastError = '';
   for (const file of Array.from(files)) {
-    if (!file.type.startsWith('image/')) continue;
     if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
       lastError = '不支持 SVG 图片格式，请上传 PNG/JPG/WebP/GIF';
+      continue;
+    }
+    const isImage =
+      file.type.startsWith('image/') ||
+      (file.type === '' && SUPPORTED_IMAGE_EXT.test(file.name));
+    if (!isImage) {
+      lastError = `不支持的文件格式：${file.name}（请上传 PNG/JPG/WebP/GIF）`;
       continue;
     }
     if (file.size > MAX_DROP_BYTES) {
@@ -357,6 +425,7 @@ async function handleFiles(files: FileList | null) {
     }
   }
   if (added > 0) {
+    await flushStateSync(false);
     await syncDropTextures();
     await refreshDropsAndThumbs();
     uploadStatus.value = lastError
@@ -390,6 +459,7 @@ async function deleteDrop(id: string) {
   try {
     await deleteDropImage(id);
     removeCustomDrop(id);
+    await flushStateSync(false);
     await syncDropTextures();
     await refreshDropsAndThumbs();
     props.engine.playUiSfx('sell');
@@ -401,6 +471,20 @@ async function deleteDrop(id: string) {
 function replayTutorial() {
   props.engine.replayTutorial();
 }
+
+watch(
+  () => uiState.settingsSyncSeq,
+  () => {
+    syncTagsFromStorage();
+  }
+);
+
+watch(
+  () => uiState.customDropsSyncSeq,
+  () => {
+    void refreshDropsAndThumbs();
+  }
+);
 
 onMounted(() => {
   syncTagsFromStorage();

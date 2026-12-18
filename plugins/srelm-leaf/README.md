@@ -2,7 +2,7 @@
 
 `我爱捡叶子` 是面向 `SrelmB站玩法连接器` 的交互式挂机掉落玩法插件（规格详情见 [REA_SPEC.md](./docs/REA_SPEC.md)），将直播间的礼物、上舰与醒目留言（SC）实时转化为游戏内叶片掉落、4 类特殊叶连锁、25 节点技能树升级、扎袋 QTE 结算与自定义礼物图鉴掉落，并通过本地浏览器源与 OBS 呈现。
 
-当前版本：`v1.0.8` · 稳定 ID (`name`)：`捡叶子模拟器`
+当前版本：`v1.0.9` · 稳定 ID (`name`)：`捡叶子模拟器`
 
 ---
 
@@ -21,7 +21,7 @@
 ## 安装与访问入口
 
 - **在线安装 / 热更新**：在底座「插件」页直接点击「在线安装」或「热更新」。
-- **离线导入 / 覆盖更新**：在底座「插件」页导入或更新统一发布包 `srelm-leaf-simulator-v1.0.8-plugin.zip`（独立脚本产物为 `捡叶子模拟器_v1.0.8.zip`）。
+- **离线导入 / 覆盖更新**：在底座「插件」页导入或更新统一发布包 `srelm-leaf-simulator-v1.0.9-plugin.zip`（独立脚本产物为 `捡叶子模拟器_v1.0.9.zip`）。
 - **常用页面地址**（默认端口 `17882`，仅监听 `127.0.0.1`，URL 自动附带本地持久化固定 Token）：
   - **OBS 浏览器源**：`http://127.0.0.1:<端口>/?token=<browserToken>`（可在底座详情页点击「复制 OBS 地址」）；
   - **浏览器调试模式**：`http://127.0.0.1:<端口>/?debug=1&token=<browserToken>`（可在详情页点击「复制调试地址」）；
@@ -31,7 +31,9 @@
 
 ---
 
-## 核心特性与近期优化（至 `v1.0.8`）
+## 核心特性与近期优化（至 `v1.0.9`）
+
+- **自定义贴图掉落规则升级与同步修复（v1.0.9）**：新增「与内置树叶的掉落关系」三档切换（默认「命中时替换内置叶」，可选「与内置树叶混掉」「完全关闭内置叶」）；修复上传/删除后未立即刷盘导致的刷新丢配置、`pollDropTextures` 吞版本与跨端 `state_sync` 纹理未就绪退化竞态、Windows 下空 MIME 图片静默忽略与 `<input>` 冒泡、跨端删除后 IndexedDB 残留以及调试面板「投放特殊叶」忽略自定义贴图池的问题；后端支持无 `Content-Type` 时按魔数识别 AVIF。
 
 - **统一本地持久化固定 URL Token（v1.0.8）**：首次启动随机生成高熵 `browserToken` 并原子持久化至 `SRELM_PLUGIN_DATA_DIR/config.json`，重启保持不变；首次访问自动下发 30 天 HttpOnly Session Cookie 供静态资源与 SSE 复用，写操作仍强制显式 `X-Srelm-Token` 防 CSRF。
 
@@ -82,7 +84,7 @@ Set-Location ..\..
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-leaf\scripts\build.ps1
 ```
 
-独立构建产物输出至 `plugins\srelm-leaf\dist\捡叶子模拟器\` 与 `plugins\srelm-leaf\dist\捡叶子模拟器_v1.0.7.zip`，并已纳入仓库根 `.\scripts\test-all.ps1`、`.\scripts\build-all.ps1` 与 `.\scripts\package-release.ps1`（生成统一发布包 `dist\srelm-leaf-simulator-v1.0.7-plugin.zip`）。
+独立构建产物输出至 `plugins\srelm-leaf\dist\捡叶子模拟器\` 与 `plugins\srelm-leaf\dist\捡叶子模拟器_v1.0.9.zip`，并已纳入仓库根 `.\scripts\test-all.ps1`、`.\scripts\build-all.ps1` 与 `.\scripts\package-release.ps1`（生成统一发布包 `dist\srelm-leaf-simulator-v1.0.9-plugin.zip`）。
 
 ---
 
