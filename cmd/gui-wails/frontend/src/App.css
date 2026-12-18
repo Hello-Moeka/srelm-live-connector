@@ -3004,3 +3004,221 @@ tr:focus-visible {
 .startup-update-progress .update-progress-bar {
   width: 100%;
 }
+
+/* 插件页多选批量热更新工作台样式 */
+.batch-update-panel {
+  border-color: #bcded7;
+  background: var(--surface);
+}
+
+.batch-update-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  background: #f3faf8;
+}
+
+.batch-update-heading {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 280px;
+  align-items: center;
+  gap: 10px;
+}
+
+.batch-update-icon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  place-items: center;
+  border: 1px solid #bcded7;
+  border-radius: 7px;
+  background: var(--teal-soft);
+  color: var(--teal-dark);
+}
+
+.batch-update-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.batch-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.batch-select-all input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--teal);
+}
+
+.batch-update-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 16px;
+  border-top: 1px solid #d5ebe5;
+  background: #f8fcfb;
+}
+
+.batch-update-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.batch-update-summary.error {
+  border-top-color: #ecc9c7;
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.batch-update-summary.warn {
+  border-top-color: #e5d3ad;
+  background: var(--amber-soft);
+  color: #80521b;
+}
+
+.batch-update-list {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.batch-update-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-soft);
+}
+
+.batch-update-row.is-selected {
+  border-color: #b8ddd3;
+  background: #f6fbfa;
+}
+
+.batch-update-row.is-incompatible {
+  background: #fafbfc;
+}
+
+.batch-update-row.is-done {
+  border-color: #b8ddd3;
+  background: #f3faf8;
+}
+
+.batch-update-row.is-error {
+  border-color: #ecc9c7;
+  background: #fff8f8;
+}
+
+.batch-row-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 2px;
+  cursor: pointer;
+}
+
+.batch-row-check input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--teal);
+}
+
+.batch-row-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.batch-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.batch-row-title strong {
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.batch-row-main .error-text {
+  margin: 0;
+  white-space: normal;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.batch-row-changelog {
+  margin-top: 2px;
+}
+
+.batch-row-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.batch-status-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #f4f7f9;
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.batch-status-pill.updating {
+  border-color: #9ed4c7;
+  background: var(--teal-soft);
+  color: var(--teal-dark);
+}
+
+.batch-status-pill.done {
+  border-color: #b8ddd3;
+  background: var(--teal-soft);
+  color: #11695f;
+}
+
+.batch-status-pill.error {
+  border-color: #ecc9c7;
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.batch-status-pill.cancelled {
+  border-color: #e5d3ad;
+  background: var(--amber-soft);
+  color: #80521b;
+}

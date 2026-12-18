@@ -488,3 +488,143 @@ func TestBuildUpdateStateViewExposesPluginLicenseMetadata(t *testing.T) {
 		t.Fatalf("missing installable plugins: licensed=%v free=%v", foundLicensed, foundFree)
 	}
 }
+
+func TestOnlineBatchSequentialHotUpdateMultiplePlugins(t *testing.T) {
+	baseDir := t.TempDir()
+	app := newTestAppWithDir(t, baseDir)
+	exeBytes := buildEchoPluginBytes(t)
+
+	// 插件 A：运行中；插件 B：已安装但停用；两者均携带各自的 plugin-data 存档
+	installLocal := func(name, version, saveJSON string) string {
+		dir := filepath.Join(app.pluginsDir(), name)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		manifest := fmt.Sprintf(`{"name":%q,"displayName":%q,"version":%q,"pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["echo-plugin.exe"]}}`, name, name, version)
+		if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "echo-plugin.exe"), exeBytes, 0755); err != nil {
+			t.Fatal(err)
+		}
+		dataPath := filepath.Join(app.pluginDataDir(name), "save.json")
+		if err := os.MkdirAll(filepath.Dir(dataPath), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dataPath, []byte(saveJSON), 0644); err != nil {
+			t.Fatal(err)
+		}
+		return dataPath
+	}
+
+	dataPathA := installLocal("batch-alpha", "1.0.0", `{"slot":"alpha"}`)
+	dataPathB := installLocal("batch-beta", "1.0.0", `{"slot":"beta"}`)
+
+	if err := app.refreshPluginManifests(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.SetPluginEnabled("batch-beta", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.StartPlugin("batch-alpha"); err != nil {
+		t.Fatalf("StartPlugin batch-alpha failed: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = app.StopAllPlugins()
+	})
+
+	zipA, sizeA, shaA := makeSignedPluginZip(t, "batch-alpha", "1.0.1", exeBytes)
+	zipB, sizeB, shaB := makeSignedPluginZip(t, "batch-beta", "1.0.2", exeBytes)
+
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	payload := updater.ManifestPayload{
+		SchemaVersion: 1,
+		AppID:         updater.DefaultAppID,
+		DisplayName:   "Srelm",
+		AppType:       updater.AppTypeDesktopModular,
+		Channel:       "stable",
+		GeneratedAt:   "2026-12-19T01:00:00Z",
+		Plugins: map[string]updater.PluginRelease{
+			"batch-alpha": {
+				DisplayName:        "batch-alpha",
+				Version:            "1.0.1",
+				PluginAPIVersion:   1,
+				EventSchemaVersion: 1,
+				MinBaseVersion:     appVersion,
+				AssetID:            "plugin:batch-alpha:1.0.1",
+				Filename:           "batch-alpha-v1.0.1.zip",
+				Size:               sizeA,
+				SHA256:             shaA,
+			},
+			"batch-beta": {
+				DisplayName:        "batch-beta",
+				Version:            "1.0.2",
+				PluginAPIVersion:   1,
+				EventSchemaVersion: 1,
+				MinBaseVersion:     appVersion,
+				AssetID:            "plugin:batch-beta:1.0.2",
+				Filename:           "batch-beta-v1.0.2.zip",
+				Size:               sizeB,
+				SHA256:             shaB,
+			},
+		},
+	}
+
+	srv := startMockUpdateServer(t, priv, payload, map[string][]byte{
+		"plugin:batch-alpha:1.0.1": zipA,
+		"plugin:batch-beta:1.0.2":  zipB,
+	})
+	defer srv.Close()
+
+	app.updateMgr.mu.Lock()
+	app.updateMgr.baseURL = srv.URL
+	app.updateMgr.publicKeys = map[string]ed25519.PublicKey{"test-key": pub}
+	app.updateMgr.httpClient = srv.Client()
+	app.updateMgr.mu.Unlock()
+
+	view, err := app.CheckUpdates(true)
+	if err != nil {
+		t.Fatalf("CheckUpdates failed: %v", err)
+	}
+	if !view.Plugins["batch-alpha"].UpdateAvailable || !view.Plugins["batch-beta"].UpdateAvailable {
+		t.Fatalf("expected both plugins updatable, got %+v", view.Plugins)
+	}
+
+	if _, err := app.UpdatePluginOnline("batch-alpha"); err != nil {
+		t.Fatalf("UpdatePluginOnline batch-alpha failed: %v", err)
+	}
+	snap, err := app.UpdatePluginOnline("batch-beta")
+	if err != nil {
+		t.Fatalf("UpdatePluginOnline batch-beta failed: %v", err)
+	}
+
+	var itemA, itemB *PluginView
+	for i := range snap.Plugins {
+		switch snap.Plugins[i].Name {
+		case "batch-alpha":
+			itemA = &snap.Plugins[i]
+		case "batch-beta":
+			itemB = &snap.Plugins[i]
+		}
+	}
+	if itemA == nil || itemA.Version != "1.0.1" || !itemA.Running {
+		t.Fatalf("batch-alpha should be running at 1.0.1, got %+v", itemA)
+	}
+	if itemB == nil || itemB.Version != "1.0.2" || itemB.Enabled || itemB.Running {
+		t.Fatalf("batch-beta should remain disabled/stopped at 1.0.2, got %+v", itemB)
+	}
+
+	rawA, errA := os.ReadFile(dataPathA)
+	rawB, errB := os.ReadFile(dataPathB)
+	if errA != nil || string(rawA) != `{"slot":"alpha"}` {
+		t.Fatalf("batch-alpha data lost: %v %q", errA, rawA)
+	}
+	if errB != nil || string(rawB) != `{"slot":"beta"}` {
+		t.Fatalf("batch-beta data lost: %v %q", errB, rawB)
+	}
+
+	afterView := app.GetUpdateState()
+	if afterView.Plugins["batch-alpha"].UpdateAvailable || afterView.Plugins["batch-beta"].UpdateAvailable {
+		t.Fatalf("expected UpdateAvailable=false for both plugins after batch update, got %+v", afterView.Plugins)
+	}
+}

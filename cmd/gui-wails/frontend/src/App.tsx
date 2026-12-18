@@ -103,6 +103,16 @@ import {
   LicenseRequiredBadge,
 } from './components/OnlinePluginList'
 import {
+  PluginBatchUpdatePanel,
+  collectUpdatablePlugins,
+  findHighPrivilegeRunningTargets,
+  reconcileBatchUpdateSelection,
+  summarizeBatchRun,
+  type BatchPluginItemState,
+  type BatchUpdateRunState,
+  type UpdatablePluginEntry,
+} from './components/PluginBatchUpdatePanel'
+import {
   BASE_ONBOARDING_STEPS,
   BASE_ONBOARDING_STORAGE_KEY,
   OnboardingTour,
@@ -251,10 +261,46 @@ export default function App() {
   const [oneClickRunning, setOneClickRunning] = useState(false)
   const [oneClickStatus, setOneClickStatus] = useState('')
   const [oneClickError, setOneClickError] = useState('')
+  const [batchSelectedNames, setBatchSelectedNames] = useState<string[]>([])
+  const [batchUpdateRun, setBatchUpdateRun] = useState<BatchUpdateRunState | null>(null)
+  const [batchPanelOpen, setBatchPanelOpen] = useState(true)
   const baseTourCheckedRef = useRef(false)
   const startupPromptShownRef = useRef(false)
   const oneClickRunningRef = useRef(false)
   oneClickRunningRef.current = oneClickRunning
+  const batchKnownCompatibleRef = useRef<string[]>([])
+  const batchRunningRef = useRef(false)
+  const batchCancelRef = useRef(false)
+  const updatablePlugins = useMemo(
+    () => collectUpdatablePlugins(snapshot?.plugins ?? [], updateState?.plugins ?? {}),
+    [snapshot?.plugins, updateState?.plugins],
+  )
+  const compatibleUpdatableKey = useMemo(
+    () =>
+      updatablePlugins
+        .filter((item) => item.update.compatible)
+        .map((item) => item.plugin.name)
+        .join('\0'),
+    [updatablePlugins],
+  )
+  useEffect(() => {
+    const compatibleNames = compatibleUpdatableKey ? compatibleUpdatableKey.split('\0') : []
+    setBatchSelectedNames((prev) => {
+      const reconciled = reconcileBatchUpdateSelection(
+        prev,
+        batchKnownCompatibleRef.current,
+        compatibleNames,
+      )
+      batchKnownCompatibleRef.current = reconciled.known
+      if (
+        reconciled.selected.length === prev.length &&
+        reconciled.selected.every((name, idx) => name === prev[idx])
+      ) {
+        return prev
+      }
+      return reconciled.selected
+    })
+  }, [compatibleUpdatableKey])
   const nextLogIdRef = useRef(1)
   const nextLogId = () => nextLogIdRef.current++
   const closeDialogRef = useRef<HTMLFormElement>(null)
@@ -825,6 +871,9 @@ export default function App() {
     execute('check-updates', async () => {
       const next = await CheckUpdates(true)
       setUpdateState(next)
+      if (!batchRunningRef.current) {
+        setBatchUpdateRun(null)
+      }
       const count =
         (next.base?.updateAvailable ? 1 : 0) +
         Object.values(next.plugins ?? {}).filter((item) => item.updateAvailable).length
@@ -865,10 +914,32 @@ export default function App() {
           applySnapshot(next)
           setDetail(null)
           setUpdateState(await GetUpdateState())
+          setBatchUpdateRun((current) => {
+            if (!current || current.running || !current.items[name]) return current
+            const nextRun: BatchUpdateRunState = {
+              ...current,
+              items: {
+                ...current.items,
+                [name]: { ...current.items[name], status: 'done', error: undefined },
+              },
+            }
+            const summary = summarizeBatchRun(nextRun)
+            if (
+              summary.error === 0 &&
+              summary.cancelled === 0 &&
+              summary.pending === 0 &&
+              summary.updating === 0
+            ) {
+              return null
+            }
+            return { ...nextRun, completedCount: summary.done }
+          })
         },
         `插件 ${pluginLabel(name)} 已热更新至 v${remote?.latestVersion || ''}`,
-        { refreshOnError: true },
-      )
+        { refreshOnError: true, rethrow: true },
+      ).catch(() => {
+        setUpdateProgress((cur) => (cur?.target === name ? null : cur))
+      })
     }
     if (item?.running && Boolean(item?.permissions?.keyboardMouse || item?.permissions?.overlay)) {
       confirmAndRun(
@@ -881,6 +952,220 @@ export default function App() {
       return
     }
     void run()
+  }
+
+  const runBatchUpdateTargets = (rawNames: string[]) => {
+    if (batchRunningRef.current || anyBusy) return
+    const wanted = new Set(rawNames)
+    const targetEntries: UpdatablePluginEntry[] = updatablePlugins.filter(
+      (entry) => wanted.has(entry.plugin.name) && entry.update.compatible,
+    )
+    if (targetEntries.length === 0) return
+
+    const executeBatch = async () => {
+      if (batchRunningRef.current) return
+      batchRunningRef.current = true
+      batchCancelRef.current = false
+      setBatchPanelOpen(true)
+
+      const order = targetEntries.map((entry) => entry.plugin.name)
+      const currentItems: Record<string, BatchPluginItemState> = {}
+      for (const entry of targetEntries) {
+        currentItems[entry.plugin.name] = {
+          name: entry.plugin.name,
+          displayName: entry.update.displayName || entry.plugin.displayName || entry.plugin.name,
+          fromVersion: entry.plugin.version,
+          toVersion: entry.update.latestVersion,
+          status: 'pending',
+        }
+      }
+
+      let completedCount = 0
+      setBatchUpdateRun({
+        running: true,
+        cancelRequested: false,
+        total: targetEntries.length,
+        completedCount: 0,
+        currentName: order[0],
+        currentIndex: 1,
+        items: { ...currentItems },
+        order,
+      })
+
+      try {
+        await execute('batch-online-update', async () => {
+          for (let index = 0; index < targetEntries.length; index += 1) {
+            const entry = targetEntries[index]
+            const name = entry.plugin.name
+
+            if (batchCancelRef.current) {
+              for (let rem = index; rem < targetEntries.length; rem += 1) {
+                const remName = targetEntries[rem].plugin.name
+                currentItems[remName] = { ...currentItems[remName], status: 'cancelled' }
+              }
+              break
+            }
+
+            currentItems[name] = {
+              ...currentItems[name],
+              status: 'updating',
+              error: undefined,
+            }
+            setBatchUpdateRun({
+              running: true,
+              cancelRequested: batchCancelRef.current,
+              total: targetEntries.length,
+              completedCount,
+              currentName: name,
+              currentIndex: index + 1,
+              items: { ...currentItems },
+              order,
+            })
+
+            try {
+              const next = await UpdatePluginOnline(name)
+              applySnapshot(next)
+              setDetail(null)
+              currentItems[name] = {
+                ...currentItems[name],
+                status: 'done',
+                error: undefined,
+              }
+              completedCount += 1
+            } catch (error) {
+              const errMsg = formatError(error)
+              currentItems[name] = {
+                ...currentItems[name],
+                status: 'error',
+                error: errMsg,
+              }
+              setUpdateProgress((cur) => (cur?.target === name ? null : cur))
+              try {
+                applySnapshot(await GetSnapshot())
+              } catch {
+                // 忽略刷新快照异常，保留单插件失败原因
+              }
+              if (errMsg.includes('应用正在关闭')) {
+                for (let rem = index + 1; rem < targetEntries.length; rem += 1) {
+                  const remName = targetEntries[rem].plugin.name
+                  currentItems[remName] = { ...currentItems[remName], status: 'cancelled' }
+                }
+                break
+              }
+            }
+
+            setBatchUpdateRun({
+              running: true,
+              cancelRequested: batchCancelRef.current,
+              total: targetEntries.length,
+              completedCount,
+              currentName: name,
+              currentIndex: index + 1,
+              items: { ...currentItems },
+              order,
+            })
+          }
+
+          try {
+            setUpdateState(await GetUpdateState())
+          } catch {
+            // 保留批量结果视图，不掩盖各插件更新状态
+          }
+
+          const finalState: BatchUpdateRunState = {
+            running: false,
+            cancelRequested: batchCancelRef.current,
+            total: targetEntries.length,
+            completedCount,
+            currentName: '',
+            currentIndex: targetEntries.length,
+            items: { ...currentItems },
+            order,
+          }
+          const summary = summarizeBatchRun(finalState)
+          if (summary.error === 0 && summary.cancelled === 0) {
+            setBatchUpdateRun(null)
+            showNotice(`已完成 ${summary.done} 个插件批量热更新`, 'success')
+          } else if (summary.error > 0) {
+            setBatchUpdateRun(finalState)
+            const cancelPart = summary.cancelled > 0 ? `，取消 ${summary.cancelled} 个` : ''
+            showNotice(
+              `批量热更新完成：成功 ${summary.done} 个，失败 ${summary.error} 个${cancelPart}`,
+              'error',
+            )
+          } else {
+            setBatchUpdateRun(finalState)
+            showNotice(
+              `已停止剩余批量更新：已完成 ${summary.done} 个，已取消 ${summary.cancelled} 个`,
+              'info',
+            )
+          }
+        })
+      } finally {
+        batchRunningRef.current = false
+        batchCancelRef.current = false
+      }
+    }
+
+    const highPrivilegeTargets = findHighPrivilegeRunningTargets(
+      snapshot.plugins,
+      targetEntries.map((entry) => entry.plugin.name),
+    )
+    if (highPrivilegeTargets.length > 0) {
+      const namesText = highPrivilegeTargets
+        .map((item) => item.displayName || item.name)
+        .join('、')
+      confirmAndRun(
+        '确认批量热更新插件',
+        `检测到「${namesText}」正在运行且声明了键鼠接管或覆盖层权限。本次共将热更新 ${targetEntries.length} 个插件，运行中的插件会短暂停止并自动重启恢复。是否继续？`,
+        '立即批量热更新',
+        'primary',
+        executeBatch,
+      )
+      return
+    }
+    void executeBatch()
+  }
+
+  const handleBatchUpdateSelected = () => {
+    runBatchUpdateTargets(batchSelectedNames)
+  }
+
+  const handleRetryFailedBatchUpdates = () => {
+    if (!batchUpdateRun || batchUpdateRun.running) return
+    const failedNames = batchUpdateRun.order.filter(
+      (name) => batchUpdateRun.items[name]?.status === 'error',
+    )
+    runBatchUpdateTargets(failedNames)
+  }
+
+  const handleCancelRemainingBatchUpdates = () => {
+    if (!batchRunningRef.current) return
+    batchCancelRef.current = true
+    setBatchUpdateRun((current) =>
+      current && current.running ? { ...current, cancelRequested: true } : current,
+    )
+  }
+
+  const handleToggleSelectUpdate = (name: string, checked: boolean) => {
+    setBatchSelectedNames((current) => {
+      if (checked) {
+        return current.includes(name) ? current : [...current, name]
+      }
+      return current.filter((item) => item !== name)
+    })
+  }
+
+  const handleToggleSelectAllUpdates = (checked: boolean) => {
+    if (!checked) {
+      setBatchSelectedNames([])
+      return
+    }
+    setBatchSelectedNames(
+      updatablePlugins
+        .filter((entry) => entry.update.compatible)
+        .map((entry) => entry.plugin.name),
+    )
   }
 
   const handleUpgradeBaseFromPluginPrompt = () => {
@@ -1456,6 +1741,17 @@ export default function App() {
               }
               updateState={updateState}
               updateProgress={updateProgress}
+              updatablePlugins={updatablePlugins}
+              batchSelectedNames={batchSelectedNames}
+              batchUpdateRun={batchUpdateRun}
+              batchPanelOpen={batchPanelOpen}
+              onToggleBatchPanel={() => setBatchPanelOpen((prev) => !prev)}
+              onToggleBatchSelect={handleToggleSelectUpdate}
+              onToggleBatchSelectAll={handleToggleSelectAllUpdates}
+              onBatchUpdateSelected={handleBatchUpdateSelected}
+              onRetryFailedBatchUpdates={handleRetryFailedBatchUpdates}
+              onCancelRemainingBatchUpdates={handleCancelRemainingBatchUpdates}
+              onDismissBatchRun={() => setBatchUpdateRun(null)}
               onCheckUpdates={() => void handleCheckUpdates()}
               onUpdateOnline={(name) => handleUpdatePluginOnline(name)}
               onInstallOnline={(name, displayName) => void handleInstallPluginOnline(name, displayName)}
@@ -2356,6 +2652,17 @@ function PluginsPage({
   onStopAll,
   updateState,
   updateProgress,
+  updatablePlugins,
+  batchSelectedNames,
+  batchUpdateRun,
+  batchPanelOpen,
+  onToggleBatchPanel,
+  onToggleBatchSelect,
+  onToggleBatchSelectAll,
+  onBatchUpdateSelected,
+  onRetryFailedBatchUpdates,
+  onCancelRemainingBatchUpdates,
+  onDismissBatchRun,
   onCheckUpdates,
   onUpdateOnline,
   onInstallOnline,
@@ -2380,6 +2687,17 @@ function PluginsPage({
   onStopAll: () => void
   updateState: main.UpdateStateView | null
   updateProgress: UpdateProgress | null
+  updatablePlugins: UpdatablePluginEntry[]
+  batchSelectedNames: string[]
+  batchUpdateRun: BatchUpdateRunState | null
+  batchPanelOpen: boolean
+  onToggleBatchPanel: () => void
+  onToggleBatchSelect: (name: string, checked: boolean) => void
+  onToggleBatchSelectAll: (checked: boolean) => void
+  onBatchUpdateSelected: () => void
+  onRetryFailedBatchUpdates: () => void
+  onCancelRemainingBatchUpdates: () => void
+  onDismissBatchRun: () => void
   onCheckUpdates: () => void
   onUpdateOnline: (name: string) => void
   onInstallOnline: (name: string, displayName: string) => void
@@ -2418,6 +2736,26 @@ function PluginsPage({
           </div>
         </div>
       </section>
+
+      <PluginBatchUpdatePanel
+        updatable={updatablePlugins}
+        selectedNames={batchSelectedNames}
+        batchRun={batchUpdateRun}
+        updateProgress={updateProgress}
+        open={batchPanelOpen}
+        anyBusy={anyBusy}
+        baseStaged={Boolean(updateState?.base?.staged)}
+        formatBytes={formatBytes}
+        formatProgressText={formatProgressText}
+        onToggleOpen={onToggleBatchPanel}
+        onToggleSelect={onToggleBatchSelect}
+        onToggleSelectAll={onToggleBatchSelectAll}
+        onUpdateSelected={onBatchUpdateSelected}
+        onRetryFailed={onRetryFailedBatchUpdates}
+        onCancelRemaining={onCancelRemainingBatchUpdates}
+        onDismissBatchRun={onDismissBatchRun}
+        onUpgradeBase={onUpgradeBase}
+      />
 
       <section className="work-panel plugins-panel">
         <div className="table-toolbar" data-tour-id="plugins-toolbar">
@@ -2587,7 +2925,7 @@ function PluginsPage({
           )}
         </div>
 
-        {activePluginProgress && (
+        {activePluginProgress && !batchUpdateRun?.running && (
           <div className="plugin-progress-strip">
             <div className="update-progress-bar">
               <div
