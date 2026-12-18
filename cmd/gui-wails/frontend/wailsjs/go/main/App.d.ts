@@ -20,6 +20,8 @@ export function DisconnectLive():Promise<main.LiveConnectionView>;
 
 export function DownloadBaseUpdate():Promise<main.UpdateStateView>;
 
+export function ExportEventRulesFile(arg1:string,arg2:eventrules.Document):Promise<string>;
+
 export function GetBilibiliAuth():Promise<live.AuthView>;
 
 export function GetEventRuleEditor(arg1:string):Promise<main.EventRuleEditorView>;
@@ -43,6 +45,8 @@ export function ImportPluginZip():Promise<main.Snapshot>;
 export function InstallPluginOnline(arg1:string):Promise<main.Snapshot>;
 
 export function LogoutBilibili():Promise<live.AuthView>;
+
+export function PickEventRulesImportFile(arg1:string):Promise<main.EventRuleImportFile>;
 
 export function PollQrLogin():Promise<live.AuthView>;
 

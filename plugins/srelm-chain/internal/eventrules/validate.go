@@ -90,6 +90,10 @@ func validateRule(rule Rule, index int) []error {
 		if rule.Action.Value <= 0 {
 			errs = append(errs, fmt.Errorf("%s：增加或减少的数值必须是大于 0 的整数", label))
 		}
+	case ActionMultiply:
+		if rule.Action.Value < 2 {
+			errs = append(errs, fmt.Errorf("%s：翻倍/乘倍的倍率必须是大于等于 2 的整数", label))
+		}
 	case ActionSet:
 		if rule.Action.Value == 0 {
 			errs = append(errs, fmt.Errorf("%s：设置固定值必须填写非零整数；如需归零请选择清零动作", label))

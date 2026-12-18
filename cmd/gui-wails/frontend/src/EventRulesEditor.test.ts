@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  filterRulesByEvents,
+  mergeImportedRules,
+  parseImportRulesText,
   parseUIDText,
+  serializeEventRulesDocument,
+  summarizeRulesByEvent,
   validateEditorDocument,
   validateEditorRule,
   type ErRule,
@@ -57,6 +62,152 @@ describe('event rules editor validation', () => {
     })
     expect(errors.some((message) => message.includes('重复'))).toBe(true)
     expect(errors.some((message) => message.includes('非负整数'))).toBe(true)
+  })
+
+  it('requires multiply factor to be an integer >= 2', () => {
+    expect(
+      validateEditorRule(
+        rule({ action: { type: 'multiply', value: 2, allowNegative: false } }),
+        0,
+      ),
+    ).toEqual([])
+    const tooSmall = validateEditorRule(
+      rule({ action: { type: 'multiply', value: 1, allowNegative: false } }),
+      0,
+    )
+    expect(tooSmall.some((message) => message.includes('大于等于 2'))).toBe(true)
+    const zeroVal = validateEditorRule(
+      rule({ action: { type: 'multiply', value: 0, allowNegative: false } }),
+      0,
+    )
+    expect(zeroVal.some((message) => message.includes('大于等于 2'))).toBe(true)
+  })
+})
+
+describe('event rules import/export helpers', () => {
+  it('filters by selected events and serializes clean rules.json format', () => {
+    const giftRule = rule({
+      id: 'g1',
+      event: 'gift',
+      match: { giftName: '摩天轮', minQuantity: 1, text: 'ignored-noise' },
+      action: { type: 'multiply', value: 2, allowNegative: false },
+    })
+    const danmuRule = rule({
+      id: 'd1',
+      event: 'danmu',
+      match: { text: '加锁', textMode: 'contains' },
+      action: { type: 'add', value: 5, allowNegative: false },
+    })
+    const filtered = filterRulesByEvents(
+      { schemaVersion: 1, rules: [giftRule, danmuRule] },
+      ['gift'],
+    )
+    expect(filtered.rules).toHaveLength(1)
+    expect(filtered.rules[0].id).toBe('g1')
+    expect(filtered.rules[0].match).toEqual({ giftName: '摩天轮', minQuantity: 1 })
+    const jsonText = serializeEventRulesDocument(filtered)
+    expect(jsonText).toContain('"multiply"')
+    expect(jsonText).not.toContain('ignored-noise')
+    expect(summarizeRulesByEvent([giftRule, danmuRule])).toEqual([
+      { event: 'gift', label: '礼物', count: 1 },
+      { event: 'danmu', label: '弹幕', count: 1 },
+    ])
+  })
+
+  it('parses valid JSON with BOM and rejects malformed or empty imports', () => {
+    const validText =
+      '\uFEFF' +
+      JSON.stringify({
+        schemaVersion: 1,
+        rules: [
+          {
+            id: 'imp-1',
+            title: '摩天轮翻倍',
+            enabled: true,
+            event: 'gift',
+            extraUnknownKey: 'stripped',
+            userFilter: { enabled: false },
+            match: { giftName: '摩天轮', minQuantity: 1 },
+            action: { type: 'multiply', value: 2, allowNegative: false },
+          },
+        ],
+      })
+    const ok = parseImportRulesText(validText)
+    expect(ok.errors).toEqual([])
+    expect(ok.doc?.rules).toHaveLength(1)
+    expect(ok.doc?.rules[0].action).toEqual({
+      type: 'multiply',
+      value: 2,
+      allowNegative: false,
+    })
+
+    expect(parseImportRulesText('   ').doc).toBeNull()
+    expect(parseImportRulesText('{bad json').errors[0]).toContain('JSON 格式无效')
+    expect(
+      parseImportRulesText(JSON.stringify({ schemaVersion: 2, rules: [] })).errors[0],
+    ).toContain('schemaVersion')
+    expect(
+      parseImportRulesText(JSON.stringify({ schemaVersion: 1, rules: [] })).errors[0],
+    ).toContain('不包含任何规则')
+    expect(
+      parseImportRulesText(
+        JSON.stringify({
+          schemaVersion: 1,
+          rules: [
+            {
+              id: 'bad-mul',
+              title: '坏倍率',
+              enabled: true,
+              event: 'gift',
+              userFilter: { enabled: false },
+              match: { giftName: '小心心', minQuantity: 'not-int' },
+              action: { type: 'multiply', value: 1, allowNegative: false },
+            },
+          ],
+        }),
+      ).doc,
+    ).toBeNull()
+  })
+
+  it('merges imported rules across merge, replace-events and replace-all modes', () => {
+    const current = {
+      schemaVersion: 1,
+      rules: [
+        rule({ id: 'g1', title: '现有礼物', event: 'gift' }),
+        rule({
+          id: 'd1',
+          title: '现有弹幕',
+          event: 'danmu',
+          match: { text: '锁', textMode: 'contains' },
+        }),
+      ],
+    }
+    const imported = {
+      schemaVersion: 1,
+      rules: [
+        rule({
+          id: 'g1',
+          title: '导入礼物',
+          event: 'gift',
+          action: { type: 'multiply', value: 2, allowNegative: false },
+        }),
+      ],
+    }
+
+    let seq = 0
+    const alloc = () => `gen_${++seq}`
+
+    const merged = mergeImportedRules(current, imported, 'merge', alloc)
+    expect(merged.rules.map((r) => r.id)).toEqual(['g1', 'd1', 'gen_1'])
+
+    const replacedEvents = mergeImportedRules(current, imported, 'replace-events', alloc)
+    expect(replacedEvents.rules).toHaveLength(2)
+    expect(replacedEvents.rules.map((r) => r.id)).toEqual(['d1', 'g1'])
+    expect(replacedEvents.rules[1].title).toBe('导入礼物')
+
+    const replacedAll = mergeImportedRules(current, imported, 'replace-all', alloc)
+    expect(replacedAll.rules).toHaveLength(1)
+    expect(replacedAll.rules[0].title).toBe('导入礼物')
   })
 })
 

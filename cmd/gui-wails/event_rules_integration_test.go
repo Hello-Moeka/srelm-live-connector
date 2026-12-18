@@ -146,6 +146,45 @@ func TestEventRulesRoundTripThroughChainPlugin(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(pluginData, "rules.json.bak")); err != nil {
 		t.Fatalf("rules backup missing: %v", err)
 	}
+
+	mulDoc := eventrules.Document{
+		SchemaVersion: eventrules.SchemaVersion,
+		Rules: []eventrules.Rule{{
+			ID:      "gift-mul-double",
+			Title:   "摩天轮翻倍",
+			Enabled: true,
+			Event:   eventrules.EventGift,
+			Match: eventrules.Match{
+				GiftName:    "摩天轮",
+				MinQuantity: 1,
+			},
+			Action: eventrules.Action{
+				Type:  eventrules.ActionMultiply,
+				Value: 2,
+			},
+		}},
+	}
+	if _, err := app.SaveEventRuleDraft(manifest.Name, mulDoc); err != nil {
+		t.Fatalf("save multiply draft: %v", err)
+	}
+	mulResult, err := app.TestEventRule(manifest.Name, mulDoc.Rules[0], eventrules.TestInput{
+		GiftName: "摩天轮",
+		Quantity: 2,
+		Current:  100,
+	})
+	if err != nil {
+		t.Fatalf("test multiply rule: %v", err)
+	}
+	if !mulResult.Matched || mulResult.ValueAfter != 400 || mulResult.Multiplier != 2 {
+		t.Fatalf("multiply test result = %+v, want matched after=400 multiplier=2", mulResult)
+	}
+	mulApplied, err := app.ApplyEventRules(manifest.Name, mulDoc)
+	if err != nil {
+		t.Fatalf("apply multiply rule: %v", err)
+	}
+	if mulApplied.Dirty {
+		t.Fatal("applied multiply rules should not be dirty")
+	}
 }
 
 func freeTCPPort(t *testing.T) int {

@@ -1,5 +1,6 @@
 import {
   KeyboardEvent as ReactKeyboardEvent,
+  RefObject,
   useEffect,
   useRef,
   useState,
@@ -11,23 +12,30 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Clipboard,
   Copy,
+  Download,
   FlaskConical,
+  FolderOpen,
   GripVertical,
   Plus,
   RefreshCw,
   Save,
   Send,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react'
 import {
   ApplyEventRules,
+  ExportEventRulesFile,
   GetEventRuleEditor,
+  PickEventRulesImportFile,
   SaveEventRuleDraft,
   TestEventRule,
 } from '../wailsjs/go/main/App'
 import { eventrules } from '../wailsjs/go/models'
+import { ClipboardGetText, ClipboardSetText } from '../wailsjs/runtime/runtime'
 import './EventRulesEditor.css'
 
 export interface ErUserFilter {
@@ -152,9 +160,12 @@ const INTERACT_LABELS: Record<number, string> = {
 const ACTION_LABELS: Record<string, string> = {
   add: '累加',
   subtract: '扣减',
+  multiply: '翻倍 / 乘倍',
   set: '设为固定值',
   reset: '清零',
 }
+
+export type ImportRuleMode = 'merge' | 'replace-events' | 'replace-all'
 
 function toWailsDocument(doc: ErDocument): eventrules.Document {
   return eventrules.Document.createFrom(doc)
@@ -250,6 +261,10 @@ function actionValueError(action: ErAction, label: string): string | null {
   if (action.type === 'add' || action.type === 'subtract') {
     if (!Number.isInteger(value) || value <= 0) {
       return label + '：增加或减少的数值必须是大于 0 的整数'
+    }
+  } else if (action.type === 'multiply') {
+    if (!Number.isInteger(value) || value < 2) {
+      return label + '：翻倍/乘倍的倍率必须是大于等于 2 的整数'
     }
   } else if (action.type === 'set') {
     if (!Number.isInteger(value) || value === 0) {
@@ -386,6 +401,304 @@ export function formatUIDs(uids?: number[]): string {
   return (uids || []).join('\n')
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function cleanMatchForEvent(event: string, match: ErMatch): ErMatch {
+  const src = match || ({} as ErMatch)
+  if (event === 'gift') {
+    return { giftName: src.giftName || '', minQuantity: src.minQuantity ?? 0 }
+  }
+  if (event === 'guard') {
+    return { guardLevel: src.guardLevel ?? 0, minQuantity: src.minQuantity ?? 0 }
+  }
+  if (event === 'superchat') {
+    return { minAmount: src.minAmount ?? 0 }
+  }
+  if (event === 'interact') {
+    return { interactType: src.interactType ?? 0 }
+  }
+  if (event === 'danmu') {
+    return { text: src.text || '', textMode: src.textMode || 'contains' }
+  }
+  return { ...src }
+}
+
+function cleanRuleForSerialization(rule: ErRule): ErRule {
+  const uids = Array.isArray(rule.userFilter?.uids)
+    ? rule.userFilter.uids.filter((uid) => Number.isInteger(uid) && uid > 0)
+    : []
+  const userFilter: ErUserFilter = { enabled: Boolean(rule.userFilter?.enabled) }
+  if (uids.length > 0) {
+    userFilter.uids = uids
+  }
+  const actionType = rule.action?.type || 'add'
+  const action: ErAction = {
+    type: actionType,
+    allowNegative: Boolean(rule.action?.allowNegative),
+  }
+  if (actionType !== 'reset') {
+    action.value = rule.action?.value ?? 0
+  }
+  return {
+    id: rule.id,
+    title: rule.title || '',
+    enabled: Boolean(rule.enabled),
+    event: rule.event,
+    userFilter: userFilter,
+    match: cleanMatchForEvent(rule.event, rule.match),
+    action: action,
+  }
+}
+
+export function filterRulesByEvents(doc: ErDocument, events: string[]): ErDocument {
+  const selected: Record<string, boolean> = {}
+  events.forEach((event) => {
+    selected[event] = true
+  })
+  return {
+    schemaVersion: 1,
+    rules: (doc.rules || [])
+      .filter((rule) => selected[rule.event])
+      .map(cleanRuleForSerialization),
+  }
+}
+
+export function serializeEventRulesDocument(doc: ErDocument): string {
+  const clean: ErDocument = {
+    schemaVersion: 1,
+    rules: (doc.rules || []).map(cleanRuleForSerialization),
+  }
+  return JSON.stringify(clean, null, 2) + '\n'
+}
+
+export function summarizeRulesByEvent(
+  rules: ErRule[],
+): Array<{ event: string; label: string; count: number }> {
+  const counts: Record<string, number> = {}
+  for (const rule of rules) {
+    counts[rule.event] = (counts[rule.event] || 0) + 1
+  }
+  return EVENT_TABS.filter((tab) => (counts[tab.id] || 0) > 0).map((tab) => ({
+    event: tab.id,
+    label: tab.label,
+    count: counts[tab.id] || 0,
+  }))
+}
+
+function readOptionalIntField(
+  obj: Record<string, unknown>,
+  key: string,
+  label: string,
+  errs: string[],
+): number | undefined {
+  if (obj[key] === undefined) {
+    return undefined
+  }
+  if (typeof obj[key] !== 'number' || !Number.isInteger(obj[key])) {
+    errs.push(`${label}：${key} 必须是整数`)
+    return undefined
+  }
+  return obj[key] as number
+}
+
+function readOptionalStringField(
+  obj: Record<string, unknown>,
+  key: string,
+  label: string,
+  errs: string[],
+): string | undefined {
+  if (obj[key] === undefined) {
+    return undefined
+  }
+  if (typeof obj[key] !== 'string') {
+    errs.push(`${label}：${key} 必须是字符串`)
+    return undefined
+  }
+  return obj[key] as string
+}
+
+export function parseImportRulesText(text: string): { doc: ErDocument | null; errors: string[] } {
+  const trimmed = text.replace(/^\uFEFF/, '').trim()
+  if (!trimmed) {
+    return { doc: null, errors: ['请输入或选择要导入的 JSON 规则内容'] }
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch (error) {
+    return { doc: null, errors: ['JSON 格式无效：' + formatApiError(error)] }
+  }
+  if (!isPlainRecord(parsed)) {
+    return { doc: null, errors: ['导入 JSON 顶层必须是对象（与 rules.json 一致）'] }
+  }
+  if (parsed.schemaVersion !== 1) {
+    return { doc: null, errors: ['规则 schemaVersion 必须为 1'] }
+  }
+  if (!Array.isArray(parsed.rules)) {
+    return { doc: null, errors: ['导入 JSON 缺少 rules 数组'] }
+  }
+  if (parsed.rules.length === 0) {
+    return { doc: null, errors: ['导入内容不包含任何规则'] }
+  }
+
+  const shapeErrors: string[] = []
+  const normalizedRules: ErRule[] = []
+  parsed.rules.forEach((rawItem, index) => {
+    const label = `第 ${index + 1} 条规则`
+    if (!isPlainRecord(rawItem)) {
+      shapeErrors.push(`${label}必须是 JSON 对象`)
+      return
+    }
+    const id = typeof rawItem.id === 'string' ? rawItem.id.trim() : ''
+    if (rawItem.id !== undefined && typeof rawItem.id !== 'string') {
+      shapeErrors.push(`${label}：id 必须是字符串`)
+    }
+    const title = typeof rawItem.title === 'string' ? rawItem.title : ''
+    if (rawItem.title !== undefined && typeof rawItem.title !== 'string') {
+      shapeErrors.push(`${label}：title 必须是字符串`)
+    }
+    if (typeof rawItem.enabled !== 'boolean') {
+      shapeErrors.push(`${label}：enabled 必须是布尔值`)
+    }
+    const event = typeof rawItem.event === 'string' ? rawItem.event : ''
+    if (typeof rawItem.event !== 'string') {
+      shapeErrors.push(`${label}：event 必须是字符串`)
+    }
+
+    let userFilter: ErUserFilter = { enabled: false, uids: [] }
+    if (!isPlainRecord(rawItem.userFilter)) {
+      shapeErrors.push(`${label}：缺少 userFilter 对象`)
+    } else {
+      if (typeof rawItem.userFilter.enabled !== 'boolean') {
+        shapeErrors.push(`${label}：userFilter.enabled 必须是布尔值`)
+      }
+      const uids: number[] = []
+      if (rawItem.userFilter.uids !== undefined) {
+        if (!Array.isArray(rawItem.userFilter.uids)) {
+          shapeErrors.push(`${label}：userFilter.uids 必须是整数数组`)
+        } else {
+          for (const uid of rawItem.userFilter.uids) {
+            if (typeof uid !== 'number' || !Number.isInteger(uid)) {
+              shapeErrors.push(`${label}：userFilter.uids 中存在非整数项`)
+            } else {
+              uids.push(uid)
+            }
+          }
+        }
+      }
+      userFilter = { enabled: Boolean(rawItem.userFilter.enabled), uids: uids }
+    }
+
+    let match: ErMatch = {}
+    if (!isPlainRecord(rawItem.match)) {
+      shapeErrors.push(`${label}：缺少 match 对象`)
+    } else {
+      const m = rawItem.match
+      match = {
+        text: readOptionalStringField(m, 'text', label, shapeErrors),
+        textMode: readOptionalStringField(m, 'textMode', label, shapeErrors),
+        giftName: readOptionalStringField(m, 'giftName', label, shapeErrors),
+        minQuantity: readOptionalIntField(m, 'minQuantity', label, shapeErrors),
+        guardLevel: readOptionalIntField(m, 'guardLevel', label, shapeErrors),
+        minAmount: readOptionalIntField(m, 'minAmount', label, shapeErrors),
+        interactType: readOptionalIntField(m, 'interactType', label, shapeErrors),
+      }
+    }
+
+    let action: ErAction = { type: 'add', allowNegative: false }
+    if (!isPlainRecord(rawItem.action)) {
+      shapeErrors.push(`${label}：缺少 action 对象`)
+    } else {
+      const a = rawItem.action
+      if (typeof a.type !== 'string') {
+        shapeErrors.push(`${label}：action.type 必须是字符串`)
+      }
+      if (a.allowNegative !== undefined && typeof a.allowNegative !== 'boolean') {
+        shapeErrors.push(`${label}：action.allowNegative 必须是布尔值`)
+      }
+      const value = readOptionalIntField(a, 'value', label, shapeErrors)
+      action = {
+        type: typeof a.type === 'string' ? a.type : '',
+        value: value,
+        allowNegative: Boolean(a.allowNegative),
+      }
+    }
+
+    normalizedRules.push(
+      cleanRuleForSerialization({
+        id: id,
+        title: title,
+        enabled: Boolean(rawItem.enabled),
+        event: event,
+        userFilter: userFilter,
+        match: match,
+        action: action,
+      }),
+    )
+  })
+
+  if (shapeErrors.length > 0) {
+    return { doc: null, errors: shapeErrors }
+  }
+
+  const doc: ErDocument = { schemaVersion: 1, rules: normalizedRules }
+  const validationErrors = validateEditorDocument(doc)
+  if (validationErrors.length > 0) {
+    return { doc: null, errors: validationErrors }
+  }
+  return { doc: doc, errors: [] }
+}
+
+export function mergeImportedRules(
+  current: ErDocument,
+  imported: ErDocument,
+  mode: ImportRuleMode,
+  allocId: () => string = newRuleId,
+): ErDocument {
+  const importedClean = (imported.rules || []).map(cleanRuleForSerialization)
+  if (mode === 'replace-all') {
+    return {
+      schemaVersion: 1,
+      rules: importedClean,
+    }
+  }
+
+  const importedEvents: Record<string, boolean> = {}
+  importedClean.forEach((rule) => {
+    importedEvents[rule.event] = true
+  })
+
+  const baseRules =
+    mode === 'replace-events'
+      ? (current.rules || [])
+          .filter((rule) => !importedEvents[rule.event])
+          .map(cleanRuleForSerialization)
+      : (current.rules || []).map(cleanRuleForSerialization)
+
+  const usedIds: Record<string, boolean> = {}
+  baseRules.forEach((rule) => {
+    if (rule.id) {
+      usedIds[rule.id] = true
+    }
+  })
+
+  const appended = importedClean.map((rule) => {
+    let nextId = rule.id || allocId()
+    while (usedIds[nextId]) {
+      nextId = allocId()
+    }
+    usedIds[nextId] = true
+    return { ...rule, id: nextId }
+  })
+
+  return {
+    schemaVersion: 1,
+    rules: baseRules.concat(appended),
+  }
+}
+
 function moveRuleTab(
   event: ReactKeyboardEvent<HTMLButtonElement>,
   onChange: (tab: string) => void,
@@ -456,6 +769,12 @@ function actionSummary(rule: ErRule, unit: string): string {
     }
     return '-' + value + suffix
   }
+  if (action.type === 'multiply') {
+    if (value === undefined || value < 2) {
+      return '未填写'
+    }
+    return '×' + value
+  }
   if (action.type === 'set') {
     if (value === undefined || value === 0) {
       return '未填写'
@@ -486,6 +805,93 @@ function defaultTestForm(rule: ErRule, defaultValue: number): TestFormState {
     quantity: String(Math.max(match.minQuantity || 0, 1)),
     amount: String(Math.max(match.minAmount || 0, 1)),
     current: String(defaultValue || 0),
+  }
+}
+
+function useModalDialogA11y(
+  open: boolean,
+  busy: boolean,
+  onClose: () => void,
+  dialogRef: RefObject<HTMLElement>,
+) {
+  const returnFocusRef = useRef<HTMLElement | null>(null)
+  const busyRef = useRef(busy)
+  busyRef.current = busy
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  useEffect(() => {
+    if (!open) return
+    returnFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const focusableSelector = [
+      'button:not([disabled])',
+      'input:not([disabled])',
+      'select:not([disabled])',
+      'textarea:not([disabled])',
+      '[href]',
+      '[tabindex]:not([tabindex="-1"])',
+    ].join(',')
+    const frame = window.requestAnimationFrame(() => {
+      dialogRef.current?.querySelector<HTMLElement>(focusableSelector)?.focus()
+    })
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busyRef.current) {
+        event.preventDefault()
+        onCloseRef.current()
+        return
+      }
+      if (event.key !== 'Tab') return
+      const surface = dialogRef.current
+      if (!surface) return
+      const items = Array.from(surface.querySelectorAll<HTMLElement>(focusableSelector))
+      if (items.length === 0) {
+        event.preventDefault()
+        return
+      }
+      const first = items[0]
+      const last = items[items.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      document.removeEventListener('keydown', onKeyDown)
+      returnFocusRef.current?.focus()
+    }
+  }, [open, dialogRef])
+}
+
+async function writeClipboardText(text: string): Promise<void> {
+  try {
+    const ok = await ClipboardSetText(text)
+    if (ok) {
+      return
+    }
+  } catch {
+    // 尝试浏览器 Clipboard API 回退
+  }
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    await navigator.clipboard.writeText(text)
+    return
+  }
+  throw new Error('写入剪贴板失败')
+}
+
+async function readClipboardText(): Promise<string> {
+  try {
+    return await ClipboardGetText()
+  } catch {
+    if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+      return await navigator.clipboard.readText()
+    }
+    throw new Error('读取剪贴板失败')
   }
 }
 
@@ -532,6 +938,14 @@ export function EventRulesEditor(props: EditorProps) {
   const [testBusy, setTestBusy] = useState(false)
   const [testResult, setTestResult] = useState<ErTestResult | null>(null)
   const [testError, setTestError] = useState('')
+  const [exportOpen, setExportOpen] = useState(false)
+  const [exportEvents, setExportEvents] = useState<Record<string, boolean>>({})
+  const [exportBusy, setExportBusy] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [importText, setImportText] = useState('')
+  const [importMode, setImportMode] = useState<ImportRuleMode>('merge')
+  const [importBusy, setImportBusy] = useState(false)
+  const [importSourceName, setImportSourceName] = useState('')
   const seqRef = useRef(0)
   const lastSavedRef = useRef(JSON.stringify(normalizeDoc(initial.draft)))
   const mountedRef = useRef(false)
@@ -541,60 +955,16 @@ export function EventRulesEditor(props: EditorProps) {
   numberDraftsRef.current = numberDrafts
   const armedTimer = useRef(0)
   const testDialogRef = useRef<HTMLFormElement>(null)
-  const testDialogReturnFocus = useRef<HTMLElement | null>(null)
-  const testBusyRef = useRef(testBusy)
-  testBusyRef.current = testBusy
+  const exportDialogRef = useRef<HTMLDivElement>(null)
+  const importDialogRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     onDirtyChange?.(dirty)
   }, [dirty, onDirtyChange])
 
-  useEffect(() => {
-    if (!testRuleId) return
-    testDialogReturnFocus.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const focusableSelector = [
-      'button:not([disabled])',
-      'input:not([disabled])',
-      'select:not([disabled])',
-      'textarea:not([disabled])',
-      '[href]',
-      '[tabindex]:not([tabindex="-1"])',
-    ].join(',')
-    const frame = window.requestAnimationFrame(() => {
-      testDialogRef.current?.querySelector<HTMLElement>(focusableSelector)?.focus()
-    })
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !testBusyRef.current) {
-        event.preventDefault()
-        setTestRuleId(null)
-        return
-      }
-      if (event.key !== 'Tab') return
-      const surface = testDialogRef.current
-      if (!surface) return
-      const items = Array.from(surface.querySelectorAll<HTMLElement>(focusableSelector))
-      if (items.length === 0) {
-        event.preventDefault()
-        return
-      }
-      const first = items[0]
-      const last = items[items.length - 1]
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault()
-        last.focus()
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault()
-        first.focus()
-      }
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.cancelAnimationFrame(frame)
-      document.removeEventListener('keydown', onKeyDown)
-      testDialogReturnFocus.current?.focus()
-    }
-  }, [Boolean(testRuleId)])
+  useModalDialogA11y(Boolean(testRuleId), testBusy, () => setTestRuleId(null), testDialogRef)
+  useModalDialogA11y(exportOpen, exportBusy, () => setExportOpen(false), exportDialogRef)
+  useModalDialogA11y(importOpen, importBusy, () => setImportOpen(false), importDialogRef)
 
   const applyServerView = (view: EventRuleEditorView, adoptDraft: boolean) => {
     setMeta({
@@ -1081,11 +1451,202 @@ export function EventRulesEditor(props: EditorProps) {
     }
   }
 
+  const changeRuleActionType = (ruleID: string, nextType: string) => {
+    const key = numberDraftKey(ruleID, 'actionValue')
+    const hasDraft = hasNumberDraft(numberDraftsRef.current, key)
+    const draftVal = hasDraft ? parseIntegerDraft(numberDraftsRef.current[key]) : undefined
+    if (hasDraft) {
+      setNumberDrafts((prev) => {
+        const next = { ...prev }
+        delete next[key]
+        return next
+      })
+    }
+    updateRule(ruleID, (current) => {
+      const baseValue = draftVal !== undefined ? draftVal : current.action.value
+      const nextAction: ErAction = { ...current.action, type: nextType }
+      if (nextType === 'multiply') {
+        nextAction.value = baseValue !== undefined && baseValue >= 2 ? baseValue : 2
+      } else if (baseValue !== undefined) {
+        nextAction.value = baseValue
+      }
+      return { ...current, action: nextAction }
+    })
+  }
+
+  const openExportModal = () => {
+    const prepared = materializeNumberDrafts(draftRef.current, numberDraftsRef.current)
+    setDraft(prepared)
+    setNumberDrafts({})
+    const nonEmpty: Record<string, boolean> = {}
+    let hasAny = false
+    EVENT_TABS.forEach((tab) => {
+      const has = prepared.rules.some((rule) => rule.event === tab.id)
+      nonEmpty[tab.id] = has
+      if (has) {
+        hasAny = true
+      }
+    })
+    if (!hasAny) {
+      EVENT_TABS.forEach((tab) => {
+        nonEmpty[tab.id] = true
+      })
+    }
+    setExportEvents(nonEmpty)
+    setExportOpen(true)
+  }
+
+  const selectExportPreset = (preset: 'all' | 'current' | 'nonempty') => {
+    const next: Record<string, boolean> = {}
+    EVENT_TABS.forEach((tab) => {
+      if (preset === 'all') {
+        next[tab.id] = true
+      } else if (preset === 'current') {
+        next[tab.id] = tab.id === activeEvent
+      } else {
+        next[tab.id] = draft.rules.some((rule) => rule.event === tab.id)
+      }
+    })
+    setExportEvents(next)
+  }
+
+  const copyExportedRules = async () => {
+    const selected = EVENT_TABS.filter((tab) => exportEvents[tab.id]).map((tab) => tab.id)
+    const filtered = filterRulesByEvents(draftRef.current, selected)
+    if (filtered.rules.length === 0) {
+      onNotice('请至少选择 1 个包含规则的事件分类', 'error')
+      return
+    }
+    const errs = validateEditorDocument(filtered)
+    if (errs.length > 0) {
+      onNotice(errs[0], 'error')
+      return
+    }
+    setExportBusy(true)
+    try {
+      await writeClipboardText(serializeEventRulesDocument(filtered))
+      onNotice(`已复制 ${filtered.rules.length} 条规则 JSON 到剪贴板`, 'success')
+      setExportOpen(false)
+    } catch (error) {
+      onNotice(formatApiError(error), 'error')
+    } finally {
+      setExportBusy(false)
+    }
+  }
+
+  const saveExportedRulesFile = async () => {
+    const selected = EVENT_TABS.filter((tab) => exportEvents[tab.id]).map((tab) => tab.id)
+    const filtered = filterRulesByEvents(draftRef.current, selected)
+    if (filtered.rules.length === 0) {
+      onNotice('请至少选择 1 个包含规则的事件分类', 'error')
+      return
+    }
+    const errs = validateEditorDocument(filtered)
+    if (errs.length > 0) {
+      onNotice(errs[0], 'error')
+      return
+    }
+    setExportBusy(true)
+    try {
+      const savedPath = await ExportEventRulesFile(pluginName, toWailsDocument(filtered))
+      if (!savedPath) {
+        return
+      }
+      onNotice(`已导出 ${filtered.rules.length} 条规则到文件：${savedPath}`, 'success')
+      setExportOpen(false)
+    } catch (error) {
+      onNotice(formatApiError(error), 'error')
+    } finally {
+      setExportBusy(false)
+    }
+  }
+
+  const openImportModal = () => {
+    setImportText('')
+    setImportMode('merge')
+    setImportSourceName('')
+    setImportOpen(true)
+  }
+
+  const pickImportFile = async () => {
+    setImportBusy(true)
+    try {
+      const picked = await PickEventRulesImportFile(pluginName)
+      if (picked.cancelled) {
+        return
+      }
+      setImportText(picked.content)
+      setImportSourceName(picked.path)
+      onNotice('已载入规则文件，请确认导入方式后导入草稿', 'info')
+    } catch (error) {
+      onNotice(formatApiError(error), 'error')
+    } finally {
+      setImportBusy(false)
+    }
+  }
+
+  const pasteImportFromClipboard = async () => {
+    setImportBusy(true)
+    try {
+      const text = await readClipboardText()
+      if (!text.trim()) {
+        onNotice('剪贴板中没有文本内容', 'info')
+        return
+      }
+      setImportText(text)
+      setImportSourceName('剪贴板文本')
+    } catch (error) {
+      onNotice(formatApiError(error), 'error')
+    } finally {
+      setImportBusy(false)
+    }
+  }
+
+  const confirmImportToDraft = async () => {
+    const parsed = parseImportRulesText(importText)
+    if (!parsed.doc) {
+      onNotice(parsed.errors[0] || '导入内容校验失败', 'error')
+      return
+    }
+    const prepared = materializeNumberDrafts(draftRef.current, numberDraftsRef.current)
+    const merged = mergeImportedRules(prepared, parsed.doc, importMode)
+    const seq = seqRef.current + 1
+    seqRef.current = seq
+    setImportBusy(true)
+    try {
+      const view = (await SaveEventRuleDraft(pluginName, toWailsDocument(merged))) as unknown as EventRuleEditorView
+      applyServerView(view, true)
+      setExpanded({})
+      setUidTexts({})
+      setNumberDrafts({})
+      setAutoState('saved')
+      setImportOpen(false)
+      if (!parsed.doc.rules.some((rule) => rule.event === activeEvent) && parsed.doc.rules.length > 0) {
+        setActiveEvent(parsed.doc.rules[0].event)
+      }
+      onNotice(
+        `已将 ${parsed.doc.rules.length} 条规则导入草稿，确认无误后请点击「应用规则」生效`,
+        'success',
+      )
+    } catch (error) {
+      onNotice(`导入草稿失败：${formatApiError(error)}`, 'error')
+    } finally {
+      setImportBusy(false)
+    }
+  }
+
   if (!meta.available) {
     return <div className="empty-inline">该插件未声明事件规则编辑器</div>
   }
   const testRule = draft.rules.find((item) => item.id === testRuleId) || null
   const testRuleIndex = testRule ? draft.rules.indexOf(testRule) : -1
+  const selectedExportEvents = EVENT_TABS.filter((tab) => exportEvents[tab.id]).map((tab) => tab.id)
+  const exportPreviewDoc = filterRulesByEvents(draft, selectedExportEvents)
+  const exportValidationErrors =
+    exportPreviewDoc.rules.length > 0 ? validateEditorDocument(exportPreviewDoc) : []
+  const importParsed = importOpen ? parseImportRulesText(importText) : { doc: null, errors: [] }
+  const importSummary = importParsed.doc ? summarizeRulesByEvent(importParsed.doc.rules) : []
+  const importEventLabels = importSummary.map((item) => item.label).join('、')
   const autoText =
     autoState === 'saving' ? '草稿同步中…' : autoState === 'error' ? '草稿同步失败，稍后会重试' : '草稿改动会自动保存'
 
@@ -1151,6 +1712,24 @@ export function EventRulesEditor(props: EditorProps) {
             <span>{autoText}</span>
           </div>
           <div className="er-foot-btns">
+            <button
+              className="button secondary"
+              disabled={reloadBusy || applyBusy}
+              onClick={openImportModal}
+              type="button"
+            >
+              <Upload size={16} />
+              导入规则
+            </button>
+            <button
+              className="button secondary"
+              disabled={reloadBusy || applyBusy}
+              onClick={openExportModal}
+              type="button"
+            >
+              <Download size={16} />
+              导出规则
+            </button>
             <button
               className="button secondary"
               disabled={reloadBusy}
@@ -1569,11 +2148,12 @@ export function EventRulesEditor(props: EditorProps) {
                         </div>
                         <select
                           className="er-select"
-                          onChange={(event) => setAction(rule.id, { type: event.target.value })}
+                          onChange={(event) => changeRuleActionType(rule.id, event.target.value)}
                           value={rule.action.type}
                         >
                           <option value="add">累加</option>
                           <option value="subtract">扣减</option>
+                          <option value="multiply">翻倍 / 乘倍</option>
                           <option value="set">设为固定值</option>
                           <option value="reset">清零</option>
                         </select>
@@ -1582,7 +2162,9 @@ export function EventRulesEditor(props: EditorProps) {
                         <div className="er-field">
                           <div className="er-label">
                             <label htmlFor={'er-action-value-' + rule.id}>
-                              数值{meta.resultUnit ? '（' + meta.resultUnit + '）' : ''}
+                              {rule.action.type === 'multiply'
+                                ? '倍率'
+                                : '数值' + (meta.resultUnit ? '（' + meta.resultUnit + '）' : '')}
                             </label>
                           </div>
                           <input
@@ -1595,6 +2177,7 @@ export function EventRulesEditor(props: EditorProps) {
                             className="er-input"
                             id={'er-action-value-' + rule.id}
                             inputMode="numeric"
+                            min={rule.action.type === 'multiply' ? 2 : undefined}
                             onChange={(event) =>
                               changeNumberDraft(rule.id, 'actionValue', event.target.value)
                             }
@@ -1608,9 +2191,13 @@ export function EventRulesEditor(props: EditorProps) {
                             value={numberFieldValue(rule.id, 'actionValue', rule.action.value, true)}
                           />
                           <div className="er-hint" id={'er-action-value-hint-' + rule.id}>
-                            {rule.action.type === 'set'
-                              ? '填写非零整数；需要归零请选择“清零”。'
-                              : '填写大于 0 的整数。'}
+                            {rule.action.type === 'multiply'
+                              ? rule.event === 'gift' || rule.event === 'guard'
+                                ? '填写大于等于 2 的整数（如 2 表示翻倍）；一次连送多个时按数量连乘（如送 2 个即 ×2×2）。'
+                                : '填写大于等于 2 的整数（如 2 表示翻倍）；命中后当前数值乘以该倍率。'
+                              : rule.action.type === 'set'
+                                ? '填写非零整数；需要归零请选择“清零”。'
+                                : '填写大于 0 的整数。'}
                           </div>
                           {actionError && (
                             <div
@@ -1855,6 +2442,324 @@ export function EventRulesEditor(props: EditorProps) {
               </div>
             )}
           </form>
+        </div>
+      )}
+
+      {exportOpen && (
+        <div className="modal-backdrop" onClick={() => !exportBusy && setExportOpen(false)}>
+          <div
+            aria-labelledby="er-export-dialog-title"
+            aria-modal="true"
+            className="er-modal"
+            onClick={(event) => event.stopPropagation()}
+            ref={exportDialogRef}
+            role="dialog"
+          >
+            <div className="er-modal-head">
+              <div>
+                <strong id="er-export-dialog-title">导出事件规则</strong>
+                <span>选择要导出的事件分类，支持保存为 JSON 文件或复制到剪贴板分享</span>
+              </div>
+              <button
+                disabled={exportBusy}
+                onClick={() => setExportOpen(false)}
+                title="关闭"
+                type="button"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="er-io-body">
+              <div className="er-io-presets">
+                <button
+                  className="button secondary"
+                  onClick={() => selectExportPreset('all')}
+                  type="button"
+                >
+                  全选
+                </button>
+                <button
+                  className="button secondary"
+                  onClick={() => selectExportPreset('current')}
+                  type="button"
+                >
+                  仅当前分页（{EVENT_LABELS[activeEvent] || activeEvent}）
+                </button>
+                <button
+                  className="button secondary"
+                  onClick={() => selectExportPreset('nonempty')}
+                  type="button"
+                >
+                  仅选有规则分类
+                </button>
+              </div>
+              <div className="er-export-grid">
+                {EVENT_TABS.map((tab) => {
+                  const count = draft.rules.filter((item) => item.event === tab.id).length
+                  return (
+                    <label
+                      className={'er-export-chip' + (exportEvents[tab.id] ? ' active' : '')}
+                      key={tab.id}
+                    >
+                      <input
+                        checked={Boolean(exportEvents[tab.id])}
+                        onChange={(event) =>
+                          setExportEvents((prev) => ({
+                            ...prev,
+                            [tab.id]: event.target.checked,
+                          }))
+                        }
+                        type="checkbox"
+                      />
+                      <span>{tab.label}</span>
+                      <span className="er-count">{count}</span>
+                    </label>
+                  )
+                })}
+              </div>
+              <div className="er-io-summary">
+                已选择 <strong>{selectedExportEvents.length}</strong> 个分类，共{' '}
+                <strong>{exportPreviewDoc.rules.length}</strong> 条规则（基于当前草稿）
+              </div>
+              {exportPreviewDoc.rules.length === 0 && (
+                <div className="er-rule-errors">
+                  <AlertCircle size={14} />
+                  <span>当前所选分类下没有可导出的规则，请调整勾选范围。</span>
+                </div>
+              )}
+              {exportValidationErrors.length > 0 && (
+                <div className="er-rule-errors">
+                  <AlertCircle size={14} />
+                  <span>
+                    所选规则存在未修复校验错误（{exportValidationErrors[0]}），请先修正后再导出。
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="er-modal-actions er-io-actions">
+              <button
+                className="button secondary"
+                disabled={exportBusy}
+                onClick={() => setExportOpen(false)}
+                type="button"
+              >
+                取消
+              </button>
+              <button
+                className="button secondary"
+                disabled={
+                  exportBusy ||
+                  exportPreviewDoc.rules.length === 0 ||
+                  exportValidationErrors.length > 0
+                }
+                onClick={() => {
+                  void copyExportedRules()
+                }}
+                type="button"
+              >
+                <Clipboard size={15} />
+                复制到剪贴板
+              </button>
+              <button
+                className="button primary"
+                disabled={
+                  exportBusy ||
+                  exportPreviewDoc.rules.length === 0 ||
+                  exportValidationErrors.length > 0
+                }
+                onClick={() => {
+                  void saveExportedRulesFile()
+                }}
+                type="button"
+              >
+                {exportBusy ? <RefreshCw size={15} className="spin" /> : <Download size={15} />}
+                导出为 JSON 文件
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {importOpen && (
+        <div className="modal-backdrop" onClick={() => !importBusy && setImportOpen(false)}>
+          <div
+            aria-labelledby="er-import-dialog-title"
+            aria-modal="true"
+            className="er-modal er-modal-wide"
+            onClick={(event) => event.stopPropagation()}
+            ref={importDialogRef}
+            role="dialog"
+          >
+            <div className="er-modal-head">
+              <div>
+                <strong id="er-import-dialog-title">导入事件规则</strong>
+                <span>支持导入导出的 JSON 文件或直接粘贴好友分享的规则文本</span>
+              </div>
+              <button
+                disabled={importBusy}
+                onClick={() => setImportOpen(false)}
+                title="关闭"
+                type="button"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="er-io-body">
+              <div className="er-io-presets">
+                <button
+                  className="button secondary"
+                  disabled={importBusy}
+                  onClick={() => {
+                    void pickImportFile()
+                  }}
+                  type="button"
+                >
+                  <FolderOpen size={15} />
+                  选择 JSON 文件
+                </button>
+                <button
+                  className="button secondary"
+                  disabled={importBusy}
+                  onClick={() => {
+                    void pasteImportFromClipboard()
+                  }}
+                  type="button"
+                >
+                  <Clipboard size={15} />
+                  读取剪贴板
+                </button>
+                <button
+                  className="button secondary"
+                  disabled={importBusy || !importText}
+                  onClick={() => {
+                    setImportText('')
+                    setImportSourceName('')
+                  }}
+                  type="button"
+                >
+                  清空
+                </button>
+                {importSourceName && (
+                  <span className="er-io-source" title={importSourceName}>
+                    来源：{importSourceName}
+                  </span>
+                )}
+              </div>
+
+              <div className="er-field">
+                <div className="er-label">
+                  <label htmlFor="er-import-json">规则 JSON 内容</label>
+                  <span className="er-hint">可直接在下方粘贴或微调 JSON</span>
+                </div>
+                <textarea
+                  className="er-textarea er-import-textarea"
+                  id="er-import-json"
+                  onChange={(event) => setImportText(event.target.value)}
+                  placeholder={'粘贴完整规则 JSON（包含 "schemaVersion": 1 与 "rules": [...]）'}
+                  rows={8}
+                  spellCheck={false}
+                  value={importText}
+                />
+              </div>
+
+              {importText.trim() !== '' && importParsed.doc && (
+                <div className="er-io-preview ok">
+                  <Check size={15} />
+                  <span>
+                    解析通过，共 <strong>{importParsed.doc.rules.length}</strong> 条规则（
+                    {importSummary.map((item) => `${item.label} ${item.count} 条`).join('，')}）
+                  </span>
+                </div>
+              )}
+
+              {importText.trim() !== '' && !importParsed.doc && importParsed.errors.length > 0 && (
+                <div className="er-rule-errors">
+                  <AlertCircle size={14} />
+                  <span>
+                    {importParsed.errors.slice(0, 3).join('；')}
+                    {importParsed.errors.length > 3 ? `（等共 ${importParsed.errors.length} 项错误）` : ''}
+                  </span>
+                </div>
+              )}
+
+              <div className="er-field">
+                <div className="er-label">
+                  <label>导入合并方式</label>
+                </div>
+                <div className="er-import-modes">
+                  <label className={'er-mode-card' + (importMode === 'merge' ? ' active' : '')}>
+                    <input
+                      checked={importMode === 'merge'}
+                      name="er-import-mode"
+                      onChange={() => setImportMode('merge')}
+                      type="radio"
+                    />
+                    <div>
+                      <strong>追加合并</strong>
+                      <span>保留现有全部规则，将导入规则追加到对应分类末尾（ID 冲突自动重命名）</span>
+                    </div>
+                  </label>
+                  <label
+                    className={'er-mode-card' + (importMode === 'replace-events' ? ' active' : '')}
+                  >
+                    <input
+                      checked={importMode === 'replace-events'}
+                      name="er-import-mode"
+                      onChange={() => setImportMode('replace-events')}
+                      type="radio"
+                    />
+                    <div>
+                      <strong>仅覆盖涉及分类</strong>
+                      <span>
+                        {importEventLabels
+                          ? `仅替换「${importEventLabels}」分类的现有规则，其余分类保持不变`
+                          : '仅替换导入内容中涉及的事件分类，其余分类保持不变'}
+                      </span>
+                    </div>
+                  </label>
+                  <label
+                    className={'er-mode-card' + (importMode === 'replace-all' ? ' active' : '')}
+                  >
+                    <input
+                      checked={importMode === 'replace-all'}
+                      name="er-import-mode"
+                      onChange={() => setImportMode('replace-all')}
+                      type="radio"
+                    />
+                    <div>
+                      <strong>覆盖全部规则</strong>
+                      <span>清空现有全部 5 类规则，完全替换为导入内容</span>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
+              <p className="er-io-tip">
+                导入后将先写入草稿供你检查，确认无误后再点击「应用规则」正式生效。
+              </p>
+            </div>
+            <div className="er-modal-actions er-io-actions">
+              <button
+                className="button secondary"
+                disabled={importBusy}
+                onClick={() => setImportOpen(false)}
+                type="button"
+              >
+                取消
+              </button>
+              <button
+                className="button primary"
+                disabled={importBusy || !importParsed.doc}
+                onClick={() => {
+                  void confirmImportToDraft()
+                }}
+                type="button"
+              >
+                {importBusy ? <RefreshCw size={15} className="spin" /> : <Upload size={15} />}
+                导入到草稿
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

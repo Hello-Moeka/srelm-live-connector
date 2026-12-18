@@ -6,14 +6,23 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"lockchain-base/internal/eventrules"
 	"lockchain-base/internal/fsutil"
 	"lockchain-base/internal/plugin"
 )
 
 const eventRuleDraftFile = "event-rules.draft.json"
+
+type EventRuleImportFile struct {
+	Cancelled bool   `json:"cancelled"`
+	Path      string `json:"path"`
+	Content   string `json:"content"`
+}
 
 type EventRuleEditorView struct {
 	Available    bool                `json:"available"`
@@ -404,4 +413,129 @@ func documentsEqual(a, b eventrules.Document) bool {
 	left, _ := json.Marshal(normalizeDocument(a))
 	right, _ := json.Marshal(normalizeDocument(b))
 	return bytes.Equal(left, right)
+}
+
+func (a *App) ExportEventRulesFile(name string, doc eventrules.Document) (string, error) {
+	if a.closing.Load() {
+		return "", fmt.Errorf("应用正在关闭")
+	}
+	a.mu.RLock()
+	manifest, exists := a.manifests[name]
+	a.mu.RUnlock()
+	if !exists {
+		return "", fmt.Errorf("插件 %s 不存在", name)
+	}
+	if manifest.EventRules == nil {
+		return "", fmt.Errorf("插件 %s 未声明事件规则编辑器", name)
+	}
+	normalizeEventRuleDocument(&doc)
+	if len(doc.Rules) == 0 {
+		return "", fmt.Errorf("没有可导出的规则")
+	}
+	if errs := eventrules.ValidateDocument(doc); len(errs) > 0 {
+		return "", fmt.Errorf("规则未通过校验：%s", errs[0])
+	}
+
+	path, err := runtime.SaveFileDialog(a.ctxOrBackground(), runtime.SaveDialogOptions{
+		DefaultFilename: sanitizeEventRuleExportFilename(manifest.Label()),
+		Title:           "导出事件规则",
+		Filters: []runtime.FileFilter{{
+			DisplayName: "事件规则文件 (*.json)",
+			Pattern:     "*.json",
+		}},
+	})
+	if err != nil {
+		return "", fmt.Errorf("打开文件保存对话框失败：%w", err)
+	}
+	if strings.TrimSpace(path) == "" {
+		return "", nil
+	}
+	if err := writeEventRulesExportFile(path, doc); err != nil {
+		return "", err
+	}
+	a.appendLog(fmt.Sprintf("已导出插件 %s 的事件规则（%d 条）到 %s", name, len(doc.Rules), path))
+	return path, nil
+}
+
+func (a *App) PickEventRulesImportFile(name string) (EventRuleImportFile, error) {
+	if a.closing.Load() {
+		return EventRuleImportFile{}, fmt.Errorf("应用正在关闭")
+	}
+	a.mu.RLock()
+	manifest, exists := a.manifests[name]
+	a.mu.RUnlock()
+	if !exists {
+		return EventRuleImportFile{}, fmt.Errorf("插件 %s 不存在", name)
+	}
+	if manifest.EventRules == nil {
+		return EventRuleImportFile{}, fmt.Errorf("插件 %s 未声明事件规则编辑器", name)
+	}
+
+	path, err := runtime.OpenFileDialog(a.ctxOrBackground(), runtime.OpenDialogOptions{
+		Title: "选择要导入的事件规则文件",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "事件规则文件 (*.json)", Pattern: "*.json"},
+			{DisplayName: "所有文件 (*.*)", Pattern: "*.*"},
+		},
+	})
+	if err != nil {
+		return EventRuleImportFile{}, fmt.Errorf("打开文件选择器失败：%w", err)
+	}
+	if strings.TrimSpace(path) == "" {
+		return EventRuleImportFile{Cancelled: true}, nil
+	}
+	content, err := readEventRulesImportFile(path)
+	if err != nil {
+		return EventRuleImportFile{}, err
+	}
+	return EventRuleImportFile{
+		Path:    path,
+		Content: content,
+	}, nil
+}
+
+func sanitizeEventRuleExportFilename(label string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(label) {
+		if r < 32 || strings.ContainsRune(`<>:"/\|?*`, r) {
+			b.WriteByte('-')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	clean := strings.Trim(b.String(), " .-\t\r\n")
+	if clean == "" {
+		return "event-rules.json"
+	}
+	return clean + "-event-rules.json"
+}
+
+func writeEventRulesExportFile(path string, doc eventrules.Document) error {
+	normalizeEventRuleDocument(&doc)
+	if len(doc.Rules) == 0 {
+		return fmt.Errorf("没有可导出的规则")
+	}
+	if errs := eventrules.ValidateDocument(doc); len(errs) > 0 {
+		return fmt.Errorf("规则未通过校验：%s", errs[0])
+	}
+	data, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return fmt.Errorf("序列化导出规则失败：%w", err)
+	}
+	if err := fsutil.WriteFileAtomic(path, append(data, '\n'), 0644); err != nil {
+		return fmt.Errorf("写入导出文件失败：%w", err)
+	}
+	return nil
+}
+
+func readEventRulesImportFile(path string) (string, error) {
+	data, err := fsutil.ReadFileLimited(path, maxEditableFileBytes)
+	if err != nil {
+		return "", fmt.Errorf("读取导入文件失败：%w", err)
+	}
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+	if !utf8.Valid(data) {
+		return "", fmt.Errorf("导入文件不是有效的 UTF-8 文本")
+	}
+	return string(data), nil
 }

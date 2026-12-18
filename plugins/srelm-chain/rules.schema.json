@@ -47,7 +47,7 @@
             "required": ["type", "allowNegative"],
             "additionalProperties": false,
             "properties": {
-              "type": {"enum": ["add", "subtract", "set", "reset"]},
+              "type": {"enum": ["add", "subtract", "multiply", "set", "reset"]},
               "value": {"type": "integer"},
               "allowNegative": {"type": "boolean"}
             }

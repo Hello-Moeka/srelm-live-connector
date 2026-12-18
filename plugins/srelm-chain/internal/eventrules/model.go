@@ -18,6 +18,7 @@ const (
 const (
 	ActionAdd      = "add"
 	ActionSubtract = "subtract"
+	ActionMultiply = "multiply"
 	ActionSet      = "set"
 	ActionReset    = "reset"
 )

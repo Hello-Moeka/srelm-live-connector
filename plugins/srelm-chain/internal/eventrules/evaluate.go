@@ -101,6 +101,13 @@ func EvaluateRule(rule Rule, event events.Event, current int64) TestResult {
 	case ActionSubtract:
 		delta, _ := safeMul(rule.Action.Value, multiplier)
 		after, _ = safeSub(current, delta)
+	case ActionMultiply:
+		times := multiplier
+		if rule.Event == EventSuperChat {
+			times = 1
+		}
+		result.Multiplier = times
+		after, _ = safePowMul(current, rule.Action.Value, times)
 	case ActionSet:
 		after = rule.Action.Value
 	case ActionReset:
@@ -159,6 +166,30 @@ func safeSub(a, b int64) (int64, bool) {
 		return a - b, true
 	}
 	return safeAdd(a, -b)
+}
+
+func safePowMul(current, factor, times int64) (int64, bool) {
+	if current == 0 || times <= 0 || factor == 1 {
+		return current, true
+	}
+	if factor == 0 {
+		return 0, true
+	}
+	if factor == -1 {
+		if times%2 == 1 {
+			return safeMul(current, -1)
+		}
+		return current, true
+	}
+	after := current
+	for i := int64(0); i < times; i++ {
+		next, ok := safeMul(after, factor)
+		after = next
+		if !ok {
+			return after, false
+		}
+	}
+	return after, true
 }
 
 func ApplyRules(doc Document, event events.Event, current int64) int64 {

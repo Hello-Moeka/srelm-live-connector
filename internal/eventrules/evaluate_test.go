@@ -192,3 +192,104 @@ func TestEvaluateInteractionSingleType(t *testing.T) {
 		t.Fatalf("json.Number decimal amount failed: %+v", scRes)
 	}
 }
+
+func TestEvaluateMultiplyAction(t *testing.T) {
+	giftRule := Rule{
+		ID: "mul-gift", Title: "礼物翻倍", Enabled: true, Event: EventGift,
+		Match:  Match{GiftName: "摩天轮", MinQuantity: 1},
+		Action: Action{Type: ActionMultiply, Value: 2},
+	}
+	doc := Document{SchemaVersion: SchemaVersion, Rules: []Rule{giftRule}}
+
+	// 100 -> 送 1 个 -> 200 -> 再送 1 个 -> 400
+	oneGift := events.Event{Kind: EventGift, Data: map[string]any{"giftName": "摩天轮", "quantity": int64(1)}}
+	first := ApplyRules(doc, oneGift, 100)
+	if first != 200 {
+		t.Fatalf("first gift = %d, want 200", first)
+	}
+	second := ApplyRules(doc, oneGift, first)
+	if second != 400 {
+		t.Fatalf("second gift = %d, want 400", second)
+	}
+
+	// 100 -> 一次送 2 个 -> 100 * 2 * 2 = 400；一次送 3 个 -> 800
+	twoGifts := EvaluateRule(giftRule, events.Event{
+		Kind: EventGift,
+		Data: map[string]any{"giftName": "摩天轮", "quantity": int64(2)},
+	}, 100)
+	if !twoGifts.Matched || twoGifts.ValueAfter != 400 || twoGifts.Delta != 300 || twoGifts.Multiplier != 2 {
+		t.Fatalf("two gifts multiply = %+v, want after=400 delta=300 multiplier=2", twoGifts)
+	}
+	threeGifts := EvaluateRule(giftRule, events.Event{
+		Kind: EventGift,
+		Data: map[string]any{"giftName": "摩天轮", "quantity": int64(3)},
+	}, 100)
+	if !threeGifts.Matched || threeGifts.ValueAfter != 800 {
+		t.Fatalf("three gifts multiply = %+v, want after=800", threeGifts)
+	}
+
+	// 当前为 0 时保持 0
+	if zeroRes := EvaluateRule(giftRule, oneGift, 0); !zeroRes.Matched || zeroRes.ValueAfter != 0 {
+		t.Fatalf("zero current multiply = %+v, want after=0", zeroRes)
+	}
+
+	// 上舰按数量连乘：10 * 3 * 3 = 90
+	guardRule := Rule{
+		ID: "mul-guard", Title: "上舰翻倍", Enabled: true, Event: EventGuard,
+		Match:  Match{GuardLevel: 3, MinQuantity: 1},
+		Action: Action{Type: ActionMultiply, Value: 3},
+	}
+	guardRes := EvaluateRule(guardRule, events.Event{
+		Kind: EventGuard,
+		Data: map[string]any{"guardLevel": int64(3), "quantity": int64(2)},
+	}, 10)
+	if !guardRes.Matched || guardRes.ValueAfter != 90 || guardRes.Multiplier != 2 {
+		t.Fatalf("guard multiply = %+v, want after=90 multiplier=2", guardRes)
+	}
+
+	// 醒目留言只乘一次，不按金额指数爆炸
+	scRule := Rule{
+		ID: "mul-sc", Title: "SC 翻倍", Enabled: true, Event: EventSuperChat,
+		Match:  Match{MinAmount: 30},
+		Action: Action{Type: ActionMultiply, Value: 2},
+	}
+	scRes := EvaluateRule(scRule, events.Event{
+		Kind: EventSuperChat,
+		Data: map[string]any{"text": "翻倍", "amount": int64(50)},
+	}, 100)
+	if !scRes.Matched || scRes.ValueAfter != 200 || scRes.Multiplier != 1 {
+		t.Fatalf("superchat multiply = %+v, want after=200 multiplier=1", scRes)
+	}
+
+	// 弹幕/互动只乘一次
+	danmuRule := Rule{
+		ID: "mul-danmu", Title: "弹幕翻倍", Enabled: true, Event: EventDanmu,
+		Match:  Match{Text: "翻倍", TextMode: TextExact},
+		Action: Action{Type: ActionMultiply, Value: 2},
+	}
+	danmuRes := EvaluateRule(danmuRule, events.Event{Kind: EventDanmu, Data: map[string]any{"text": "翻倍"}}, 15)
+	if !danmuRes.Matched || danmuRes.ValueAfter != 30 {
+		t.Fatalf("danmu multiply = %+v, want after=30", danmuRes)
+	}
+
+	// 极大数量快速饱和到 maxInt64
+	hugeRes := EvaluateRule(giftRule, events.Event{
+		Kind: EventGift,
+		Data: map[string]any{"giftName": "摩天轮", "quantity": int64(1_000_000_000)},
+	}, 100)
+	if !hugeRes.Matched || hugeRes.ValueAfter != maxInt64 {
+		t.Fatalf("huge multiply = %+v, want saturation at maxInt64", hugeRes)
+	}
+
+	// 负数处理遵循 AllowNegative
+	negClamp := EvaluateRule(giftRule, oneGift, -10)
+	if negClamp.ValueAfter != 0 {
+		t.Fatalf("negative multiply without allowNegative = %d, want 0", negClamp.ValueAfter)
+	}
+	allowNegRule := giftRule
+	allowNegRule.Action.AllowNegative = true
+	negAllow := EvaluateRule(allowNegRule, oneGift, -10)
+	if negAllow.ValueAfter != -20 {
+		t.Fatalf("negative multiply with allowNegative = %d, want -20", negAllow.ValueAfter)
+	}
+}

@@ -98,8 +98,9 @@ Srelm 底座内置了一套声明式的**可视化事件规则编辑器**（源�
    - `superchat`：`minAmount >= 0`（人民币元）。
    - `interact`：`interactType` 必须为 `1..6`（`1` 入场、`2` 关注、`3` 分享、`4` 特别关注、`5` 互相关注、`6` 点赞）。
 5. **结果动作 `action`**：
-   - `type`：`"add"`（增加）、`"subtract"`（减少）、`"set"`（设为固定值）、`"reset"`（清零）。
+   - `type`：`"add"`（增加）、`"subtract"`（减少）、`"multiply"`（翻倍 / 乘倍）、`"set"`（设为固定值）、`"reset"`（清零）。
    - `add` / `subtract`：`value` 必须 `> 0`。
+   - `multiply`：`value` 必须 `>= 2`（整数倍率）。
    - `set`：`value` 必须 `!= 0`（归零必须使用 `reset`）。
    - `allowNegative`：为 `false` 时，单条规则执行后的结果低于 `0` 会被截断为 `0`；为 `true` 时允许负值。
 
@@ -121,9 +122,19 @@ Srelm 底座内置了一套声明式的**可视化事件规则编辑器**（源�
 5. **动作计算与防溢出**：
    - `add`：`after = current + value * multiplier`（使用 `safeMul` / `safeAdd` 饱和到 `int64` 上下界，防止整数溢出反转）；
    - `subtract`：`after = current - value * multiplier`（同样做饱和运算）；
+   - `multiply`：对于 `gift` 与 `guard` 按 `quantity` 连乘（`after = current × value^quantity`，例如当前 `100`、倍率 `2`、连送 `2` 个即 `100 × 2 × 2 = 400`），对于 `danmu`、`interact`、`superchat` 单次生效（`times = 1`，避免醒目留言按金额指数爆表），全程使用 `safePowMul` 饱和到 `int64` 上下界；
    - `set`：`after = value`；
    - `reset`：`after = 0`；
    - 若 `!allowNegative && after < 0`，则 `after = 0`。
+
+---
+
+## 4.1 规则导入导出（编辑器内置能力）
+
+事件规则编辑器顶部内置「导入规则」与「导出规则」功能（基于 `cmd/gui-wails/event_rules.go` 与 `EventRulesEditor.tsx`）：
+
+- **导出规则**：支持自由勾选 5 类事件分类（提供「全选」「仅当前分页」「仅选有规则分类」快捷预设），导出为标准 `schemaVersion: 1` JSON 文件（`ExportEventRulesFile`）或一键复制到剪贴板。
+- **导入规则**：支持选择 `.json` 文件（`PickEventRulesImportFile`）、读取剪贴板或直接粘贴修改 JSON 文本；实时校验格式与规则约束后，提供「追加合并」「仅覆盖涉及分类」「覆盖全部规则」三种模式（冲突 ID 自动重命名），先写入 `event-rules.draft.json` 草稿预览，由用户确认后再点击「应用规则」正式生效。
 
 ---
 

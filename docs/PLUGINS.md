@@ -67,5 +67,5 @@
 | 插件 | `name`（稳定 ID） | 版本 | 构建状态 | 适合借鉴的模式 | 独立文档 |
 | --- | --- | --- | --- | --- | --- |
 | `minimal-plugin` | `minimal-plugin` | `0.1.0` | 已纳入 `test-all.ps1` | 零第三方依赖最小 Go 协议闭环、Tolerant Reader、`x-optionsCommand`、未来底座未知字段测试 | [README](./examples/minimal-plugin/README.md) |
-| `把你电脑锁起来` | `Srelm锁链整蛊` | `v1.1.12` | 已纳入全量构建与发布包 | 原生覆盖层 + 键鼠钩子、`x-keyCapture`、`x-showWhen`、`x-optionsCommand`、`eventRules`、`onboarding.json`、原子状态防抖落盘与 `defer flush` | [README](../plugins/srelm-chain/README.md) |
+| `把你电脑锁起来` | `Srelm锁链整蛊` | `v1.1.13` | 已纳入全量构建与发布包 | 原生覆盖层 + 键鼠钩子、`x-keyCapture`、`x-showWhen`、`x-optionsCommand`、`eventRules`、`onboarding.json`、原子状态防抖落盘与 `defer flush` | [README](../plugins/srelm-chain/README.md) |
 | `我爱捡叶子` | `捡叶子模拟器` | `v1.0.7` | 已纳入全量构建与发布包 | Go + Vue + PixiJS 嵌入打包、SSE `Last-Event-ID` 5 分钟断线补发、200ms 节流、端口顺延回写、`onboarding.json` | [README](../plugins/srelm-leaf/README.md) |

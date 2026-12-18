@@ -106,3 +106,95 @@ func TestNormalizeEventRuleDocumentKeepsZeroMinimumQuantity(t *testing.T) {
 		}
 	}
 }
+
+func TestSanitizeEventRuleExportFilename(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"把你电脑锁起来", "把你电脑锁起来-event-rules.json"},
+		{`bad<>:"/\|?*name.`, "bad---------name-event-rules.json"},
+		{"   ...   ", "event-rules.json"},
+		{"", "event-rules.json"},
+	}
+	for _, tc := range cases {
+		if got := sanitizeEventRuleExportFilename(tc.in); got != tc.want {
+			t.Fatalf("sanitizeEventRuleExportFilename(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestWriteAndReadEventRulesExportImportFile(t *testing.T) {
+	dir := t.TempDir()
+	emptyPath := filepath.Join(dir, "empty.json")
+	if err := writeEventRulesExportFile(emptyPath, eventrules.Document{
+		SchemaVersion: eventrules.SchemaVersion,
+		Rules:         []eventrules.Rule{},
+	}); err == nil {
+		t.Fatal("expected empty rules export to fail")
+	}
+
+	invalidPath := filepath.Join(dir, "invalid.json")
+	if err := writeEventRulesExportFile(invalidPath, eventrules.Document{
+		SchemaVersion: eventrules.SchemaVersion,
+		Rules: []eventrules.Rule{{
+			ID:     "bad",
+			Event:  eventrules.EventGift,
+			Match:  eventrules.Match{GiftName: "小心心"},
+			Action: eventrules.Action{Type: eventrules.ActionMultiply, Value: 1},
+		}},
+	}); err == nil {
+		t.Fatal("expected invalid multiply rule export to fail")
+	}
+
+	validPath := filepath.Join(dir, "export.json")
+	doc := eventrules.Document{
+		SchemaVersion: eventrules.SchemaVersion,
+		Rules: []eventrules.Rule{{
+			ID:      "gift-mul-2",
+			Title:   "摩天轮翻倍",
+			Enabled: true,
+			Event:   eventrules.EventGift,
+			Match:   eventrules.Match{GiftName: "摩天轮", MinQuantity: 1},
+			Action:  eventrules.Action{Type: eventrules.ActionMultiply, Value: 2},
+		}},
+	}
+	if err := writeEventRulesExportFile(validPath, doc); err != nil {
+		t.Fatalf("writeEventRulesExportFile: %v", err)
+	}
+	content, err := readEventRulesImportFile(validPath)
+	if err != nil {
+		t.Fatalf("readEventRulesImportFile: %v", err)
+	}
+	if !strings.Contains(content, `"multiply"`) || !strings.Contains(content, "摩天轮翻倍") {
+		t.Fatalf("unexpected exported content: %s", content)
+	}
+
+	bomPath := filepath.Join(dir, "bom.json")
+	if err := os.WriteFile(bomPath, append([]byte{0xEF, 0xBB, 0xBF}, []byte(content)...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	bomContent, err := readEventRulesImportFile(bomPath)
+	if err != nil {
+		t.Fatalf("readEventRulesImportFile with BOM: %v", err)
+	}
+	if strings.HasPrefix(bomContent, "\uFEFF") {
+		t.Fatal("UTF-8 BOM should be stripped")
+	}
+
+	badUTF8Path := filepath.Join(dir, "bad-utf8.json")
+	if err := os.WriteFile(badUTF8Path, []byte{0xff, 0xfe, 0x00}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readEventRulesImportFile(badUTF8Path); err == nil {
+		t.Fatal("expected invalid UTF-8 import file to fail")
+	}
+
+	oversizePath := filepath.Join(dir, "oversize.json")
+	if err := os.WriteFile(oversizePath, make([]byte, maxEditableFileBytes+1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readEventRulesImportFile(oversizePath); err == nil {
+		t.Fatal("expected oversized import file to fail")
+	}
+}

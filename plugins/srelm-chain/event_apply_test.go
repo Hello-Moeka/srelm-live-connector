@@ -67,6 +67,40 @@ func TestEventFlowUsesApplyRulesAndSetCount(t *testing.T) {
 	if c, _, _ := s.Snapshot(); c != -25 {
 		t.Fatalf("state = %d, want -25", c)
 	}
+
+	// Multiply rule doubles sequentially and across gift quantity, and huge quantities clamp safely.
+	mulDoc := eventrules.Document{
+		SchemaVersion: eventrules.SchemaVersion,
+		Rules: []eventrules.Rule{{
+			ID:      "gift-mul",
+			Title:   "摩天轮翻倍",
+			Enabled: true,
+			Event:   eventrules.EventGift,
+			Match:   eventrules.Match{GiftName: "摩天轮", MinQuantity: 1},
+			Action:  eventrules.Action{Type: eventrules.ActionMultiply, Value: 2},
+		}},
+	}
+	s.SetCount(100)
+	cur, _, _ := s.Snapshot()
+	gotTwo := eventrules.ApplyRules(mulDoc, events.Event{
+		Kind: eventrules.EventGift,
+		Data: map[string]any{"giftName": "摩天轮", "quantity": int64(2)},
+	}, int64(cur))
+	if gotTwo != 400 {
+		t.Fatalf("100 x2 x2 = %d, want 400", gotTwo)
+	}
+	s.SetCount(int(gotTwo))
+	if c, _, _ := s.Snapshot(); c != 400 {
+		t.Fatalf("state = %d, want 400", c)
+	}
+
+	hugeNext := eventrules.ApplyRules(mulDoc, events.Event{
+		Kind: eventrules.EventGift,
+		Data: map[string]any{"giftName": "摩天轮", "quantity": int64(1000000)},
+	}, 400)
+	if hugeNext < 0 {
+		t.Fatalf("huge multiply should saturate instead of overflowing negative, got %d", hugeNext)
+	}
 }
 
 func TestEvaluateTestInputNeverMutatesState(t *testing.T) {

@@ -359,3 +359,64 @@ func TestDefaultRulesDoNotTrigger(t *testing.T) {
 		t.Fatalf("default follow = %d, want 0", got)
 	}
 }
+
+func TestMultiplyActionValidationEvaluationAndPersistence(t *testing.T) {
+	badRule := eventrules.Rule{
+		ID: "bad-mul", Title: "非法倍率", Enabled: true, Event: eventrules.EventGift,
+		Match:  eventrules.Match{GiftName: "摩天轮", MinQuantity: 1},
+		Action: eventrules.Action{Type: eventrules.ActionMultiply, Value: 1},
+	}
+	if errs := eventrules.ValidateDocument(eventrules.Document{
+		SchemaVersion: eventrules.SchemaVersion,
+		Rules:         []eventrules.Rule{badRule},
+	}); len(errs) == 0 {
+		t.Fatal("expected multiply value=1 validation error")
+	}
+
+	giftRule := eventrules.Rule{
+		ID: "mul-gift", Title: "摩天轮翻倍", Enabled: true, Event: eventrules.EventGift,
+		Match:  eventrules.Match{GiftName: "摩天轮", MinQuantity: 1},
+		Action: eventrules.Action{Type: eventrules.ActionMultiply, Value: 2},
+	}
+	scRule := eventrules.Rule{
+		ID: "mul-sc", Title: "SC 翻倍", Enabled: true, Event: eventrules.EventSuperChat,
+		Match:  eventrules.Match{MinAmount: 30},
+		Action: eventrules.Action{Type: eventrules.ActionMultiply, Value: 2},
+	}
+	doc := eventrules.Document{
+		SchemaVersion: eventrules.SchemaVersion,
+		Rules:         []eventrules.Rule{giftRule, scRule},
+	}
+
+	path := filepath.Join(t.TempDir(), "rules.json")
+	if err := Save(path, doc); err != nil {
+		t.Fatalf("Save multiply rules: %v", err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load multiply rules: %v", err)
+	}
+	if len(loaded.Rules) != 2 || loaded.Rules[0].Action.Type != eventrules.ActionMultiply {
+		t.Fatalf("loaded rules = %+v", loaded.Rules)
+	}
+
+	one := giftEvent("摩天轮", 1, 0)
+	afterFirst := eventrules.ApplyRules(loaded, one, 100)
+	if afterFirst != 200 {
+		t.Fatalf("100 * 2 = %d, want 200", afterFirst)
+	}
+	if afterSecond := eventrules.ApplyRules(loaded, one, afterFirst); afterSecond != 400 {
+		t.Fatalf("200 * 2 = %d, want 400", afterSecond)
+	}
+	two := giftEvent("摩天轮", 2, 0)
+	if got := eventrules.ApplyRules(loaded, two, 100); got != 400 {
+		t.Fatalf("100 * 2 * 2 = %d, want 400", got)
+	}
+
+	sc := events.Event{Kind: eventrules.EventSuperChat, Data: map[string]any{
+		"text": "翻倍", "amount": int64(50),
+	}}
+	if got := eventrules.ApplyRules(loaded, sc, 100); got != 200 {
+		t.Fatalf("superchat multiply = %d, want 200", got)
+	}
+}

@@ -34,6 +34,10 @@ export function DownloadBaseUpdate() {
   return window['go']['main']['App']['DownloadBaseUpdate']();
 }
 
+export function ExportEventRulesFile(arg1, arg2) {
+  return window['go']['main']['App']['ExportEventRulesFile'](arg1, arg2);
+}
+
 export function GetBilibiliAuth() {
   return window['go']['main']['App']['GetBilibiliAuth']();
 }
@@ -80,6 +84,10 @@ export function InstallPluginOnline(arg1) {
 
 export function LogoutBilibili() {
   return window['go']['main']['App']['LogoutBilibili']();
+}
+
+export function PickEventRulesImportFile(arg1) {
+  return window['go']['main']['App']['PickEventRulesImportFile'](arg1);
 }
 
 export function PollQrLogin() {

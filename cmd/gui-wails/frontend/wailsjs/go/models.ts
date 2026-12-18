@@ -344,6 +344,22 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class EventRuleImportFile {
+	    cancelled: boolean;
+	    path: string;
+	    content: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new EventRuleImportFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.cancelled = source["cancelled"];
+	        this.path = source["path"];
+	        this.content = source["content"];
+	    }
+	}
 	export class InstallablePluginView {
 	    name: string;
 	    displayName: string;
