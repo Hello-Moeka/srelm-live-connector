@@ -216,6 +216,24 @@ func TestPluginReleaseLicenseFieldsAndTolerantReader(t *testing.T) {
 			t.Fatalf("invalid purchaseUrl %q must be rejected", badURL)
 		}
 	}
+
+	// Valid consoleUrl passes; invalid consoleUrl must be rejected.
+	good := validTestPayload()
+	gpl := good.Plugins["Srelm锁链整蛊"]
+	gpl.LicenseRequired = true
+	gpl.ConsoleURL = "https://example.com/console"
+	good.Plugins["Srelm锁链整蛊"] = gpl
+	_, gDecoded, err := DecodeAndVerifyEnvelope(signTestManifest(t, "k1", priv, good), keys)
+	if err != nil || gDecoded.Plugins["Srelm锁链整蛊"].ConsoleURL != "https://example.com/console" {
+		t.Fatalf("valid consoleUrl should pass: err=%v decoded=%+v", err, gDecoded.Plugins["Srelm锁链整蛊"])
+	}
+	badCon := validTestPayload()
+	bpl := badCon.Plugins["Srelm锁链整蛊"]
+	bpl.ConsoleURL = "javascript:alert(1)"
+	badCon.Plugins["Srelm锁链整蛊"] = bpl
+	if _, _, err := DecodeAndVerifyEnvelope(signTestManifest(t, "k1", priv, badCon), keys); err == nil {
+		t.Fatal("invalid consoleUrl must be rejected")
+	}
 }
 
 func TestChannelNormalizationStabilityAndPrefsMigration(t *testing.T) {

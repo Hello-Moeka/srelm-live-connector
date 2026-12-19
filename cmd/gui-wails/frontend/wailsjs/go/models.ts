@@ -386,6 +386,7 @@ export namespace main {
 	    assetId: string;
 	    licenseRequired: boolean;
 	    purchaseUrl: string;
+	    consoleUrl?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new InstallablePluginView(source);
@@ -406,6 +407,7 @@ export namespace main {
 	        this.assetId = source["assetId"];
 	        this.licenseRequired = source["licenseRequired"];
 	        this.purchaseUrl = source["purchaseUrl"];
+	        this.consoleUrl = source["consoleUrl"];
 	    }
 	}
 	export class LiveEventView {
@@ -750,6 +752,7 @@ export namespace main {
 	    assetId: string;
 	    licenseRequired: boolean;
 	    purchaseUrl: string;
+	    consoleUrl?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new PluginUpdateView(source);
@@ -776,6 +779,7 @@ export namespace main {
 	        this.assetId = source["assetId"];
 	        this.licenseRequired = source["licenseRequired"];
 	        this.purchaseUrl = source["purchaseUrl"];
+	        this.consoleUrl = source["consoleUrl"];
 	    }
 	}
 	

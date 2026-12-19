@@ -624,9 +624,10 @@ func (a *App) snapshot() Snapshot {
 			licCopy := lic
 			licState = &licCopy
 		}
+		displayName, mergedLicense := a.mergeOnlinePluginMeta(manifest.Name, manifest.Label(), manifest.License)
 		plugins = append(plugins, PluginView{
 			Name:           manifest.Name,
-			DisplayName:    manifest.Label(),
+			DisplayName:    displayName,
 			Version:        manifest.Version,
 			Enabled:        enabled,
 			Running:        isRunning,
@@ -636,7 +637,7 @@ func (a *App) snapshot() Snapshot {
 			Subscribe:      append([]string(nil), manifest.Subscribe...),
 			Permissions:    perms,
 			MinBaseVersion: manifest.MinBaseVersion,
-			License:        cloneLicenseConfig(manifest.License),
+			License:        mergedLicense,
 			LicenseState:   licState,
 			ConfigSchema:   manifest.ConfigSchema,
 			Actions:        append([]plugin.Action(nil), manifest.Actions...),

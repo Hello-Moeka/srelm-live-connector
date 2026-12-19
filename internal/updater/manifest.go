@@ -126,6 +126,7 @@ type PluginRelease struct {
 	FallbackURLs       []string `json:"fallbackUrls,omitempty"`
 	LicenseRequired    bool     `json:"licenseRequired,omitempty"`
 	PurchaseURL        string   `json:"purchaseUrl,omitempty"`
+	ConsoleURL         string   `json:"consoleUrl,omitempty"`
 	Stability          string   `json:"stability,omitempty"`
 	YankedVersions     []string `json:"yankedVersions,omitempty"`
 }
@@ -411,6 +412,9 @@ func (p *ManifestPayload) ValidateForApp(expectedAppID string) error {
 			return fmt.Errorf("插件 %s 资产校验失败: %w", name, err)
 		}
 		if err := validateOptionalHTTPURL(fmt.Sprintf("插件 %s purchaseUrl", name), pl.PurchaseURL); err != nil {
+			return err
+		}
+		if err := validateOptionalHTTPURL(fmt.Sprintf("插件 %s consoleUrl", name), pl.ConsoleURL); err != nil {
 			return err
 		}
 	}

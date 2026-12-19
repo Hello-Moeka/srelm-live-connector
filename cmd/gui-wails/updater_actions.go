@@ -74,6 +74,7 @@ type PluginUpdateView struct {
 	AssetID               string `json:"assetId"`
 	LicenseRequired       bool   `json:"licenseRequired"`
 	PurchaseURL           string `json:"purchaseUrl"`
+	ConsoleURL            string `json:"consoleUrl"`
 }
 
 // InstallablePluginView 描述清单中尚未本地安装的官方插件。
@@ -91,6 +92,7 @@ type InstallablePluginView struct {
 	AssetID            string `json:"assetId"`
 	LicenseRequired    bool   `json:"licenseRequired"`
 	PurchaseURL        string `json:"purchaseUrl"`
+	ConsoleURL         string `json:"consoleUrl"`
 }
 
 // UpdateResumedNotice 在底座热重启或管理员重启恢复完成后推给前端展示提示。
@@ -364,7 +366,55 @@ func (a *App) checkUpdatesLocked(manual bool) (UpdateStateView, error) {
 
 	view := a.buildUpdateStateView()
 	a.emit("updater:state", view)
+	// 在线清单刷新后同步广播主状态快照，使已安装插件卡片实时获取最新 displayName / purchaseUrl / consoleUrl
+	a.emitSnapshot()
 	return view, nil
+}
+
+// lookupOnlinePluginRelease 从已验签的在线清单读取指定插件的运营发布条目（当前通道清单优先，稳定版清单兜底）。
+func (a *App) lookupOnlinePluginRelease(name string) (updater.PluginRelease, bool) {
+	if a == nil || a.updateMgr == nil || strings.TrimSpace(name) == "" {
+		return updater.PluginRelease{}, false
+	}
+	a.updateMgr.mu.RLock()
+	defer a.updateMgr.mu.RUnlock()
+	if a.updateMgr.manifest != nil {
+		if rel, ok := a.updateMgr.manifest.Plugins[name]; ok {
+			return rel, true
+		}
+	}
+	if a.updateMgr.stableManifest != nil {
+		if rel, ok := a.updateMgr.stableManifest.Plugins[name]; ok {
+			return rel, true
+		}
+	}
+	return updater.PluginRelease{}, false
+}
+
+// mergeOnlinePluginMeta 按「在线已验签清单优先 > 本地 plugin.json 兜底」合并展示名与授权外链，不修改原清单对象。
+func (a *App) mergeOnlinePluginMeta(name, localDisplayName string, localLicense *plugin.LicenseConfig) (string, *plugin.LicenseConfig) {
+	displayName := localDisplayName
+	lic := cloneLicenseConfig(localLicense)
+	rel, ok := a.lookupOnlinePluginRelease(name)
+	if !ok {
+		return displayName, lic
+	}
+	if strings.TrimSpace(rel.DisplayName) != "" {
+		displayName = strings.TrimSpace(rel.DisplayName)
+	}
+	if lic != nil || rel.LicenseRequired {
+		if lic == nil {
+			lic = &plugin.LicenseConfig{}
+		}
+		lic.Required = lic.Required || rel.LicenseRequired
+		if strings.TrimSpace(rel.PurchaseURL) != "" {
+			lic.PurchaseURL = strings.TrimSpace(rel.PurchaseURL)
+		}
+		if strings.TrimSpace(rel.ConsoleURL) != "" {
+			lic.ConsoleURL = strings.TrimSpace(rel.ConsoleURL)
+		}
+	}
+	return displayName, lic
 }
 
 func (a *App) needsStableFallbackManifest(manifest *updater.ManifestPayload) bool {
@@ -1306,6 +1356,7 @@ func (a *App) buildUpdateStateView() UpdateStateView {
 						AssetID:               target.AssetID,
 						LicenseRequired:       target.LicenseRequired,
 						PurchaseURL:           strings.TrimSpace(target.PurchaseURL),
+						ConsoleURL:            strings.TrimSpace(target.ConsoleURL),
 					}
 					continue
 				}
@@ -1352,6 +1403,7 @@ func (a *App) buildUpdateStateView() UpdateStateView {
 				AssetID:            rel.AssetID,
 				LicenseRequired:    rel.LicenseRequired,
 				PurchaseURL:        strings.TrimSpace(rel.PurchaseURL),
+				ConsoleURL:         strings.TrimSpace(rel.ConsoleURL),
 			}
 		}
 
@@ -1383,6 +1435,7 @@ func (a *App) buildUpdateStateView() UpdateStateView {
 					AssetID:            rel.AssetID,
 					LicenseRequired:    rel.LicenseRequired,
 					PurchaseURL:        strings.TrimSpace(rel.PurchaseURL),
+					ConsoleURL:         strings.TrimSpace(rel.ConsoleURL),
 				})
 			}
 		}

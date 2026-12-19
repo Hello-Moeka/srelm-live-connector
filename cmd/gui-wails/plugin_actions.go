@@ -885,9 +885,10 @@ func (a *App) pluginDetail(name string) (PluginDetail, error) {
 		licCopy := licState
 		licStatePtr = &licCopy
 	}
+	displayName, mergedLicense := a.mergeOnlinePluginMeta(manifest.Name, manifest.Label(), manifest.License)
 	view := PluginView{
 		Name:           manifest.Name,
-		DisplayName:    manifest.Label(),
+		DisplayName:    displayName,
 		Version:        manifest.Version,
 		Enabled:        true,
 		Running:        true,
@@ -895,7 +896,7 @@ func (a *App) pluginDetail(name string) (PluginDetail, error) {
 		Subscribe:      append([]string(nil), manifest.Subscribe...),
 		Permissions:    cloneBoolMap(manifest.Permissions),
 		MinBaseVersion: manifest.MinBaseVersion,
-		License:        cloneLicenseConfig(manifest.License),
+		License:        mergedLicense,
 		LicenseState:   licStatePtr,
 		ConfigSchema:   manifest.ConfigSchema,
 		Actions:        append([]plugin.Action(nil), manifest.Actions...),
