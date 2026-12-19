@@ -678,146 +678,219 @@ func (e *Engine) eliminateSafeLocked(idx int, actorName string) (eliminated []in
 				hasEqual = true
 			}
 		}
-		if !hasBelow && !hasAbove && hasEqual {
-			// All bombs sit on the exact same diagonal line as the guess!
-			for i := range e.cells {
-				if diagKey(e.cells[i].Row, e.cells[i].Col) != k0 {
-					markElim(i, false)
+		hasAliveInSide := func(side int) bool {
+			for _, c := range e.cells {
+				if c.Eliminated || e.activeBombs[c.Number] {
+					continue
+				}
+				kb := diagKey(c.Row, c.Col)
+				if (side < 0 && kb < k0) || (side > 0 && kb > k0) {
+					return true
 				}
 			}
-		} else {
-			if !hasBelow {
+			return false
+		}
+		elimDiagBand := func(side int, includeEqual bool) {
+			if includeEqual {
 				for i := range e.cells {
-					kb := diagKey(e.cells[i].Row, e.cells[i].Col)
-					if kb < k0 || (!hasEqual && kb == k0) {
+					if diagKey(e.cells[i].Row, e.cells[i].Col) == k0 {
 						markElim(i, false)
 					}
 				}
 			}
-			if !hasAbove {
-				for i := range e.cells {
-					kb := diagKey(e.cells[i].Row, e.cells[i].Col)
-					if kb > k0 || (!hasEqual && kb == k0) {
-						markElim(i, false)
+			if side == 0 {
+				return
+			}
+			const bandWidth = 2
+			clearedInBand := 0
+			for i := range e.cells {
+				kb := diagKey(e.cells[i].Row, e.cells[i].Col)
+				if (side < 0 && kb >= k0-bandWidth && kb < k0) || (side > 0 && kb > k0 && kb <= k0+bandWidth) {
+					before := len(eliminated)
+					markElim(i, false)
+					clearedInBand += len(eliminated) - before
+				}
+			}
+			// If the adjacent 2 diagonals were already cleared, chip away the nearest active diagonal on the safe side.
+			if clearedInBand == 0 {
+				found := false
+				nearestK := 0
+				for _, c := range e.cells {
+					if c.Eliminated || e.activeBombs[c.Number] {
+						continue
+					}
+					kb := diagKey(c.Row, c.Col)
+					if side < 0 && kb < k0 {
+						if !found || kb > nearestK {
+							nearestK = kb
+							found = true
+						}
+					} else if side > 0 && kb > k0 {
+						if !found || kb < nearestK {
+							nearestK = kb
+							found = true
+						}
+					}
+				}
+				if found {
+					for i := range e.cells {
+						if diagKey(e.cells[i].Row, e.cells[i].Col) == nearestK {
+							markElim(i, false)
+						}
 					}
 				}
 			}
 		}
+
+		chosenSide := 0
+		includeEqual := !hasEqual
+		if !hasBelow && !hasAbove && hasEqual {
+			includeEqual = false
+			var sides []int
+			if hasAliveInSide(-1) {
+				sides = append(sides, -1)
+			}
+			if hasAliveInSide(1) {
+				sides = append(sides, 1)
+			}
+			if len(sides) > 0 {
+				chosenSide = sides[e.rng.Intn(len(sides))]
+			}
+		} else if !hasBelow && hasAbove {
+			chosenSide = -1
+		} else if hasBelow && !hasAbove {
+			chosenSide = 1
+		} else if !hasBelow && !hasAbove {
+			chosenSide = -1
+		}
+		elimDiagBand(chosenSide, includeEqual)
+
 		axisLabel := "正斜线 /"
 		if axis == DiagBackslash {
 			axisLabel = "反斜线 \\"
 		}
-		msg = fmt.Sprintf("%s 选了 %d（安全），沿%s消除了 %d 格", actorName, num0, axisLabel, len(eliminated))
+		msg = fmt.Sprintf("%s 选了 %d（安全），沿%s削去安全斜带共 %d 格", actorName, num0, axisLabel, len(eliminated))
 
 	case ModeCross:
 		cutAxis = "cross"
-		hasUp, hasDown, hasLeft, hasRight := false, false, false, false
-		hasQ1, hasQ2, hasQ3, hasQ4 := false, false, false, false
-		for _, bc := range bombCells {
-			if bc.Row < r0 {
-				hasUp = true
+		type region struct {
+			label string
+			match func(c Cell) bool
+		}
+		quads := []region{
+			{label: "左上", match: func(c Cell) bool { return c.Row < r0 && c.Col < c0 }},
+			{label: "右上", match: func(c Cell) bool { return c.Row < r0 && c.Col > c0 }},
+			{label: "左下", match: func(c Cell) bool { return c.Row > r0 && c.Col < c0 }},
+			{label: "右下", match: func(c Cell) bool { return c.Row > r0 && c.Col > c0 }},
+		}
+		filterSafe := func(regions []region) []region {
+			var out []region
+			for _, rg := range regions {
+				hasBomb := false
+				for _, bc := range bombCells {
+					if rg.match(bc) {
+						hasBomb = true
+						break
+					}
+				}
+				if hasBomb {
+					continue
+				}
+				hasAlive := false
+				for _, c := range e.cells {
+					if !c.Eliminated && !e.activeBombs[c.Number] && rg.match(c) {
+						hasAlive = true
+						break
+					}
+				}
+				if hasAlive {
+					out = append(out, rg)
+				}
 			}
-			if bc.Row > r0 {
-				hasDown = true
+			return out
+		}
+
+		safeQuads := filterSafe(quads)
+		if len(safeQuads) > 0 {
+			picked := safeQuads[e.rng.Intn(len(safeQuads))]
+			for i := range e.cells {
+				if picked.match(e.cells[i]) {
+					markElim(i, false)
+				}
 			}
-			if bc.Col < c0 {
-				hasLeft = true
+			msg = fmt.Sprintf("%s 选了 %d（安全），清空%s象限共 %d 格", actorName, num0, picked.label, len(eliminated))
+		} else {
+			rays := []region{
+				{label: "上方", match: func(c Cell) bool { return c.Row < r0 && c.Col == c0 }},
+				{label: "下方", match: func(c Cell) bool { return c.Row > r0 && c.Col == c0 }},
+				{label: "左侧", match: func(c Cell) bool { return c.Row == r0 && c.Col < c0 }},
+				{label: "右侧", match: func(c Cell) bool { return c.Row == r0 && c.Col > c0 }},
 			}
-			if bc.Col > c0 {
-				hasRight = true
-			}
-			if bc.Row < r0 && bc.Col < c0 {
-				hasQ1 = true
-			}
-			if bc.Row < r0 && bc.Col > c0 {
-				hasQ2 = true
-			}
-			if bc.Row > r0 && bc.Col < c0 {
-				hasQ3 = true
-			}
-			if bc.Row > r0 && bc.Col > c0 {
-				hasQ4 = true
+			safeRays := filterSafe(rays)
+			if len(safeRays) > 0 {
+				picked := safeRays[e.rng.Intn(len(safeRays))]
+				for i := range e.cells {
+					if picked.match(e.cells[i]) {
+						markElim(i, false)
+					}
+				}
+				msg = fmt.Sprintf("%s 选了 %d（安全），清空十字方向安全格共 %d 格", actorName, num0, len(eliminated))
+			} else {
+				msg = fmt.Sprintf("%s 选了 %d（安全），仅消除当前格", actorName, num0)
 			}
 		}
-		for i := range e.cells {
-			c := e.cells[i]
-			if !hasUp && c.Row < r0 {
-				markElim(i, false)
-			}
-			if !hasDown && c.Row > r0 {
-				markElim(i, false)
-			}
-			if !hasLeft && c.Col < c0 {
-				markElim(i, false)
-			}
-			if !hasRight && c.Col > c0 {
-				markElim(i, false)
-			}
-			if len(bombCells) > 1 {
-				if !hasQ1 && c.Row < r0 && c.Col < c0 {
-					markElim(i, false)
-				}
-				if !hasQ2 && c.Row < r0 && c.Col > c0 {
-					markElim(i, false)
-				}
-				if !hasQ3 && c.Row > r0 && c.Col < c0 {
-					markElim(i, false)
-				}
-				if !hasQ4 && c.Row > r0 && c.Col > c0 {
-					markElim(i, false)
-				}
-			}
-		}
-		msg = fmt.Sprintf("%s 选了 %d（安全），十字象限消除了 %d 格", actorName, num0, len(eliminated))
 
 	case ModeLine:
 		hasRowBomb, hasColBomb := false, false
-		allInRow, allInCol := len(bombCells) > 0, len(bombCells) > 0
 		for _, bc := range bombCells {
 			if bc.Row == r0 {
 				hasRowBomb = true
-			} else {
-				allInRow = false
 			}
 			if bc.Col == c0 {
 				hasColBomb = true
-			} else {
-				allInCol = false
 			}
 		}
-		if !hasRowBomb {
+		rowHasAlive, colHasAlive := false, false
+		for _, c := range e.cells {
+			if c.Eliminated || e.activeBombs[c.Number] {
+				continue
+			}
+			if c.Row == r0 {
+				rowHasAlive = true
+			}
+			if c.Col == c0 {
+				colHasAlive = true
+			}
+		}
+		canClearRow := !hasRowBomb && rowHasAlive
+		canClearCol := !hasColBomb && colHasAlive
+		switch {
+		case canClearRow && canClearCol:
+			if e.rng.Intn(2) == 0 {
+				canClearCol = false
+			} else {
+				canClearRow = false
+			}
+		}
+		if canClearRow {
 			for i := range e.cells {
 				if e.cells[i].Row == r0 {
 					markElim(i, false)
 				}
 			}
-		}
-		if !hasColBomb {
+			cutAxis = "row"
+			msg = fmt.Sprintf("%s 选了 %d（安全），清空第 %d 行共 %d 格", actorName, num0, r0+1, len(eliminated))
+		} else if canClearCol {
 			for i := range e.cells {
 				if e.cells[i].Col == c0 {
 					markElim(i, false)
 				}
 			}
-		}
-		if allInRow {
-			for i := range e.cells {
-				if e.cells[i].Row != r0 {
-					markElim(i, false)
-				}
-			}
-			cutAxis = "row"
-			msg = fmt.Sprintf("%s 选了 %d（安全），炸弹锁定在第 %d 行！反消了 %d 格", actorName, num0, r0+1, len(eliminated))
-		} else if allInCol {
-			for i := range e.cells {
-				if e.cells[i].Col != c0 {
-					markElim(i, false)
-				}
-			}
 			cutAxis = "col"
-			msg = fmt.Sprintf("%s 选了 %d（安全），炸弹锁定在第 %d 列！反消了 %d 格", actorName, num0, c0+1, len(eliminated))
+			msg = fmt.Sprintf("%s 选了 %d（安全），清空第 %d 列共 %d 格", actorName, num0, c0+1, len(eliminated))
 		} else {
 			cutAxis = "cross"
-			msg = fmt.Sprintf("%s 选了 %d（安全），清空安全行列共 %d 格", actorName, num0, len(eliminated))
+			msg = fmt.Sprintf("%s 选了 %d（安全），本行本列均有危险气息，仅消除当前格", actorName, num0)
 		}
 
 	case ModeRadar:
@@ -832,25 +905,21 @@ func (e *Engine) eliminateSafeLocked(idx int, actorName string) (eliminated []in
 		if minDist == 1<<30 {
 			minDist = 0
 		}
-		radarDist = minDist
 		radarHeat = radarHeatLevel(minDist)
-		e.cells[idx].RadarDist = radarDist
+		// Never expose exact numeric distance and only eliminate the clicked cell itself.
+		radarDist = 0
+		e.cells[idx].RadarDist = 0
 		e.cells[idx].RadarHeat = radarHeat
-		if minDist >= 2 {
-			safeRadius := minDist - 1
-			for i := range e.cells {
-				if chebyshevDist(r0, c0, e.cells[i].Row, e.cells[i].Col) <= safeRadius {
-					markElim(i, false)
-				}
-			}
+		switch radarHeat {
+		case "hot":
+			msg = fmt.Sprintf("%s 选了 %d（极烫 · 炸弹就在附近！）", actorName, num0)
+		case "warm":
+			msg = fmt.Sprintf("%s 选了 %d（烫手 · 离炸弹很近了）", actorName, num0)
+		case "cool":
+			msg = fmt.Sprintf("%s 选了 %d（温热 · 不远不近）", actorName, num0)
+		default:
+			msg = fmt.Sprintf("%s 选了 %d（冰冷 · 离炸弹挺远的）", actorName, num0)
 		}
-		heatLabel := map[string]string{
-			"hot":  "极烫",
-			"warm": "烫手",
-			"cool": "温热",
-			"cold": "冰冷",
-		}[radarHeat]
-		msg = fmt.Sprintf("%s 选了 %d（%s·最近炸弹距离 %d 格），扫除 %d 格", actorName, num0, heatLabel, radarDist, len(eliminated))
 
 	default:
 		// standard, spiral, snake

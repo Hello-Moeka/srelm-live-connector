@@ -27,7 +27,7 @@ import (
 
 const (
 	pluginName    = "数字炸弹"
-	pluginVersion = "1.0.1"
+	pluginVersion = "1.0.2"
 )
 
 func buildURL(port int, token, route, layout string) string {

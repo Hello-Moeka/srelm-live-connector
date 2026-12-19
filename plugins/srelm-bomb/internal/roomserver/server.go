@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	Version          = "1.0.1"
+	Version          = "1.0.2"
 	maxMessageBytes  = 64 * 1024
 	pingInterval     = 25 * time.Second
 	pongWait         = 60 * time.Second

@@ -101,7 +101,7 @@ export async function detectAndInitLocal(): Promise<{ mode: 'local'; state: Stat
             obsUrl: `${origin}/overlay${q}`,
             controlUrl: `${origin}/control${q}`,
             publicWebBase: publicWebBaseFromServerUrl(data.state.multiplayer?.serverUrl || DEFAULT_CLOUD_WS_URL),
-            version: '1.0.1',
+            version: '1.0.2',
           },
         }
       }
@@ -131,7 +131,7 @@ export async function detectAndInitLocal(): Promise<{ mode: 'local'; state: Stat
             obsUrl: `${origin}/overlay${q}`,
             controlUrl: `${origin}/control${q}`,
             publicWebBase: publicWebBaseFromServerUrl(data.state.multiplayer?.serverUrl || DEFAULT_CLOUD_WS_URL),
-            version: '1.0.1',
+            version: '1.0.2',
           },
         }
       }
@@ -156,7 +156,7 @@ export async function detectAndInitLocal(): Promise<{ mode: 'local'; state: Stat
       obsUrl: `${origin}/overlay`,
       controlUrl: origin,
       publicWebBase: origin,
-      version: '1.0.1',
+      version: '1.0.2',
     },
   }
 }

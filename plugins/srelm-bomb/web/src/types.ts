@@ -178,12 +178,12 @@ export interface ModeMeta {
 
 export const MODE_META_LIST: ModeMeta[] = [
   { id: 'standard', name: '标准正序', short: '正序', desc: '按数字大小缩圈，安全一侧整片消除' },
-  { id: 'diagonal', name: '斜向消除', short: '斜切', desc: '沿 / 或 \\ 对角线切开棋盘，消除安全半区' },
-  { id: 'cross', name: '十字象限', short: '十字', desc: '以选中格行列切分，清空不含炸弹的半区/象限' },
-  { id: 'line', name: '整行整列', short: '行列', desc: '行或列无雷则整排清空，炸弹同排则反向锁死' },
+  { id: 'diagonal', name: '斜向消除', short: '斜切', desc: '沿 / 或 \\ 削去紧贴切线的安全斜带，拉长多人博弈' },
+  { id: 'cross', name: '十字象限', short: '十字', desc: '以选中格切分，随机清空 1 个安全象限或方向射线' },
+  { id: 'line', name: '整行整列', short: '行列', desc: '行或列无雷时清空其中 1 条，不再一口气反消整盘' },
   { id: 'spiral', name: '螺旋路径', short: '螺旋', desc: '由外向内顺时针螺旋排布，打破常规二分直觉' },
   { id: 'snake', name: '蛇形路径', short: '蛇形', desc: 'S 型折返路径排布，按蛇形顺序缩圈消除' },
-  { id: 'radar', name: '冷热雷达', short: '雷达', desc: '显示到最近炸弹的冷热距离，安全半径内自动清扫' },
+  { id: 'radar', name: '冷热雷达', short: '雷达', desc: '仅消除点击格，并亮红橙蓝灰提示大致冷热（无数字）' },
 ]
 
 export const PHASE_LABELS: Record<GamePhase, string> = {

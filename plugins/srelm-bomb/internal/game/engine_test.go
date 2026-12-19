@@ -307,3 +307,179 @@ func TestSanitizeSettingsUIStyleAndDefaults(t *testing.T) {
 		t.Fatalf("valid minimal uiStyle should be preserved, got %q", s.UIStyle)
 	}
 }
+
+func TestRadarFuzzyNoDistanceLeakAndConvergedClear(t *testing.T) {
+	s := DefaultSettings()
+	s.Mode = ModeRadar
+	s.MinNumber = 1
+	s.MaxNumber = 100
+	s.BombCount = 1
+
+	eng := NewEngine(s)
+	eng.SetRNG(99)
+	snap, err := eng.StartGame()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bombNum := eng.SecretBombs()[0]
+	var bombCell Cell
+	for _, c := range snap.Cells {
+		if c.Number == bombNum {
+			bombCell = c
+			break
+		}
+	}
+
+	// Pick one safe cell from each distance bucket if available.
+	pickedByHeat := map[string]bool{}
+	for _, c := range snap.Cells {
+		if c.Number == bombNum {
+			continue
+		}
+		d := chebyshevDist(c.Row, c.Col, bombCell.Row, bombCell.Col)
+		heat := radarHeatLevel(d)
+		if pickedByHeat[heat] {
+			continue
+		}
+		pickedByHeat[heat] = true
+
+		fresh := NewEngine(s)
+		fresh.SetRNG(99)
+		if _, err := fresh.StartGame(); err != nil {
+			t.Fatal(err)
+		}
+		res := fresh.SubmitGuess("host", c.Number, true)
+		if !res.Accepted || res.Kind != "safe" {
+			t.Fatalf("expected safe pick %d, got %+v", c.Number, res)
+		}
+		if res.Snapshot.LastEffect == nil {
+			t.Fatal("missing lastEffect")
+		}
+		if res.Snapshot.LastEffect.RadarDist != 0 {
+			t.Fatalf("heat=%s leaked exact radarDist=%d", heat, res.Snapshot.LastEffect.RadarDist)
+		}
+		if strings.Contains(res.Snapshot.LastEffect.Message, "距离") {
+			t.Fatalf("heat=%s message leaked distance wording: %s", heat, res.Snapshot.LastEffect.Message)
+		}
+		for _, cell := range res.Snapshot.Cells {
+			if cell.RadarDist != 0 && cell.Number == c.Number {
+				t.Fatalf("cell %d leaked radarDist=%d", cell.Number, cell.RadarDist)
+			}
+		}
+		if res.Eliminated != 1 {
+			t.Fatalf("heat=%s should only clear the clicked cell (1), got %d", heat, res.Eliminated)
+		}
+	}
+	if len(pickedByHeat) < 3 {
+		t.Fatalf("expected to test at least 3 heat buckets, got %+v", pickedByHeat)
+	}
+}
+
+func TestConvergedClearForCrossLineDiagonal(t *testing.T) {
+	// 1. Cross: single pick near center clears at most 1 quadrant + current cell (<= 26 cells on 10x10).
+	{
+		s := DefaultSettings()
+		s.Mode = ModeCross
+		s.MinNumber = 1
+		s.MaxNumber = 100
+		s.BombCount = 1
+		eng := NewEngine(s)
+		eng.SetRNG(123)
+		snap, err := eng.StartGame()
+		if err != nil {
+			t.Fatal(err)
+		}
+		bombNum := eng.SecretBombs()[0]
+		var target Cell
+		for _, c := range snap.Cells {
+			if c.Row == 4 && c.Col == 4 && c.Number != bombNum {
+				target = c
+				break
+			}
+		}
+		if target.Number == 0 {
+			for _, c := range snap.Cells {
+				if c.Row == 5 && c.Col == 5 && c.Number != bombNum {
+					target = c
+					break
+				}
+			}
+		}
+		res := eng.SubmitGuess("host", target.Number, true)
+		if !res.Accepted || res.Eliminated > 26 {
+			t.Fatalf("cross should clear at most 1 quadrant + self (<=26), got accepted=%v eliminated=%d msg=%s",
+				res.Accepted, res.Eliminated, res.Snapshot.LastEffect.Message)
+		}
+	}
+
+	// 2. Line: picking in same row as bomb must NOT reverse-clear the other 90 cells.
+	{
+		s := DefaultSettings()
+		s.Mode = ModeLine
+		s.MinNumber = 1
+		s.MaxNumber = 100
+		s.BombCount = 1
+		eng := NewEngine(s)
+		eng.SetRNG(77)
+		snap, err := eng.StartGame()
+		if err != nil {
+			t.Fatal(err)
+		}
+		bombNum := eng.SecretBombs()[0]
+		var bombCell, sameRowCell Cell
+		for _, c := range snap.Cells {
+			if c.Number == bombNum {
+				bombCell = c
+				break
+			}
+		}
+		for _, c := range snap.Cells {
+			if c.Row == bombCell.Row && c.Col != bombCell.Col {
+				sameRowCell = c
+				break
+			}
+		}
+		res := eng.SubmitGuess("host", sameRowCell.Number, true)
+		if !res.Accepted || res.Eliminated > 10 {
+			t.Fatalf("line should only clear at most 1 safe col (<=10), got accepted=%v eliminated=%d msg=%s",
+				res.Accepted, res.Eliminated, res.Snapshot.LastEffect.Message)
+		}
+	}
+
+	// 3. Diagonal: single pick on 10x10 clears converged band (<= 30 cells, not half/full board).
+	{
+		s := DefaultSettings()
+		s.Mode = ModeDiagonal
+		s.DiagonalDirection = DiagSlash
+		s.MinNumber = 1
+		s.MaxNumber = 100
+		s.BombCount = 1
+		eng := NewEngine(s)
+		eng.SetRNG(55)
+		snap, err := eng.StartGame()
+		if err != nil {
+			t.Fatal(err)
+		}
+		bombNum := eng.SecretBombs()[0]
+		var target Cell
+		for _, c := range snap.Cells {
+			if c.Row == 4 && c.Col == 4 && c.Number != bombNum {
+				target = c
+				break
+			}
+		}
+		if target.Number == 0 {
+			for _, c := range snap.Cells {
+				if c.Row == 5 && c.Col == 4 && c.Number != bombNum {
+					target = c
+					break
+				}
+			}
+		}
+		res := eng.SubmitGuess("host", target.Number, true)
+		if !res.Accepted || res.Eliminated > 30 {
+			t.Fatalf("diagonal should clear converged safe band (<=30), got accepted=%v eliminated=%d msg=%s",
+				res.Accepted, res.Eliminated, res.Snapshot.LastEffect.Message)
+		}
+	}
+}

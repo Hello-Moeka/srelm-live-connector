@@ -149,9 +149,13 @@ export function BombBoard({ state, interactive = false, compact = false, onPick 
                 cell.revealedBomb
                   ? `炸弹 ${cell.number}`
                   : cell.eliminated
-                    ? cell.pickedBy
-                      ? `已由 ${cell.pickedBy} 点选消除`
-                      : '已消除'
+                    ? state.settings.mode === 'radar' && cell.radarHeat
+                      ? `${cell.number} · ${
+                          { hot: '极烫', warm: '烫手', cool: '温热', cold: '冰冷' }[cell.radarHeat] ?? ''
+                        }`
+                      : cell.pickedBy
+                        ? `已由 ${cell.pickedBy} 点选消除`
+                        : '已消除'
                     : canClick
                       ? `点击选择 ${cell.number}`
                       : String(cell.number)
@@ -167,10 +171,9 @@ export function BombBoard({ state, interactive = false, compact = false, onPick 
               ) : (
                 <span className="tile-num">{cell.number}</span>
               )}
-              {cell.radarDist > 0 && state.settings.mode === 'radar' && (
-                <span className={`tile-radar-dot ${heatClass}`}>
-                  {cell.radarDist === 1 && <Flame size={8} />}
-                  {cell.radarDist}
+              {Boolean(cell.radarHeat) && state.settings.mode === 'radar' && (
+                <span className={`tile-radar-dot ${heatClass}`} aria-label={cell.radarHeat}>
+                  {cell.radarHeat === 'hot' && <Flame size={8} />}
                 </span>
               )}
             </button>
