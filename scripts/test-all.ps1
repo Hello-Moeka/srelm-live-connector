@@ -119,4 +119,36 @@ if (-not $SkipFrontend) {
     }
 }
 
+$bombDir = Join-Path $root "plugins\srelm-bomb"
+$bombEmbedDir = Join-Path $bombDir "internal\server\dist"
+$createdBombPlaceholder = $false
+if (-not (Test-Path -LiteralPath $bombEmbedDir)) {
+    New-Item -ItemType Directory -Path $bombEmbedDir -Force | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $bombEmbedDir "index.html"), "<!doctype html><html><body></body></html>`n", (New-Object System.Text.UTF8Encoding($false)))
+    $createdBombPlaceholder = $true
+}
+try {
+    Invoke-Step -Name "数字炸弹 Go 测试 (go test)" -WorkDir $bombDir -Action {
+        go test -count=1 ./...
+    }
+    Invoke-Step -Name "数字炸弹 Go 静态检查 (go vet)" -WorkDir $bombDir -Action {
+        go vet ./...
+    }
+}
+finally {
+    if ($createdBombPlaceholder -and (Test-Path -LiteralPath $bombEmbedDir)) {
+        Remove-Item -LiteralPath $bombEmbedDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+if (-not $SkipFrontend) {
+    $bombWebDir = Join-Path $root "plugins\srelm-bomb\web"
+    Invoke-Step -Name "数字炸弹前端类型检查 (typecheck)" -WorkDir $bombWebDir -Action {
+        npm run typecheck
+    }
+    Invoke-Step -Name "数字炸弹前端单元测试 (vitest)" -WorkDir $bombWebDir -Action {
+        npm test
+    }
+}
+
 Write-Output "ALL WORKSPACE CHECKS PASSED"

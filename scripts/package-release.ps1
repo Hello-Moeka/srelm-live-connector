@@ -1,6 +1,7 @@
 ﻿param(
     [string]$Version = "1.4.2",
     [string]$LeafPluginDir = "",
+    [string]$BombPluginDir = "",
     [switch]$SkipInstaller
 )
 
@@ -10,16 +11,22 @@ $root = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($LeafPluginDir)) {
     $LeafPluginDir = Join-Path $root "plugins\srelm-leaf\dist\捡叶子模拟器"
 }
+if ([string]::IsNullOrWhiteSpace($BombPluginDir)) {
+    $BombPluginDir = Join-Path $root "plugins\srelm-bomb\dist\数字炸弹"
+}
 $distDir = Join-Path $root "dist"
 $appFolderName = "SrelmB站玩法连接器"
 $pluginName = "Srelm锁链整蛊"
 $leafPluginName = "捡叶子模拟器"
+$bombPluginName = "数字炸弹"
 $guiExe = Join-Path $root "cmd\gui-wails\build\bin\$appFolderName.exe"
 $pluginSourceDir = Join-Path $root "plugins\srelm-chain"
 $pluginExe = Join-Path $pluginSourceDir "$pluginName.exe"
 $pluginManifestPath = Join-Path $pluginSourceDir "plugin.json"
 $leafManifestPath = Join-Path $LeafPluginDir "plugin.json"
 $leafExe = Join-Path $LeafPluginDir "$leafPluginName.exe"
+$bombManifestPath = Join-Path $BombPluginDir "plugin.json"
+$bombExe = Join-Path $BombPluginDir "$bombPluginName.exe"
 $licensePath = Join-Path $root "LICENSE"
 $readmePath = Join-Path $root "README.md"
 $readmeAssetsDir = Join-Path $root "assets\readme"
@@ -50,6 +57,8 @@ $pluginManifest = Read-CheckedManifest -ManifestPath $pluginManifestPath -Expect
 $pluginVersion = [string]$pluginManifest.version
 $leafManifest = Read-CheckedManifest -ManifestPath $leafManifestPath -ExpectedName $leafPluginName
 $leafVersion = [string]$leafManifest.version
+$bombManifest = Read-CheckedManifest -ManifestPath $bombManifestPath -ExpectedName $bombPluginName
+$bombVersion = [string]$bombManifest.version
 
 $wailsConfigPath = Join-Path $root "cmd\gui-wails\wails.json"
 $appSourcePath = Join-Path $root "cmd\gui-wails\app.go"
@@ -76,7 +85,7 @@ if ($matchedBaseVersion -ne $Version) {
     throw "插件握手版本 $found 与打包版本 $Version 不一致"
 }
 
-foreach ($required in @($guiExe, $pluginExe, $leafExe, $licensePath, $readmePath, $fontLicensePath, $embeddedFontLicensePath)) {
+foreach ($required in @($guiExe, $pluginExe, $leafExe, $bombExe, $licensePath, $readmePath, $fontLicensePath, $embeddedFontLicensePath)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "缺少发布所需文件：$required"
     }
@@ -99,6 +108,11 @@ if ([string]::IsNullOrWhiteSpace($leafVersionInfo.FileVersion) -or
     $leafVersionInfo.FileVersion -notlike "$leafVersion*") {
     throw "插件 $leafPluginName 版本 $($leafVersionInfo.FileVersion) 与清单版本 $leafVersion 不一致"
 }
+$bombVersionInfo = (Get-Item -LiteralPath $bombExe).VersionInfo
+if ([string]::IsNullOrWhiteSpace($bombVersionInfo.FileVersion) -or
+    $bombVersionInfo.FileVersion -notlike "$bombVersion*") {
+    throw "插件 $bombPluginName 版本 $($bombVersionInfo.FileVersion) 与清单版本 $bombVersion 不一致"
+}
 $guiVersionInfo = (Get-Item -LiteralPath $guiExe).VersionInfo
 if ([string]::IsNullOrWhiteSpace($guiVersionInfo.FileVersion) -or
     [string]::IsNullOrWhiteSpace($guiVersionInfo.ProductVersion)) {
@@ -112,18 +126,20 @@ if ($guiVersionInfo.FileVersion -notlike "$Version*" -or
 $baseZipName = "srelm-live-connector-v$Version-base.zip"
 $pluginZipName = "srelm-chain-prank-v$pluginVersion-plugin.zip"
 $leafZipName = "srelm-leaf-simulator-v$leafVersion-plugin.zip"
+$bombZipName = "srelm-number-bomb-v$bombVersion-plugin.zip"
 $bundleZipName = "srelm-live-connector-v$Version-bundle.zip"
 $installerExeName = "$appFolderName-Setup-v$Version.exe"
 $baseZipPath = Join-Path $distDir $baseZipName
 $pluginZipPath = Join-Path $distDir $pluginZipName
 $leafZipPath = Join-Path $distDir $leafZipName
+$bombZipPath = Join-Path $distDir $bombZipName
 $bundleZipPath = Join-Path $distDir $bundleZipName
 $installerExePath = Join-Path $distDir $installerExeName
 $checksumPath = Join-Path $distDir "SHA256SUMS.txt"
 
 New-Item -ItemType Directory -Path $distDir -Force | Out-Null
 $distRoot = [System.IO.Path]::GetFullPath($distDir).TrimEnd("\", "/")
-$allTargets = @($baseZipPath, $pluginZipPath, $leafZipPath, $bundleZipPath, $checksumPath)
+$allTargets = @($baseZipPath, $pluginZipPath, $leafZipPath, $bombZipPath, $bundleZipPath, $checksumPath)
 if (-not $SkipInstaller) {
     $allTargets += $installerExePath
 }
@@ -177,6 +193,7 @@ function Write-AppConfig {
     if ($EnablePlugin) {
         $config.enabled[$pluginName] = $true
         $config.enabled[$leafPluginName] = $true
+        $config.enabled[$bombPluginName] = $true
     }
     $configJson = (($config | ConvertTo-Json -Depth 4) + "`n")
     Write-Utf8NoBom -Path $Path -Text $configJson
@@ -321,10 +338,12 @@ try {
     $baseStageRoot = Join-Path $stagingRoot "base"
     $pluginStageRoot = Join-Path $stagingRoot "plugin"
     $leafStageRoot = Join-Path $stagingRoot "leaf"
+    $bombStageRoot = Join-Path $stagingRoot "bomb"
     $bundleStageRoot = Join-Path $stagingRoot "bundle"
     $baseAppDir = Join-Path $baseStageRoot $appFolderName
     $pluginDir = Join-Path $pluginStageRoot $pluginName
     $leafDir = Join-Path $leafStageRoot $leafPluginName
+    $bombDir = Join-Path $bombStageRoot $bombPluginName
     $bundleAppDir = Join-Path $bundleStageRoot $appFolderName
 
     New-Item -ItemType Directory -Path $baseAppDir -Force | Out-Null
@@ -342,6 +361,7 @@ try {
 
     Copy-PluginFiles -Destination $pluginDir
     Copy-GenericPluginFiles -SourceDir $LeafPluginDir -Destination $leafDir
+    Copy-GenericPluginFiles -SourceDir $BombPluginDir -Destination $bombDir
 
     New-Item -ItemType Directory -Path $bundleAppDir -Force | Out-Null
     Copy-Item -LiteralPath $guiExe -Destination (Join-Path $bundleAppDir "$appFolderName.exe")
@@ -349,21 +369,25 @@ try {
     Write-AppConfig -Path (Join-Path $bundleAppDir "config.json") -EnablePlugin $true
     Copy-PluginFiles -Destination (Join-Path $bundleAppDir "plugins\$pluginName")
     Copy-GenericPluginFiles -SourceDir $LeafPluginDir -Destination (Join-Path $bundleAppDir "plugins\$leafPluginName")
+    Copy-GenericPluginFiles -SourceDir $BombPluginDir -Destination (Join-Path $bundleAppDir "plugins\$bombPluginName")
 
     New-ReleaseZip -SourceParent $baseStageRoot -Destination $baseZipPath
     New-ReleaseZip -SourceParent $pluginStageRoot -Destination $pluginZipPath
     New-ReleaseZip -SourceParent $leafStageRoot -Destination $leafZipPath
+    New-ReleaseZip -SourceParent $bombStageRoot -Destination $bombZipPath
     New-ReleaseZip -SourceParent $bundleStageRoot -Destination $bundleZipPath
 
     $appRoot = "$appFolderName/"
     $pluginRoot = "$pluginName/"
     $leafRoot = "$leafPluginName/"
+    $bombRoot = "$bombPluginName/"
     $bundledPluginRoot = "${appRoot}plugins/$pluginName/"
     $bundledLeafRoot = "${appRoot}plugins/$leafPluginName/"
+    $bundledBombRoot = "${appRoot}plugins/$bombPluginName/"
     Assert-ReleaseZip `
         -Path $baseZipPath `
         -RequiredEntries @("${appRoot}$appFolderName.exe", "${appRoot}config.json", "${appRoot}README.md", "${appRoot}LICENSE", "${appRoot}OFL.txt", "${appRoot}docs/BASE-ARCHITECTURE.md") `
-        -ForbiddenEntries @("${bundledPluginRoot}plugin.json", "${bundledLeafRoot}plugin.json", "${appRoot}session.dat")
+        -ForbiddenEntries @("${bundledPluginRoot}plugin.json", "${bundledLeafRoot}plugin.json", "${bundledBombRoot}plugin.json", "${appRoot}session.dat")
     Assert-ReleaseZip `
         -Path $pluginZipPath `
         -RequiredEntries @("${pluginRoot}plugin.json", "${pluginRoot}onboarding.json", "${pluginRoot}$pluginName.exe", "${pluginRoot}README.md", "${pluginRoot}LICENSE") `
@@ -372,6 +396,10 @@ try {
         -Path $leafZipPath `
         -RequiredEntries @("${leafRoot}plugin.json", "${leafRoot}onboarding.json", "${leafRoot}$leafPluginName.exe") `
         -ForbiddenEntries @("${leafRoot}session.dat", "${leafRoot}rules.json")
+    Assert-ReleaseZip `
+        -Path $bombZipPath `
+        -RequiredEntries @("${bombRoot}plugin.json", "${bombRoot}onboarding.json", "${bombRoot}$bombPluginName.exe") `
+        -ForbiddenEntries @("${bombRoot}session.dat", "${bombRoot}settings.json")
     Assert-ReleaseZip `
         -Path $bundleZipPath `
         -RequiredEntries @(
@@ -383,15 +411,19 @@ try {
             "${bundledPluginRoot}$pluginName.exe",
             "${bundledLeafRoot}plugin.json",
             "${bundledLeafRoot}onboarding.json",
-            "${bundledLeafRoot}$leafPluginName.exe"
+            "${bundledLeafRoot}$leafPluginName.exe",
+            "${bundledBombRoot}plugin.json",
+            "${bundledBombRoot}onboarding.json",
+            "${bundledBombRoot}$bombPluginName.exe"
         ) `
         -ForbiddenEntries @("${appRoot}session.dat", "${appRoot}rules.json")
 
-    $checksumFiles = @($baseZipPath, $pluginZipPath, $leafZipPath, $bundleZipPath)
+    $checksumFiles = @($baseZipPath, $pluginZipPath, $leafZipPath, $bombZipPath, $bundleZipPath)
     if (-not $SkipInstaller) {
         & (Join-Path $PSScriptRoot "build-installer.ps1") `
             -Version $Version `
-            -LeafPluginDir $LeafPluginDir
+            -LeafPluginDir $LeafPluginDir `
+            -BombPluginDir $BombPluginDir
         if ($LASTEXITCODE -ne 0) {
             throw "构建安装程序失败，退出码：$LASTEXITCODE"
         }
@@ -420,6 +452,7 @@ finally {
 Write-Output "BASE_ZIP=$baseZipPath"
 Write-Output "PLUGIN_ZIP=$pluginZipPath"
 Write-Output "LEAF_ZIP=$leafZipPath"
+Write-Output "BOMB_ZIP=$bombZipPath"
 Write-Output "BUNDLE_ZIP=$bundleZipPath"
 if (-not $SkipInstaller) {
     Write-Output "INSTALLER_EXE=$installerExePath"

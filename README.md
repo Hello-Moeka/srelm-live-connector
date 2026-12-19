@@ -93,6 +93,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `把你电脑锁起来` | `Srelm锁链整蛊` | `v1.1.16` | `danmu` / `gift` / `guard` / `superchat` / `interact` | 直播事件换算为锁链计数，支持全屏覆盖、窗口跟随与 OBS 浏览器源，接入 `eventRules`（含翻倍与导入导出）、运行权限/UIPI 实时诊断与 9 步引导 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-chain/README.md) |
 | `我爱捡叶子` | `捡叶子模拟器` | `v1.0.10` | `gift` / `guard` / `superchat` | Vue 3 + PixiJS v8 互动挂机游戏，含 25 节点技能树、特殊叶合批渲染、SSE `Last-Event-ID` 补发与端口顺延回写 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-leaf/README.md) |
+| `数字炸弹` | `数字炸弹` | `v1.0.0` | `danmu` | 纯网页架构（免装客户端可分享链接联机 `bomb.app.srelm.cn`），含主播鼠标点选 + 观众弹幕自动报名/猜数、7 种消除模式、6 主题与自定义配色、透明 OBS 浏览器源 | 已纳入 `Setup` / `bundle` / `beta` 在线测试通道 | [README](./plugins/srelm-bomb/README.md) |
 
 > 本工作区仅维护官方开源免费插件；官方精选商业闭源插件由官方门户 [https://app.srelm.cn/plugins](https://app.srelm.cn/plugins) 与底座内置在线安装/热更新统一分发。
 
@@ -106,8 +107,8 @@
 
 | 发布产物 | 适合场景 | 包含内容 |
 | --- | --- | --- |
-| `Setup` | Windows 一键安装与覆盖升级 | 安装向导，可选预装 `把你电脑锁起来 v1.1.16`、`我爱捡叶子 v1.0.10` |
-| `bundle` | 绿色便携、开箱即用 | 底座 `v1.4.2` + 上述 2 个官方插件全部预装启用 |
+| `Setup` | Windows 一键安装与覆盖升级 | 安装向导，可选预装 `把你电脑锁起来 v1.1.16`、`我爱捡叶子 v1.0.10`、`数字炸弹 v1.0.0` |
+| `bundle` | 绿色便携、开箱即用 | 底座 `v1.4.2` + 上述 3 个官方插件全部预装启用 |
 | `base` | 仅用底座或开发第三方插件 | 底座 `v1.4.2` 核心程序，不含预装插件 |
 | `plugin` | 已有底座单独安装或更新 | 各官方插件的独立 ZIP 包 |
 
@@ -137,7 +138,7 @@
 | --- | --- |
 | **桌面底座 (`cmd/gui-wails`)** | Go `1.26.5` · Wails `v2.10.1` · React `18.2.0` · TypeScript `4.6.4` · Vite `3.0.7` · Vitest `0.34.6` |
 | **网络与 Windows 集成 (`internal/`)** | `gorilla/websocket` · `andybalholm/brotli` · `skip2/go-qrcode` · `golang.org/x/sys`（Job Object / DPAPI / 重解析点防护） |
-| **官方插件生态 (`plugins/`)** | `把你电脑锁起来`（纯 Go + Win32）· `我爱捡叶子`（Go `1.26` + Vue `3.5` + PixiJS `8.9`） |
+| **官方插件生态 (`plugins/`)** | `把你电脑锁起来`（纯 Go + Win32）· `我爱捡叶子`（Go `1.26` + Vue `3.5` + PixiJS `8.9`）· `数字炸弹`（Go `1.26` + React `18.2` 纯网页 + WebSocket 联机大厅） |
 
 <details>
 <summary><strong>查看协议与运行时硬性数值上限表（核实自源码）</strong></summary>
@@ -172,7 +173,7 @@
 - **Layer 3 · 插件开发层**：
   - [插件开发总览](./docs/PLUGINS.md) · [插件开发规范](./docs/PLUGIN-DEVELOPMENT-SPEC.md) · [插件开发指南](./docs/PLUGIN-DEVELOPMENT-GUIDE.md) · [插件验收清单](./docs/PLUGIN-ACCEPTANCE-CHECKLIST.md) · [最小可运行示例](./docs/examples/minimal-plugin/README.md)
 - **Layer 4 · 独立插件文档**：
-  - [把你电脑锁起来](./plugins/srelm-chain/README.md) · [我爱捡叶子](./plugins/srelm-leaf/README.md)
+  - [把你电脑锁起来](./plugins/srelm-chain/README.md) · [我爱捡叶子](./plugins/srelm-leaf/README.md) · [数字炸弹](./plugins/srelm-bomb/README.md)
 
 ---
 
@@ -202,6 +203,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-app.ps1 -Version 1.4.2
 # 单独构建各官方插件
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-chain\scripts\build.ps1
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-leaf\scripts\build.ps1
+powershell -ExecutionPolicy Bypass -File .\plugins\srelm-bomb\scripts\build.ps1
 
 # 单独执行统一发布打包（生成 base / bundle / 两个已合入插件 ZIP / Setup / SHA256SUMS.txt）
 powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version 1.4.2
@@ -214,6 +216,7 @@ dist/srelm-live-connector-v1.4.2-base.zip
 dist/srelm-live-connector-v1.4.2-bundle.zip
 dist/srelm-chain-prank-v1.1.16-plugin.zip
 dist/srelm-leaf-simulator-v1.0.10-plugin.zip
+dist/srelm-number-bomb-v1.0.0-plugin.zip
 dist/SrelmB站玩法连接器-Setup-v1.4.2.exe
 dist/SHA256SUMS.txt
 ```

@@ -135,6 +135,10 @@ if ($includePlugins) {
         "捡叶子模拟器"        = "srelm-leaf-simulator"
         "我爱捡叶子"          = "srelm-leaf-simulator"
         "扫树叶"             = "srelm-leaf-simulator"
+        "srelm-bomb"         = "srelm-number-bomb"
+        "srelm-number-bomb"  = "srelm-number-bomb"
+        "bomb"               = "srelm-number-bomb"
+        "数字炸弹"           = "srelm-number-bomb"
     }
 
     $grouped = @{}

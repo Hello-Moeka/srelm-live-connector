@@ -1,6 +1,7 @@
 ﻿param(
     [string]$Version = "1.4.2",
     [string]$LeafPluginDir = "",
+    [string]$BombPluginDir = "",
     [string]$ISCCPath = ""
 )
 
@@ -10,10 +11,14 @@ $root = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($LeafPluginDir)) {
     $LeafPluginDir = Join-Path $root "plugins\srelm-leaf\dist\捡叶子模拟器"
 }
+if ([string]::IsNullOrWhiteSpace($BombPluginDir)) {
+    $BombPluginDir = Join-Path $root "plugins\srelm-bomb\dist\数字炸弹"
+}
 $distDir = Join-Path $root "dist"
 $appFolderName = "SrelmB站玩法连接器"
 $pluginName = "Srelm锁链整蛊"
 $leafPluginName = "捡叶子模拟器"
+$bombPluginName = "数字炸弹"
 
 $guiExe = Join-Path $root "cmd\gui-wails\build\bin\$appFolderName.exe"
 $pluginSourceDir = Join-Path $root "plugins\srelm-chain"
@@ -21,6 +26,8 @@ $pluginExe = Join-Path $pluginSourceDir "$pluginName.exe"
 $pluginManifestPath = Join-Path $pluginSourceDir "plugin.json"
 $leafManifestPath = Join-Path $LeafPluginDir "plugin.json"
 $leafExe = Join-Path $LeafPluginDir "$leafPluginName.exe"
+$bombManifestPath = Join-Path $BombPluginDir "plugin.json"
+$bombExe = Join-Path $BombPluginDir "$bombPluginName.exe"
 
 $licensePath = Join-Path $root "LICENSE"
 $readmePath = Join-Path $root "README.md"
@@ -97,6 +104,7 @@ function Write-AppConfig {
         enabled = [ordered]@{
             $pluginName = $true
             $leafPluginName = $true
+            $bombPluginName = $true
         }
         live = [ordered]@{
             enabled = $false
@@ -165,6 +173,8 @@ $pluginManifest = Read-CheckedManifest -ManifestPath $pluginManifestPath -Expect
 $pluginVersion = [string]$pluginManifest.version
 $leafManifest = Read-CheckedManifest -ManifestPath $leafManifestPath -ExpectedName $leafPluginName
 $leafVersion = [string]$leafManifest.version
+$bombManifest = Read-CheckedManifest -ManifestPath $bombManifestPath -ExpectedName $bombPluginName
+$bombVersion = [string]$bombManifest.version
 
 $wailsConfigPath = Join-Path $root "cmd\gui-wails\wails.json"
 $appSourcePath = Join-Path $root "cmd\gui-wails\app.go"
@@ -189,7 +199,7 @@ if ($matchedBaseVersion -ne $Version) {
     throw "插件握手版本 $found 与打包版本 $Version 不一致"
 }
 
-foreach ($required in @($guiExe, $pluginExe, $leafExe, $licensePath, $readmePath, $fontLicensePath, $embeddedFontLicensePath, $iconPath, $issPath, $islPath)) {
+foreach ($required in @($guiExe, $pluginExe, $leafExe, $bombExe, $licensePath, $readmePath, $fontLicensePath, $embeddedFontLicensePath, $iconPath, $issPath, $islPath)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "缺少安装程序构建所需文件：$required"
     }
@@ -211,6 +221,11 @@ $leafVersionInfo = (Get-Item -LiteralPath $leafExe).VersionInfo
 if ([string]::IsNullOrWhiteSpace($leafVersionInfo.FileVersion) -or
     $leafVersionInfo.FileVersion -notlike "$leafVersion*") {
     throw "插件 $leafPluginName 版本 $($leafVersionInfo.FileVersion) 与清单版本 $leafVersion 不一致"
+}
+$bombVersionInfo = (Get-Item -LiteralPath $bombExe).VersionInfo
+if ([string]::IsNullOrWhiteSpace($bombVersionInfo.FileVersion) -or
+    $bombVersionInfo.FileVersion -notlike "$bombVersion*") {
+    throw "插件 $bombPluginName 版本 $($bombVersionInfo.FileVersion) 与清单版本 $bombVersion 不一致"
 }
 $guiVersionInfo = (Get-Item -LiteralPath $guiExe).VersionInfo
 if ([string]::IsNullOrWhiteSpace($guiVersionInfo.FileVersion) -or
@@ -265,11 +280,13 @@ try {
 
     Copy-PluginFiles -Destination (Join-Path $stagingDir "plugins\$pluginName")
     Copy-GenericPluginFiles -SourceDir $LeafPluginDir -Destination (Join-Path $stagingDir "plugins\$leafPluginName")
+    Copy-GenericPluginFiles -SourceDir $BombPluginDir -Destination (Join-Path $stagingDir "plugins\$bombPluginName")
 
     $isccArgs = @(
         "/DAppVersion=$Version",
         "/DChainPluginVersion=$pluginVersion",
         "/DLeafPluginVersion=$leafVersion",
+        "/DBombPluginVersion=$bombVersion",
         "/DStageDir=$stagingFull",
         "/DOutputDir=$distRoot",
         "/DIconFile=$iconPath",

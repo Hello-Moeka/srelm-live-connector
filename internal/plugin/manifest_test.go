@@ -119,6 +119,7 @@ func TestDiscoverSkipsDisabled(t *testing.T) {
 		"_echo-go":  false,
 		"Srelm锁链整蛊": false,
 		"捡叶子模拟器":    false,
+		"数字炸弹":      false,
 	})
 	if len(mans) != 0 {
 		t.Fatalf("want 0, got %d", len(mans))

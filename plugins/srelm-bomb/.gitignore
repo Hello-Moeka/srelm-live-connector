@@ -1,0 +1,10 @@
+node_modules/
+web/node_modules/
+dist/
+internal/server/dist/
+*.exe
+*.zip
+*.syso
+*.log
+.srelm-bomb-data/
+.DS_Store

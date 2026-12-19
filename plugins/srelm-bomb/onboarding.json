@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "badge": "数字炸弹引导",
+  "title": "数字炸弹快速上手",
+  "steps": [
+    {
+      "id": "bomb-welcome",
+      "targetId": "plugin-detail-tabs",
+      "tab": "overview",
+      "preferredSide": "bottom",
+      "title": "欢迎使用数字炸弹（纯网页版）",
+      "content": "支持主播与观众同局轮流猜数、7 种消除玩法、6 套预设主题与自定义配色，以及基于在线网页的多主播联机。\n\n通过浏览器打开控制台即可直接用鼠标点选数字，其他主播无需安装软件，打开你分享的房间链接即可加入同局！",
+      "tip": "本机插件负责监听直播间弹幕并与本地 OBS 画面及在线联机房间实时同步。"
+    },
+    {
+      "id": "bomb-actions",
+      "targetId": "plugin-actions-panel",
+      "tab": "overview",
+      "preferredSide": "top",
+      "title": "快捷控制与一键复制链接",
+      "content": "• 打开网页控制台：在浏览器打开本地控制台操作对局。\n• 打开在线联机网页 / 复制房间邀请链接：直接把链接分享给其他主播一起玩。\n• 开始/停止观众报名：无倒计时，完全由主播控制报名起止。\n• 复制 OBS 地址：粘贴到 OBS 浏览器源即可叠加透明互动棋盘。",
+      "tip": "如需离线快速试玩，可直接点击「开始新一局」或在网页控制台手动添加测试玩家。"
+    },
+    {
+      "id": "bomb-status",
+      "targetId": "plugin-status-panel",
+      "tab": "overview",
+      "preferredSide": "bottom",
+      "title": "实时对局与链接状态",
+      "content": "这里实时展示当前阶段、消除玩法、轮到哪位玩家、剩余格数、联机房间状态以及 OBS/控制台/联机邀请链接。",
+      "tip": "状态中的链接字段直接点击右侧「复制链接」即可使用。"
+    },
+    {
+      "id": "bomb-port",
+      "targetId": "config-field-browserPort",
+      "tab": "config",
+      "preferredSide": "bottom",
+      "title": "配置本地端口与联机服务器",
+      "content": "默认监听 127.0.0.1:17884（支持 1024-65535）。若端口已被占用，插件会自动向上顺延并将实际端口写回配置文件。\n\n联机房间服务器默认使用 wss://bomb.app.srelm.cn/ws，也可修改为自建地址。",
+      "tip": "修改端口后保存配置并重启插件即可生效。"
+    },
+    {
+      "id": "bomb-keywords",
+      "targetId": "config-field-joinKeywords",
+      "tab": "config",
+      "preferredSide": "bottom",
+      "title": "自定义报名弹幕口令",
+      "content": "默认观众发送「加入」「参加」或「1」即可报名加入当前局。你可以用逗号分隔自定义多个口令。\n\n保存配置后会即时热重载生效，无需重启插件。",
+      "tip": "以后随时可以点击插件详情页右上角的「使用引导」重新查看本指引。"
+    }
+  ]
+}

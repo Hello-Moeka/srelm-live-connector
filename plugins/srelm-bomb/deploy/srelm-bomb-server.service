@@ -1,0 +1,22 @@
+[Unit]
+Description=Srelm Number Bomb Multiplayer Room Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/srelm-bomb-server
+EnvironmentFile=-/opt/srelm-bomb-server/server.env
+ExecStart=/opt/srelm-bomb-server/srelm-bomb-server --addr :18090 --max-rooms 200 --idle-ttl 30m
+Restart=always
+RestartSec=3s
+LimitNOFILE=65536
+
+# Security hardening (standalone systemd, independent from Baota/Nginx)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/opt/srelm-bomb-server
+
+[Install]
+WantedBy=multi-user.target

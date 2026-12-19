@@ -33,6 +33,8 @@ $baseFrontend = Join-Path $root "cmd\gui-wails\frontend"
 Ensure-NodeDeps -WebDir $baseFrontend
 $leafWeb = Join-Path $root "plugins\srelm-leaf\web"
 Ensure-NodeDeps -WebDir $leafWeb
+$bombWeb = Join-Path $root "plugins\srelm-bomb\web"
+Ensure-NodeDeps -WebDir $bombWeb
 
 Write-Host "==> 并行构建底座与全部官方开源插件 (v$Version)..."
 $jobs = @(
@@ -78,6 +80,19 @@ $jobs = @(
             & (Join-Path $rootDir "plugins\srelm-leaf\scripts\build.ps1")
             if ($LASTEXITCODE -ne 0) {
                 throw "srelm-leaf 构建失败，退出码：$LASTEXITCODE"
+            }
+        }
+    },
+    @{
+        Name = "srelm-bomb"
+        Job  = Start-Job -ArgumentList $root -ScriptBlock {
+            param($rootDir)
+            $ErrorActionPreference = "Stop"
+            Write-Output "[srelm-bomb] 构建插件：数字炸弹..."
+            Set-Location -LiteralPath $rootDir
+            & (Join-Path $rootDir "plugins\srelm-bomb\scripts\build.ps1")
+            if ($LASTEXITCODE -ne 0) {
+                throw "srelm-bomb 构建失败，退出码：$LASTEXITCODE"
             }
         }
     }

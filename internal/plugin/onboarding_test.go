@@ -139,6 +139,7 @@ func TestOfficialPluginsOnboardingFilesAreValid(t *testing.T) {
 	}{
 		{dir: filepath.Join("..", "..", "plugins", "srelm-chain"), wantSteps: 9},
 		{dir: filepath.Join("..", "..", "plugins", "srelm-leaf"), wantSteps: 4},
+		{dir: filepath.Join("..", "..", "plugins", "srelm-bomb"), wantSteps: 5},
 	}
 
 	for _, tc := range cases {

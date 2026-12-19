@@ -10,6 +10,9 @@
 #ifndef LeafPluginVersion
   #define LeafPluginVersion "1.0.10"
 #endif
+#ifndef BombPluginVersion
+  #define BombPluginVersion "1.0.0"
+#endif
 #ifndef StageDir
   #define StageDir "..\..\dist\.installer-staging"
 #endif
@@ -60,7 +63,7 @@ AllowNoIcons=yes
 Name: "chinesesimplified"; MessagesFile: "{#ChineseIslFile}"
 
 [Types]
-Name: "full"; Description: "完整安装（底座 + 全部 2 个内置插件，推荐）"
+Name: "full"; Description: "完整安装（底座 + 全部 3 个内置插件，推荐）"
 Name: "baseonly"; Description: "仅安装/更新底座（保留现有插件不变）"
 Name: "custom"; Description: "自定义安装"; Flags: iscustom
 
@@ -69,6 +72,7 @@ Name: "core"; Description: "Srelm 直播底座主程序 (v{#AppVersion})"; Types
 Name: "plugins"; Description: "内置玩法插件"; Types: full
 Name: "plugins\chain"; Description: "把你电脑锁起来 (v{#ChainPluginVersion})"; Types: full
 Name: "plugins\leaf"; Description: "我爱捡叶子 (v{#LeafPluginVersion})"; Types: full
+Name: "plugins\bomb"; Description: "数字炸弹 (v{#BombPluginVersion})"; Types: full
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -87,9 +91,10 @@ Source: "{#StageDir}\plugins\README.txt"; DestDir: "{app}\plugins"; Components: 
 ; 首次安装默认开启全部 2 个插件；覆盖升级绝不覆盖用户已有 config.json
 Source: "{#StageDir}\config.json"; DestDir: "{app}"; Components: core; Flags: onlyifdoesntexist uninsneveruninstall
 
-; 2 个内置插件（按组件安装或升级，绝不触碰 plugin-data、logs、session.dat 与第三方插件，且不降级线上已热更新的高版本）
+; 3 个内置插件（按组件安装或升级，绝不触碰 plugin-data、logs、session.dat 与第三方插件，且不降级线上已热更新的高版本）
 Source: "{#StageDir}\plugins\Srelm锁链整蛊\*"; DestDir: "{app}\plugins\Srelm锁链整蛊"; Components: plugins\chain; Flags: ignoreversion recursesubdirs createallsubdirs; Check: ShouldInstallPlugin('Srelm锁链整蛊', '{#ChainPluginVersion}')
 Source: "{#StageDir}\plugins\捡叶子模拟器\*"; DestDir: "{app}\plugins\捡叶子模拟器"; Components: plugins\leaf; Flags: ignoreversion recursesubdirs createallsubdirs; Check: ShouldInstallPlugin('捡叶子模拟器', '{#LeafPluginVersion}')
+Source: "{#StageDir}\plugins\数字炸弹\*"; DestDir: "{app}\plugins\数字炸弹"; Components: plugins\bomb; Flags: ignoreversion recursesubdirs createallsubdirs; Check: ShouldInstallPlugin('数字炸弹', '{#BombPluginVersion}')
 
 [Icons]
 Name: "{autoprograms}\Srelm B站玩法连接器"; Filename: "{app}\SrelmB站玩法连接器.exe"

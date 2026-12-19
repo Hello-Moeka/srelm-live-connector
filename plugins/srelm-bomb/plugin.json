@@ -1,0 +1,141 @@
+{
+  "name": "数字炸弹",
+  "displayName": "数字炸弹",
+  "version": "1.0.0",
+  "pluginApiVersion": 1,
+  "eventSchemaVersion": 1,
+  "entry": {
+    "command": ["数字炸弹.exe"]
+  },
+  "subscribe": ["danmu"],
+  "permissions": {
+    "network": true
+  },
+  "configSchema": {
+    "type": "object",
+    "required": ["browserPort"],
+    "properties": {
+      "browserPort": {
+        "type": "string",
+        "title": "浏览器源端口",
+        "x-order": 10,
+        "x-copyTitle": "OBS 浏览器源",
+        "x-copyUrlTemplate": "http://127.0.0.1:{browserPort}/overlay?token={browserToken}",
+        "default": "17884",
+        "description": "本地网页控制台与 OBS 浏览器源监听端口（1024-65535），端口冲突时自动顺延并回写配置",
+        "pattern": "^[0-9]{1,5}$"
+      },
+      "hostName": {
+        "type": "string",
+        "title": "主播昵称",
+        "x-order": 20,
+        "default": "主播",
+        "minLength": 1,
+        "maxLength": 24,
+        "description": "单机对局与多主播联机房间中显示的主播昵称"
+      },
+      "joinKeywords": {
+        "type": "string",
+        "title": "报名弹幕口令",
+        "x-order": 30,
+        "default": "加入,参加,1",
+        "maxLength": 120,
+        "description": "多个口令用英文或中文逗号分隔；观众在开启报名期间发送对应弹幕即可自动加入"
+      },
+      "serverUrl": {
+        "type": "string",
+        "title": "联机房间服务器地址",
+        "x-order": 40,
+        "default": "wss://bomb.app.srelm.cn/ws",
+        "maxLength": 256,
+        "description": "默认使用官方联机服务 wss://bomb.app.srelm.cn/ws，也可改为自建 WebSocket 地址"
+      }
+    }
+  },
+  "configReloadCommand": "reload-config",
+  "actions": [
+    {
+      "id": "open-control",
+      "label": "打开网页控制台",
+      "description": "在系统默认浏览器中打开数字炸弹控制台页面。"
+    },
+    {
+      "id": "open-cloud-web",
+      "label": "打开在线联机网页",
+      "description": "在浏览器中打开在线联机网页 https://bomb.app.srelm.cn ，支持直接分享链接邀请其他主播。"
+    },
+    {
+      "id": "copy-obs-url",
+      "label": "复制 OBS 地址",
+      "description": "将带鉴权令牌的本地 OBS 浏览器源地址复制到剪贴板。"
+    },
+    {
+      "id": "copy-control-url",
+      "label": "复制网页控制台地址",
+      "description": "将本地网页版控制台地址复制到剪贴板。"
+    },
+    {
+      "id": "copy-invite-url",
+      "label": "复制房间邀请链接",
+      "description": "将当前联机房间的在线网页邀请链接复制到剪贴板，发给其他主播打开浏览器即可加入。"
+    },
+    {
+      "id": "start-signup",
+      "label": "开始观众报名",
+      "description": "开启观众弹幕报名（无倒计时，由主播手动停止）。"
+    },
+    {
+      "id": "stop-signup",
+      "label": "停止观众报名",
+      "description": "关闭报名通道，锁定当前参与者名单。"
+    },
+    {
+      "id": "start-game",
+      "label": "开始新一局",
+      "description": "按当前玩法与名单生成新棋盘并秘密埋下数字炸弹。"
+    },
+    {
+      "id": "reset-game",
+      "label": "重置棋盘与名单",
+      "description": "清空本局棋盘与已报名观众，回到初始待机状态。",
+      "confirm": true
+    }
+  ],
+  "status": {
+    "fields": [
+      {
+        "key": "phase",
+        "label": "对局状态",
+        "values": {
+          "idle": "待机中",
+          "signup": "报名中",
+          "playing": "对局中",
+          "exploded": "已引爆"
+        }
+      },
+      {
+        "key": "mode",
+        "label": "消除玩法",
+        "values": {
+          "standard": "标准正序",
+          "diagonal": "斜向消除",
+          "cross": "十字象限",
+          "line": "整行整列",
+          "spiral": "螺旋路径",
+          "snake": "蛇形路径",
+          "radar": "冷热雷达"
+        }
+      },
+      { "key": "currentPlayer", "label": "当前回合" },
+      { "key": "remainingCells", "label": "剩余格数" },
+      { "key": "playerCount", "label": "参与人数" },
+      { "key": "multiplayerStatus", "label": "联机状态" },
+      { "key": "obsClients", "label": "OBS/网页连接" },
+      { "key": "events", "label": "已处理弹幕" },
+      { "key": "browserPort", "label": "本机端口" },
+      { "key": "browserSourceUrl", "label": "OBS 浏览器源" },
+      { "key": "controlUrl", "label": "网页控制台" },
+      { "key": "inviteUrl", "label": "联机邀请链接" }
+    ]
+  }
+}

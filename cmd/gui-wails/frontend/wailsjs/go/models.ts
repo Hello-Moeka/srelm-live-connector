@@ -386,7 +386,7 @@ export namespace main {
 	    assetId: string;
 	    licenseRequired: boolean;
 	    purchaseUrl: string;
-	    consoleUrl?: string;
+	    consoleUrl: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new InstallablePluginView(source);
@@ -752,7 +752,7 @@ export namespace main {
 	    assetId: string;
 	    licenseRequired: boolean;
 	    purchaseUrl: string;
-	    consoleUrl?: string;
+	    consoleUrl: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new PluginUpdateView(source);
