@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,9 +27,12 @@ const (
 	maxPluginStateBytes  = 64 << 10
 	maxPluginLogRunes    = 4000
 	maxEditableFileBytes = 2 << 20
+	pluginActionTimeout  = 8 * time.Second
 	licenseStatusTimeout = 8 * time.Second
 	licenseMutateTimeout = 15 * time.Second
 )
+
+var errCorruptPluginConfig = errors.New("plugin config json corrupt")
 
 func requirePluginDialogSelection(action, item, selection string) error {
 	if strings.TrimSpace(selection) != "" {
@@ -63,16 +67,15 @@ func (a *App) ImportPluginZip() (Snapshot, error) {
 		return a.snapshot(), fmt.Errorf("导入插件失败：%w", err)
 	}
 	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
 	if a.closing.Load() {
-		a.lifecycleMu.Unlock()
 		return a.snapshot(), fmt.Errorf("应用正在关闭")
 	}
 	manifest, err := plugin.ImportZip(path, a.pluginsDir())
-	a.lifecycleMu.Unlock()
 	if err != nil {
 		return a.snapshot(), fmt.Errorf("导入插件失败：%w", err)
 	}
-	return a.finishPluginImport(manifest)
+	return a.finishPluginImportNoLock(manifest)
 }
 
 func (a *App) ImportPluginFolder() (Snapshot, error) {
@@ -97,19 +100,21 @@ func (a *App) ImportPluginFolder() (Snapshot, error) {
 		return a.snapshot(), fmt.Errorf("导入插件失败：%w", err)
 	}
 	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
 	if a.closing.Load() {
-		a.lifecycleMu.Unlock()
 		return a.snapshot(), fmt.Errorf("应用正在关闭")
 	}
 	manifest, err := plugin.ImportDir(path, a.pluginsDir())
-	a.lifecycleMu.Unlock()
 	if err != nil {
 		return a.snapshot(), fmt.Errorf("导入插件失败：%w", err)
 	}
-	return a.finishPluginImport(manifest)
+	return a.finishPluginImportNoLock(manifest)
 }
 
 func (a *App) UpdatePluginZip(name string) (Snapshot, error) {
+	if a.closing.Load() {
+		return a.snapshot(), fmt.Errorf("应用正在关闭")
+	}
 	path, err := runtime.OpenFileDialog(a.ctxOrBackground(), runtime.OpenDialogOptions{
 		DefaultDirectory: a.pluginsDir(),
 		Title:            "选择插件更新包",
@@ -151,6 +156,9 @@ func (a *App) UpdatePluginZip(name string) (Snapshot, error) {
 
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
+	if a.closing.Load() {
+		return a.snapshot(), fmt.Errorf("应用正在关闭")
+	}
 	recheckedCurrent, err := a.installedPluginManifest(name)
 	if err != nil {
 		return a.snapshot(), fmt.Errorf("读取当前插件失败：%w", err)
@@ -172,6 +180,9 @@ func (a *App) UpdatePluginZip(name string) (Snapshot, error) {
 }
 
 func (a *App) UpdatePluginFolder(name string) (Snapshot, error) {
+	if a.closing.Load() {
+		return a.snapshot(), fmt.Errorf("应用正在关闭")
+	}
 	path, err := runtime.OpenDirectoryDialog(a.ctxOrBackground(), runtime.OpenDialogOptions{
 		DefaultDirectory: a.pluginsDir(),
 		Title:            "选择插件更新文件夹",
@@ -209,6 +220,9 @@ func (a *App) UpdatePluginFolder(name string) (Snapshot, error) {
 
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
+	if a.closing.Load() {
+		return a.snapshot(), fmt.Errorf("应用正在关闭")
+	}
 	recheckedCurrent, err := a.installedPluginManifest(name)
 	if err != nil {
 		return a.snapshot(), fmt.Errorf("读取当前插件失败：%w", err)
@@ -352,13 +366,13 @@ func (a *App) UninstallPlugin(name string) (Snapshot, error) {
 	}
 	a.stopPluginNoLock(name)
 
-	a.pluginDataMu.Lock()
+	unlockData := a.lockPluginData(name)
 	uninstallErr := plugin.Uninstall(
 		a.pluginsDir(),
 		a.pluginDataDir(name),
 		manifest,
 	)
-	a.pluginDataMu.Unlock()
+	unlockData()
 	if uninstallErr != nil {
 		return a.snapshot(), fmt.Errorf("卸载插件失败：%w", uninstallErr)
 	}
@@ -383,6 +397,10 @@ func (a *App) UninstallPlugin(name string) (Snapshot, error) {
 func (a *App) finishPluginImport(manifest plugin.Manifest) (Snapshot, error) {
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
+	return a.finishPluginImportNoLock(manifest)
+}
+
+func (a *App) finishPluginImportNoLock(manifest plugin.Manifest) (Snapshot, error) {
 
 	if err := a.updateAppConfig(func(next *config.Config) error {
 		if next.Enabled == nil {
@@ -765,7 +783,23 @@ func (a *App) onPluginActionForInstance(
 			return
 		}
 	}
+	if errMsg := valueString(values["error"]); errMsg != "" {
+		delete(values, "error")
+		a.appendLog("插件 " + name + " 上报错误：" + truncateRunes(errMsg, maxPluginLogRunes))
+		if len(values) == 0 {
+			return
+		}
+	} else {
+		delete(values, "error")
+	}
 
+	a.mergeAndEmitPluginState(name, instance, values)
+}
+
+func (a *App) mergeAndEmitPluginState(name string, instance uint64, values map[string]any) {
+	if len(values) == 0 {
+		return
+	}
 	a.mu.Lock()
 	if instance != 0 && a.pluginInstances[name] != instance {
 		a.mu.Unlock()
@@ -773,6 +807,9 @@ func (a *App) onPluginActionForInstance(
 	}
 	current := cloneMap(a.states[name])
 	for key, value := range values {
+		if key == "error" || key == "license" {
+			continue
+		}
 		if _, exists := current[key]; !exists && len(current) >= maxPluginStateKeys {
 			continue
 		}
@@ -954,8 +991,8 @@ func (a *App) SavePluginConfig(name string, values map[string]any) (PluginDetail
 }
 
 func (a *App) writePluginConfig(manifest plugin.Manifest, dataDir string, values map[string]any) error {
-	a.pluginDataMu.Lock()
-	defer a.pluginDataMu.Unlock()
+	unlockData := a.lockPluginData(manifest.Name)
+	defer unlockData()
 
 	if err := ensureSafePluginDataDir(a.dataDir, dataDir, manifest.Name); err != nil {
 		return err
@@ -968,8 +1005,30 @@ func (a *App) writePluginConfig(manifest plugin.Manifest, dataDir string, values
 	}
 
 	current, err := loadPluginConfigAt(manifest, dataDir)
+	configRecovered := false
 	if err != nil {
-		return err
+		if !errors.Is(err, errCorruptPluginConfig) {
+			return err
+		}
+		cfgPath, pathErr := safePluginFileAt(dataDir, "config.json")
+		if pathErr != nil {
+			return pathErr
+		}
+		bakPath := fmt.Sprintf("%s.corrupt-%d.bak", cfgPath, time.Now().UnixNano())
+		if rerr := os.Rename(cfgPath, bakPath); rerr != nil {
+			return fmt.Errorf("备份损坏的插件配置失败：%w", rerr)
+		}
+		a.appendLog(fmt.Sprintf("插件 %s 配置已损坏，原文件已备份为 %s，本次保存将按新配置重建", manifest.Name, filepath.Base(bakPath)))
+		configRecovered = true
+	}
+	if configRecovered {
+		properties, _ := manifest.ConfigSchema["properties"].(map[string]any)
+		for key, raw := range properties {
+			property, _ := raw.(map[string]any)
+			if secret, _ := property["x-secret"].(bool); secret && valueString(values[key]) == secretConfigSentinel {
+				return fmt.Errorf("原配置已损坏，请重新填写密钥字段 %s", key)
+			}
+		}
 	}
 	next := cloneMap(current)
 	for key, value := range values {
@@ -983,6 +1042,10 @@ func (a *App) writePluginConfig(manifest plugin.Manifest, dataDir string, values
 	if err != nil {
 		return fmt.Errorf("配置编码失败：%w", err)
 	}
+	data = append(data, '\n')
+	if len(data) > maxEditableFileBytes {
+		return fmt.Errorf("配置内容超过大小上限 (%d MB)", maxEditableFileBytes>>20)
+	}
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		return fmt.Errorf("配置目录创建失败：%w", err)
 	}
@@ -990,7 +1053,7 @@ func (a *App) writePluginConfig(manifest plugin.Manifest, dataDir string, values
 	if err != nil {
 		return err
 	}
-	if err := fsutil.WriteFileAtomic(cfgTarget, append(data, '\n'), 0600); err != nil {
+	if err := fsutil.WriteFileAtomic(cfgTarget, data, 0600); err != nil {
 		return fmt.Errorf("配置写入失败：%w", err)
 	}
 	return nil
@@ -1025,32 +1088,32 @@ func (a *App) SavePluginFile(name, relative, content string) (PluginDetail, erro
 		return PluginDetail{}, fmt.Errorf("%s 不是合法 JSON", declared.Label)
 	}
 	dataDir := a.pluginDataDir(name)
-	a.pluginDataMu.Lock()
+	unlockData := a.lockPluginData(name)
 	if err := ensureSafePluginDataDir(a.dataDir, dataDir, name); err != nil {
-		a.pluginDataMu.Unlock()
+		unlockData()
 		return PluginDetail{}, err
 	}
 	a.mu.RLock()
 	_, stillInstalled := a.manifests[name]
 	a.mu.RUnlock()
 	if !stillInstalled {
-		a.pluginDataMu.Unlock()
+		unlockData()
 		return PluginDetail{}, fmt.Errorf("插件 %s 已卸载", name)
 	}
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
-		a.pluginDataMu.Unlock()
+		unlockData()
 		return PluginDetail{}, fmt.Errorf("插件数据目录创建失败：%w", err)
 	}
 	path, err := safePluginFileAt(dataDir, declared.Path)
 	if err != nil {
-		a.pluginDataMu.Unlock()
+		unlockData()
 		return PluginDetail{}, err
 	}
 	if err := fsutil.WriteFileAtomic(path, []byte(content), 0600); err != nil {
-		a.pluginDataMu.Unlock()
+		unlockData()
 		return PluginDetail{}, fmt.Errorf("文件写入失败：%w", err)
 	}
-	a.pluginDataMu.Unlock()
+	unlockData()
 	a.appendLog("插件 " + name + " 文件已保存：" + declared.Path)
 	if declared.ReloadCommand != "" {
 		if err := running.SendCommand(declared.ReloadCommand); err != nil {
@@ -1077,6 +1140,7 @@ func (a *App) runPluginAction(name, actionID string, value *int64) (Snapshot, er
 	a.mu.RLock()
 	manifest, exists := a.manifests[name]
 	running := a.runnings[name]
+	instance := a.pluginInstances[name]
 	a.mu.RUnlock()
 	if !exists {
 		return a.snapshot(), fmt.Errorf("插件 %s 不存在", name)
@@ -1095,6 +1159,7 @@ func (a *App) runPluginAction(name, actionID string, value *int64) (Snapshot, er
 	if selected == nil {
 		return a.snapshot(), fmt.Errorf("插件未声明操作 %s", actionID)
 	}
+	var extraPayload map[string]any
 	if selected.Input != nil {
 		if value == nil {
 			return a.snapshot(), fmt.Errorf("操作 %s 需要填写%s", selected.Label, selected.Input.Label)
@@ -1108,18 +1173,55 @@ func (a *App) runPluginAction(name, actionID string, value *int64) (Snapshot, er
 		if selected.Input.Max != nil && *value > *selected.Input.Max {
 			return a.snapshot(), fmt.Errorf("%s不能大于 %d", selected.Input.Label, *selected.Input.Max)
 		}
-		requestID := fmt.Sprintf("action:%s:%s:%d:%d", name, actionID, time.Now().UnixNano(), a.reqSeq.Add(1))
-		if err := running.SendCommandPayloadWithID(actionID, requestID, map[string]any{"value": *value}); err != nil {
-			return a.snapshot(), fmt.Errorf("发送操作失败：%w", err)
-		}
-	} else {
-		if value != nil {
-			return a.snapshot(), fmt.Errorf("操作 %s 不接受参数", selected.Label)
-		}
-		if err := running.SendCommand(actionID); err != nil {
-			return a.snapshot(), fmt.Errorf("发送操作失败：%w", err)
-		}
+		extraPayload = map[string]any{"value": *value}
+	} else if value != nil {
+		return a.snapshot(), fmt.Errorf("操作 %s 不接受参数", selected.Label)
 	}
+
+	requestID := fmt.Sprintf("action:%s:%s:%d:%d", name, actionID, time.Now().UnixNano(), a.reqSeq.Add(1))
+	ch := make(chan map[string]any, 1)
+	a.pendingMu.Lock()
+	a.pending[requestID] = pendingRequest{pluginName: name, ch: ch}
+	a.pendingMu.Unlock()
+	defer func() {
+		a.pendingMu.Lock()
+		delete(a.pending, requestID)
+		a.pendingMu.Unlock()
+	}()
+
+	var sendErr error
+	if extraPayload != nil {
+		sendErr = running.SendCommandPayloadWithID(actionID, requestID, extraPayload)
+	} else {
+		sendErr = running.SendCommandWithID(actionID, requestID)
+	}
+	if sendErr != nil {
+		return a.snapshot(), fmt.Errorf("发送操作失败：%w", sendErr)
+	}
+
+	select {
+	case response := <-ch:
+		if rawLicense, hasLic := response["license"]; hasLic {
+			if licMap, ok := rawLicense.(map[string]any); ok {
+				a.storePluginLicenseState(name, instance, parsePluginLicenseStatus(licMap))
+			}
+		}
+		if errMsg := valueString(response["error"]); errMsg != "" {
+			a.appendLog("插件 " + name + " 执行操作 " + selected.Label + " 失败：" + truncateRunes(errMsg, maxPluginLogRunes))
+			return a.snapshot(), fmt.Errorf("%s", errMsg)
+		}
+		// 同步响应携带的其余状态字段照常合并进宿主状态，避免吞掉插件返回的新状态快照。
+		stateFields := cloneMap(response)
+		delete(stateFields, "error")
+		delete(stateFields, "license")
+		if len(stateFields) > 0 {
+			a.mergeAndEmitPluginState(name, instance, stateFields)
+		}
+	case <-time.After(pluginActionTimeout):
+		a.appendLog("插件 " + name + " 执行操作 " + selected.Label + " 响应超时")
+		return a.snapshot(), fmt.Errorf("操作 %s 响应超时", selected.Label)
+	}
+
 	logText := "插件 " + name + " 执行操作 " + selected.Label
 	if value != nil {
 		logText += fmt.Sprintf("：%d", *value)
@@ -1522,7 +1624,7 @@ func loadPluginConfigAt(manifest plugin.Manifest, dataDir string) (map[string]an
 	var current map[string]any
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	if err := json.Unmarshal(data, &current); err != nil {
-		return values, fmt.Errorf("插件配置不是合法 JSON：%w", err)
+		return values, fmt.Errorf("%w：%v", errCorruptPluginConfig, err)
 	}
 	for key, value := range current {
 		values[key] = value

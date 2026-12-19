@@ -361,3 +361,104 @@ func TestPluginProcessContract(t *testing.T) {
 	_, _ = io.WriteString(stdin2, `{"v":1,"type":"shutdown","id":"bye2"}`+"\n")
 	_ = cmd2.Wait()
 }
+
+func TestEventFloodDoesNotDropCommands(t *testing.T) {
+	port := reserveTestPort(t)
+	dataDir := t.TempDir()
+	t.Setenv("SRELM_PLUGIN_DATA_DIR", dataDir)
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- runPlugin(inR, outW, port, "")
+		_ = outW.Close()
+	}()
+
+	reader := bufio.NewReader(outR)
+	readUntil := func(timeout time.Duration, match func(map[string]any) bool) (map[string]any, error) {
+		deadline := time.Now().Add(timeout)
+		for {
+			rem := time.Until(deadline)
+			if rem <= 0 {
+				return nil, io.ErrNoProgress
+			}
+			lineCh := make(chan string, 1)
+			rErrCh := make(chan error, 1)
+			go func() {
+				line, err := reader.ReadString('\n')
+				if err != nil {
+					rErrCh <- err
+					return
+				}
+				lineCh <- line
+			}()
+			select {
+			case line := <-lineCh:
+				var m map[string]any
+				if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &m); err != nil {
+					return nil, err
+				}
+				if match(m) {
+					return m, nil
+				}
+			case err := <-rErrCh:
+				return nil, err
+			case <-time.After(rem):
+				return nil, io.ErrNoProgress
+			}
+		}
+	}
+
+	if _, err := readUntil(5*time.Second, func(m map[string]any) bool { return m["type"] == "ready" }); err != nil {
+		t.Fatalf("wait ready: %v", err)
+	}
+
+	var b strings.Builder
+	for i := 0; i < 320; i++ {
+		fmt.Fprintf(&b, `{"v":1,"type":"event","id":"ev-flood-%d","payload":{"schemaVersion":1,"id":"flood-%d","kind":"gift","source":"bilibili","ts":"2026-12-15T00:00:00Z","user":{"uid":1,"uname":"u"},"data":{"giftName":"小花花","quantity":1,"unitPrice":0.1}}}`+"\n", i, i)
+		if i == 100 || i == 250 || i == 319 {
+			fmt.Fprintf(&b, `{"v":1,"type":"command","id":"cmd-flood-%d","payload":{"cmd":"reload-config"}}`+"\n", i)
+		}
+	}
+	writeErrCh := make(chan error, 1)
+	go func() {
+		_, werr := io.WriteString(inW, b.String())
+		writeErrCh <- werr
+	}()
+
+	want := map[string]bool{"cmd-flood-100": false, "cmd-flood-250": false, "cmd-flood-319": false}
+	remaining := len(want)
+	_, err := readUntil(5*time.Second, func(m map[string]any) bool {
+		if m["type"] == "action" {
+			id, _ := m["id"].(string)
+			if seen, ok := want[id]; ok && !seen {
+				want[id] = true
+				remaining--
+			}
+		}
+		return remaining == 0
+	})
+	if werr := <-writeErrCh; werr != nil {
+		t.Fatalf("write flood: %v", werr)
+	}
+	_, _ = io.WriteString(inW, `{"v":1,"type":"shutdown","id":"bye"}`+"\n")
+	_ = inW.Close()
+	if err != nil {
+		t.Fatalf("commands dropped under event flood: want=%+v err=%v", want, err)
+	}
+	drainDone := make(chan struct{})
+	go func() {
+		defer close(drainDone)
+		_, _ = io.Copy(io.Discard, reader)
+	}()
+	select {
+	case runErr := <-errCh:
+		if runErr != nil {
+			t.Fatalf("runPlugin error: %v", runErr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("runPlugin did not shut down promptly")
+	}
+	<-drainDone
+}

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   BASE_ONBOARDING_STEPS,
   computeBubblePlacement,
+  escapeTourTargetSelector,
+  findTourTarget,
   pluginOnboardingStorageKey,
 } from './OnboardingTour'
 
@@ -58,5 +60,11 @@ describe('base onboarding steps', () => {
     expect(pluginOnboardingStorageKey('Srelm锁链整蛊')).toBe(
       'srelm-plugin-onboarding-v1:Srelm锁链整蛊',
     )
+  })
+
+  it('escapes dangerous selector characters without throwing', () => {
+    expect(escapeTourTargetSelector('a"b\\')).toBe('[data-tour-id="a\\"b\\\\"]')
+    expect(() => findTourTarget('a"b\\')).not.toThrow()
+    expect(findTourTarget('a"b\\')).toBeNull()
   })
 })

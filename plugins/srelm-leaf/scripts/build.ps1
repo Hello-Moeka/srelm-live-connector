@@ -24,16 +24,38 @@ if (Test-Path -LiteralPath $StageDir) { Remove-Item -LiteralPath $StageDir -Recu
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
 $ExePath = Join-Path $StageDir "${PluginName}.exe"
+$RepoRoot = Split-Path -Parent (Split-Path -Parent $Root)
+$SysoPath = Join-Path $Root "cmd\srelm-leaf2\versioninfo_windows_amd64.syso"
+$SysoCreated = $false
 Push-Location $Root
 $prevGOOS = $env:GOOS
 $prevGOARCH = $env:GOARCH
 try {
     $env:GOOS = "windows"
     $env:GOARCH = "amd64"
+    $winresgenDir = Join-Path $RepoRoot "tools\winresgen"
+    if (Test-Path -LiteralPath $winresgenDir) {
+        Push-Location $RepoRoot
+        try {
+            go run ./tools/winresgen `
+                -out $SysoPath `
+                -version $Version `
+                -product-name "我爱捡叶子" `
+                -company-name "Srelm" `
+                -description "我爱捡叶子 - Srelm 直播互动插件" `
+                -copyright "Copyright Srelm"
+            if ($LASTEXITCODE -ne 0) { throw "winresgen failed" }
+            $SysoCreated = $true
+        }
+        finally {
+            Pop-Location
+        }
+    }
     go build -trimpath -ldflags "-s -w" -o $ExePath ./cmd/srelm-leaf2
     if ($LASTEXITCODE -ne 0) { throw "Go build failed" }
 }
 finally {
+    if ($SysoCreated -and (Test-Path -LiteralPath $SysoPath)) { Remove-Item -LiteralPath $SysoPath -Force -ErrorAction SilentlyContinue }
     if ($null -eq $prevGOOS) { Remove-Item Env:GOOS -ErrorAction SilentlyContinue } else { $env:GOOS = $prevGOOS }
     if ($null -eq $prevGOARCH) { Remove-Item Env:GOARCH -ErrorAction SilentlyContinue } else { $env:GOARCH = $prevGOARCH }
     Pop-Location

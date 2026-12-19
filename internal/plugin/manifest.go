@@ -103,11 +103,15 @@ type Manifest struct {
 }
 
 func LoadManifest(path string) (Manifest, error) {
-	if isReparse, err := fsutil.IsReparseOrSymlink(path); err == nil && isReparse {
+	if isReparse, err := fsutil.IsReparseOrSymlink(path); err != nil && !os.IsNotExist(err) {
+		return Manifest{}, fmt.Errorf("检查 plugin.json 属性失败：%w", err)
+	} else if err == nil && isReparse {
 		return Manifest{}, fmt.Errorf("plugin.json 不允许符号链接或目录联接点")
 	}
 	dirReparse, dirErr := fsutil.IsReparseOrSymlink(filepath.Dir(path))
-	if dirErr == nil && dirReparse {
+	if dirErr != nil && !os.IsNotExist(dirErr) {
+		return Manifest{}, fmt.Errorf("检查插件目录属性失败：%w", dirErr)
+	} else if dirErr == nil && dirReparse {
 		return Manifest{}, fmt.Errorf("插件目录不允许符号链接或目录联接点")
 	}
 	file, err := os.Open(path)
@@ -157,27 +161,48 @@ func parseManifest(b []byte, dir string) (Manifest, error) {
 	if err := validatePluginName(m.Name); err != nil {
 		return m, err
 	}
-	if m.Version == "" {
+	if strings.TrimSpace(m.Version) == "" {
 		return m, fmt.Errorf("清单缺少 version")
 	}
 	if m.Subscribe == nil {
 		return m, fmt.Errorf("清单缺少 subscribe")
 	}
+	seenSub := make(map[string]bool, len(m.Subscribe))
+	for _, kind := range m.Subscribe {
+		if !events.ValidKind(kind) {
+			return m, fmt.Errorf("subscribe 包含不支持的事件类型 %q", kind)
+		}
+		if seenSub[kind] {
+			return m, fmt.Errorf("subscribe 包含重复事件类型 %q", kind)
+		}
+		seenSub[kind] = true
+	}
 	if err := ValidatePermissionDeclarations(m); err != nil {
 		return m, err
 	}
-	if len(m.Entry.Command) == 0 || m.Entry.Command[0] == "" {
+	if len(m.Entry.Command) == 0 || strings.TrimSpace(m.Entry.Command[0]) == "" {
 		return m, fmt.Errorf("清单缺少 entry.command")
+	}
+	for i, arg := range m.Entry.Command[1:] {
+		if strings.TrimSpace(arg) == "" {
+			return m, fmt.Errorf("entry.command[%d] 不能为空", i+1)
+		}
 	}
 	for _, field := range m.Status.Fields {
 		if strings.TrimSpace(field.Key) == "" || strings.TrimSpace(field.Label) == "" {
 			return m, fmt.Errorf("status.fields 必须同时包含 key 和 label")
 		}
 	}
+	seenActionIDs := make(map[string]bool, len(m.Actions))
 	for _, action := range m.Actions {
-		if action.ID == "" || action.Label == "" {
+		trimmedID := strings.TrimSpace(action.ID)
+		if trimmedID == "" || strings.TrimSpace(action.Label) == "" {
 			return m, fmt.Errorf("actions 必须同时包含 id 和 label")
 		}
+		if seenActionIDs[trimmedID] {
+			return m, fmt.Errorf("actions.id 重复：%s", trimmedID)
+		}
+		seenActionIDs[trimmedID] = true
 		if action.Input != nil {
 			if action.Input.Type != "integer" {
 				return m, fmt.Errorf("actions.%s.input.type 当前只支持 integer", action.ID)
@@ -190,8 +215,9 @@ func parseManifest(b []byte, dir string) (Manifest, error) {
 			}
 		}
 	}
+	seenEditablePaths := make(map[string]bool, len(m.EditableFiles))
 	for _, file := range m.EditableFiles {
-		if file.Path == "" || file.Label == "" {
+		if strings.TrimSpace(file.Path) == "" || strings.TrimSpace(file.Label) == "" {
 			return m, fmt.Errorf("editableFiles 必须同时包含 path 和 label")
 		}
 		if isAbsoluteLike(file.Path) {
@@ -200,6 +226,11 @@ func parseManifest(b []byte, dir string) (Manifest, error) {
 		if _, err := safeJoin(filepath.Join(dir, "_data"), filepath.FromSlash(file.Path)); err != nil {
 			return m, fmt.Errorf("editableFiles.path 路径越界：%s", file.Path)
 		}
+		normPath := strings.ToLower(filepath.ToSlash(filepath.Clean(filepath.FromSlash(file.Path))))
+		if seenEditablePaths[normPath] {
+			return m, fmt.Errorf("editableFiles.path 重复：%s", file.Path)
+		}
+		seenEditablePaths[normPath] = true
 	}
 	if m.Lifecycle != nil {
 		for _, p := range m.Lifecycle.UninstallCleanup {

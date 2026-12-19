@@ -42,24 +42,27 @@ func (a *App) RestartAsAdmin() error {
 		return fmt.Errorf("正在等待管理员权限授权，请勿重复操作")
 	}
 
-	a.mu.RLock()
-	runningNames := make([]string, 0, len(a.runnings))
-	for name, r := range a.runnings {
-		if r != nil && !r.Crashed() {
-			runningNames = append(runningNames, name)
-		}
+	if a.updateMgr != nil {
+		a.updateMgr.opMu.Lock()
+		defer a.updateMgr.opMu.Unlock()
 	}
-	a.mu.RUnlock()
-	sort.Strings(runningNames)
+	if a.closing.Load() {
+		a.restartingAdmin.Store(false)
+		return fmt.Errorf("应用正在关闭")
+	}
 
+	a.lifecycleMu.Lock()
+	runningNames := a.collectRunningPluginNamesLocked()
 	resumePath := filepath.Join(a.dataDir, updater.ResumeFilename)
 	if err := updater.SaveResumeState(resumePath, updater.ResumeState{
 		Reason:         "elevation",
 		RunningPlugins: runningNames,
 	}); err != nil {
+		a.lifecycleMu.Unlock()
 		a.restartingAdmin.Store(false)
 		return fmt.Errorf("保存插件恢复清单失败：%w", err)
 	}
+	a.lifecycleMu.Unlock()
 
 	launchFn := a.launchAdminFn
 	if launchFn == nil {
@@ -83,7 +86,16 @@ func (a *App) RestartAsAdmin() error {
 	a.stopEventDispatcher()
 	a.stopTray()
 	a.lifecycleMu.Lock()
-	a.stopAllPluginsForUpdateNoLock(runningNames)
+	latestRunning := a.collectRunningPluginNamesLocked()
+	if !equalStringSlices(runningNames, latestRunning) {
+		if err := updater.SaveResumeState(resumePath, updater.ResumeState{
+			Reason:         "elevation",
+			RunningPlugins: latestRunning,
+		}); err != nil {
+			a.appendLog("更新提权恢复清单失败：" + err.Error())
+		}
+	}
+	a.stopAllPluginsForUpdateNoLock(latestRunning)
 	a.lifecycleMu.Unlock()
 
 	exitFn := a.adminExitFn
@@ -95,4 +107,29 @@ func (a *App) RestartAsAdmin() error {
 		exitFn(0)
 	}()
 	return nil
+}
+
+func (a *App) collectRunningPluginNamesLocked() []string {
+	a.mu.RLock()
+	runningNames := make([]string, 0, len(a.runnings))
+	for name, r := range a.runnings {
+		if r != nil && !r.Crashed() {
+			runningNames = append(runningNames, name)
+		}
+	}
+	a.mu.RUnlock()
+	sort.Strings(runningNames)
+	return runningNames
+}
+
+func equalStringSlices(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }

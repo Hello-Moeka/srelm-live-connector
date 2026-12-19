@@ -50,12 +50,21 @@ func isValidBrowserToken(tok string) bool {
 	return true
 }
 
+func quarantineCorruptConfig(path string) string {
+	backup := fmt.Sprintf("%s.corrupt-%d.bak", path, time.Now().UnixNano())
+	if err := os.Rename(path, backup); err == nil {
+		return backup
+	}
+	return ""
+}
+
 func Load(dir string) (Config, error) {
 	cfg := Default()
 	if strings.TrimSpace(dir) == "" {
 		return cfg, nil
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, FileName))
+	target := filepath.Join(dir, FileName)
+	raw, err := os.ReadFile(target)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return cfg, nil
@@ -65,6 +74,9 @@ func Load(dir string) (Config, error) {
 	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
 	var values map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &values); err != nil {
+		if bak := quarantineCorruptConfig(target); bak != "" {
+			return cfg, fmt.Errorf("pluginconfig: decode %s (backed up to %s): %w", FileName, filepath.Base(bak), err)
+		}
 		return cfg, fmt.Errorf("pluginconfig: decode %s: %w", FileName, err)
 	}
 	if portRaw, ok := values["browserPort"]; ok && len(bytes.TrimSpace(portRaw)) > 0 && !bytes.Equal(bytes.TrimSpace(portRaw), []byte("null")) {
@@ -104,10 +116,17 @@ func EnsureBrowserToken(dir string) (string, error) {
 		trimmed := bytes.TrimSpace(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}))
 		if len(trimmed) > 0 {
 			if err := json.Unmarshal(trimmed, &values); err != nil {
-				return NewRandomBrowserToken(), fmt.Errorf("pluginconfig: decode %s before save token: %w", FileName, err)
+				bak := quarantineCorruptConfig(target)
+				values = make(map[string]any)
+				if bak != "" {
+					// 已隔离损坏文件，后续可安全写入新 Token 恢复。
+					_ = bak
+				} else {
+					return NewRandomBrowserToken(), fmt.Errorf("pluginconfig: decode %s before save token: %w", FileName, err)
+				}
 			}
 			if values == nil {
-				return NewRandomBrowserToken(), fmt.Errorf("pluginconfig: decode %s before save token: expected object", FileName)
+				values = make(map[string]any)
 			}
 		}
 	}
@@ -158,7 +177,7 @@ func ValidatePort(port int) (int, error) {
 }
 
 // SaveBrowserPort updates browserPort in config.json atomically while preserving
-// unrelated fields. Corrupt config files return an error rather than being overwritten.
+// unrelated fields. Corrupt config files are quarantined as .corrupt-*.bak before healing.
 func SaveBrowserPort(dir string, port int) error {
 	validPort, err := ValidatePort(port)
 	if err != nil {
@@ -182,15 +201,56 @@ func SaveBrowserPort(dir string, port int) error {
 		trimmed := bytes.TrimSpace(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}))
 		if len(trimmed) > 0 {
 			if err := json.Unmarshal(trimmed, &values); err != nil {
-				return fmt.Errorf("pluginconfig: decode %s before save: %w", FileName, err)
+				if bak := quarantineCorruptConfig(target); bak == "" {
+					return fmt.Errorf("pluginconfig: decode %s before save: %w", FileName, err)
+				}
+				values = make(map[string]any)
 			}
 			if values == nil {
-				return fmt.Errorf("pluginconfig: decode %s before save: expected object", FileName)
+				values = make(map[string]any)
 			}
 		}
 	}
 
 	values["browserPort"] = strconv.Itoa(validPort)
+	return saveConfigValuesAtomic(dir, values)
+}
+
+// SaveBrowserToken persists the active browserToken into config.json atomically
+// while preserving unrelated fields (used by reload-config after corrupt-file recovery).
+func SaveBrowserToken(dir, token string) error {
+	trimmedTok := strings.TrimSpace(token)
+	if !isValidBrowserToken(trimmedTok) {
+		return fmt.Errorf("pluginconfig: invalid browserToken")
+	}
+	if strings.TrimSpace(dir) == "" {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("pluginconfig: create dir: %w", err)
+	}
+	target := filepath.Join(dir, FileName)
+	values := make(map[string]any)
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("pluginconfig: read %s: %w", FileName, err)
+		}
+	} else {
+		trimmed := bytes.TrimSpace(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}))
+		if len(trimmed) > 0 {
+			if err := json.Unmarshal(trimmed, &values); err != nil {
+				if bak := quarantineCorruptConfig(target); bak == "" {
+					return fmt.Errorf("pluginconfig: decode %s before save token: %w", FileName, err)
+				}
+				values = make(map[string]any)
+			}
+			if values == nil {
+				values = make(map[string]any)
+			}
+		}
+	}
+	values["browserToken"] = trimmedTok
 	return saveConfigValuesAtomic(dir, values)
 }
 

@@ -2,7 +2,7 @@
 
 `我爱捡叶子` 是面向 `SrelmB站玩法连接器` 的交互式挂机掉落玩法插件（规格详情见 [REA_SPEC.md](./docs/REA_SPEC.md)），将直播间的礼物、上舰与醒目留言（SC）实时转化为游戏内叶片掉落、4 类特殊叶连锁、25 节点技能树升级、扎袋 QTE 结算与自定义礼物图鉴掉落，并通过本地浏览器源与 OBS 呈现。
 
-当前版本：`v1.0.9` · 稳定 ID (`name`)：`捡叶子模拟器`
+当前版本：`v1.0.10` · 稳定 ID (`name`)：`捡叶子模拟器`
 
 ---
 
@@ -21,7 +21,7 @@
 ## 安装与访问入口
 
 - **在线安装 / 热更新**：在底座「插件」页直接点击「在线安装」或「热更新」。
-- **离线导入 / 覆盖更新**：在底座「插件」页导入或更新统一发布包 `srelm-leaf-simulator-v1.0.9-plugin.zip`（独立脚本产物为 `捡叶子模拟器_v1.0.9.zip`）。
+- **离线导入 / 覆盖更新**：在底座「插件」页导入或更新统一发布包 `srelm-leaf-simulator-v1.0.10-plugin.zip`（独立脚本产物为 `捡叶子模拟器_v1.0.10.zip`）。
 - **常用页面地址**（默认端口 `17882`，仅监听 `127.0.0.1`，URL 自动附带本地持久化固定 Token）：
   - **OBS 浏览器源**：`http://127.0.0.1:<端口>/?token=<browserToken>`（可在底座详情页点击「复制 OBS 地址」）；
   - **浏览器调试模式**：`http://127.0.0.1:<端口>/?debug=1&token=<browserToken>`（可在详情页点击「复制调试地址」）；
@@ -31,11 +31,13 @@
 
 ---
 
-## 核心特性与近期优化（至 `v1.0.9`）
+## 核心特性与近期优化（至 `v1.0.10`）
+
+- **全量审计安全与多端协同加固（v1.0.10）**：新增单写主控交互租约（`30s` TTL）与 `SaveDataV3.seenEventIds` 持久化去重水位，防止浏览器与 OBS 同开时相互覆盖与重连重复计分；会话 Cookie 按端口隔离并改为 HMAC-SHA256 派生只读值（不直接存放 `writeToken`），`/api/*` 阻断跨端口 `same-site` 与端口不符 `Origin`，放行外部链接携带 `?token=` 的顶层导航；SSE `id` 加入进程 `bootID` 前缀并按实际投递成功数标记 `delivered`；`config.json` 损坏重命名隔离自愈；收敛自定义掉落物图片校验白名单拒绝 `image/x-icon`；修复教程叶跳过 `onScreen` 下溢、缩略图 `ObjectURL` 泄漏与高价值状态 `500ms` 防抖落盘。
 
 - **自定义贴图掉落规则升级与同步修复（v1.0.9）**：新增「与内置树叶的掉落关系」三档切换（默认「命中时替换内置叶」，可选「与内置树叶混掉」「完全关闭内置叶」）；修复上传/删除后未立即刷盘导致的刷新丢配置、`pollDropTextures` 吞版本与跨端 `state_sync` 纹理未就绪退化竞态、Windows 下空 MIME 图片静默忽略与 `<input>` 冒泡、跨端删除后 IndexedDB 残留以及调试面板「投放特殊叶」忽略自定义贴图池的问题；后端支持无 `Content-Type` 时按魔数识别 AVIF。
 
-- **统一本地持久化固定 URL Token（v1.0.8）**：首次启动随机生成高熵 `browserToken` 并原子持久化至 `SRELM_PLUGIN_DATA_DIR/config.json`，重启保持不变；首次访问自动下发 30 天 HttpOnly Session Cookie 供静态资源与 SSE 复用，写操作仍强制显式 `X-Srelm-Token` 防 CSRF。
+- **统一本地持久化固定 URL Token（v1.0.8）**：首次启动随机生成高熵 `browserToken` 并原子持久化至 `SRELM_PLUGIN_DATA_DIR/config.json`，重启保持不变；首次访问自动下发 30 天 HttpOnly Session Cookie（v1.0.10 起升级为按端口隔离的 HMAC-SHA256 只读派生会话 Cookie）供静态资源与 SSE 复用，写操作仍强制显式 `X-Srelm-Token` 防 CSRF。
 
 - **品牌展示升级（v1.0.7）**：展示名由「捡叶子模拟器」更新为「我爱捡叶子」（`displayName`、前端标题与新手引导文案同步升级，稳定 ID `name` 与 `plugin-data/捡叶子模拟器/` 保持不变，无缝继承既有存档）。
 
@@ -84,11 +86,12 @@ Set-Location ..\..
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-leaf\scripts\build.ps1
 ```
 
-独立构建产物输出至 `plugins\srelm-leaf\dist\捡叶子模拟器\` 与 `plugins\srelm-leaf\dist\捡叶子模拟器_v1.0.9.zip`，并已纳入仓库根 `.\scripts\test-all.ps1`、`.\scripts\build-all.ps1` 与 `.\scripts\package-release.ps1`（生成统一发布包 `dist\srelm-leaf-simulator-v1.0.9-plugin.zip`）。
+独立构建产物输出至 `plugins\srelm-leaf\dist\捡叶子模拟器\` 与 `plugins\srelm-leaf\dist\捡叶子模拟器_v1.0.10.zip`，并已纳入仓库根 `.\scripts\test-all.ps1`、`.\scripts\build-all.ps1` 与 `.\scripts\package-release.ps1`（生成统一发布包 `dist\srelm-leaf-simulator-v1.0.10-plugin.zip`）。
 
 ---
 
 ## 许可证与相关文档
 
-- 许可证：遵循仓库根目录 [`LICENSE`](../../LICENSE)（`AGPL-3.0-only`）。
+- 代码许可证：遵循仓库根目录 [`LICENSE`](../../LICENSE)（`AGPL-3.0-only`）。
+- 资产来源与再分发说明：插件内置美术贴图与音效资产由 `scripts/extract_assets.mjs` 从原参考归档提取并用于本地直播互动演示；向公开仓库或外部渠道再分发打包产物前，请项目维护者核查并确认相应美术与音效素材具备合法再分发授权。
 - 规格与规范：[REA 逆向与复刻规格](./docs/REA_SPEC.md) · [插件开发规范](../../docs/PLUGIN-DEVELOPMENT-SPEC.md)

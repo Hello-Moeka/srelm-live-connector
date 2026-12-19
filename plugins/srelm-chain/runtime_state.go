@@ -71,9 +71,11 @@ func configureRuntimeState(path string) (int, error) {
 		return 0, nil
 	}
 	if err != nil {
-		if raw, rerr := os.ReadFile(path); rerr == nil && len(raw) > 0 {
-			backup := fmt.Sprintf("%s.corrupt-%d.bak", path, time.Now().UnixNano())
-			_ = os.WriteFile(backup, raw, 0600)
+		backup := fmt.Sprintf("%s.corrupt-%d.bak", path, time.Now().UnixNano())
+		if rerr := os.Rename(path, backup); rerr != nil {
+			if raw, readErr := os.ReadFile(path); readErr == nil && len(raw) > 0 {
+				_ = os.WriteFile(backup, raw, 0600)
+			}
 		}
 		restoreSeenEventIDs(nil)
 		st.RestorePersisted(0)

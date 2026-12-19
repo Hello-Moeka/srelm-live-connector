@@ -486,8 +486,8 @@ func startGoEchoPlugin(t *testing.T, name string, subscribe []string) (plugin.Ma
 	pluginDir := t.TempDir()
 	binaryName := "echo-plugin.exe"
 	binaryPath := filepath.Join(pluginDir, binaryName)
-	build := exec.Command("go", "build", "-trimpath", "-o", binaryPath, "./plugins/_echo-go")
-	build.Dir = root
+	build := exec.Command("go", "build", "-trimpath", "-o", binaryPath, ".")
+	build.Dir = filepath.Join(root, "plugins", "_echo-go")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build echo plugin: %v\n%s", err, output)
 	}

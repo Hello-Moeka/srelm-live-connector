@@ -6,10 +6,31 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"lockchain-base/internal/fsutil"
 )
+
+var activeStagedDirs sync.Map
+
+func registerActiveStagedDir(dir string) {
+	if clean := filepath.Clean(strings.TrimSpace(dir)); clean != "" && clean != "." {
+		activeStagedDirs.Store(strings.ToLower(clean), struct{}{})
+	}
+}
+
+func unregisterActiveStagedDir(dir string) {
+	if clean := filepath.Clean(strings.TrimSpace(dir)); clean != "" && clean != "." {
+		activeStagedDirs.Delete(strings.ToLower(clean))
+	}
+}
+
+func isActiveStagedDir(dir string) bool {
+	clean := filepath.Clean(strings.TrimSpace(dir))
+	_, ok := activeStagedDirs.Load(strings.ToLower(clean))
+	return ok
+}
 
 // StagedPlugin 表示已完成解压、路径安全校验与清单校验的待热替换插件目录。
 type StagedPlugin struct {
@@ -21,6 +42,7 @@ type StagedPlugin struct {
 // Cleanup 删除未提交的暂存插件目录。
 func (s *StagedPlugin) Cleanup() {
 	if s != nil && strings.TrimSpace(s.Dir) != "" {
+		unregisterActiveStagedDir(s.Dir)
 		_ = os.RemoveAll(s.Dir)
 	}
 }
@@ -52,9 +74,11 @@ func StageZipFor(zipPath, pluginsDir, expectedName string) (StagedPlugin, error)
 	if err != nil {
 		return zero, err
 	}
+	registerActiveStagedDir(tempDir)
 	cleanupOnErr := true
 	defer func() {
 		if cleanupOnErr {
+			unregisterActiveStagedDir(tempDir)
 			_ = os.RemoveAll(tempDir)
 		}
 	}()
@@ -72,6 +96,9 @@ func StageZipFor(zipPath, pluginsDir, expectedName string) (StagedPlugin, error)
 		}
 		if relative == "" {
 			continue
+		}
+		if isForbiddenPluginPackagePath(relative) {
+			return zero, fmt.Errorf("更新包严禁夹带运行时或敏感文件：%s", file.Name)
 		}
 		if file.Mode()&os.ModeSymlink != 0 {
 			return zero, fmt.Errorf("zip 不允许符号链接：%s", file.Name)
@@ -107,6 +134,9 @@ func StageZipFor(zipPath, pluginsDir, expectedName string) (StagedPlugin, error)
 	if _, _, err := validateEntryPaths(m); err != nil {
 		return zero, err
 	}
+	if err := ValidateMinBaseVersion(m, BaseVersion); err != nil {
+		return zero, err
+	}
 	if _, err := LoadOnboarding(tempDir); err != nil {
 		return zero, err
 	}
@@ -123,6 +153,7 @@ func CommitStagedPlugin(pluginsDir string, staged StagedPlugin) (Manifest, error
 	if strings.TrimSpace(staged.Dir) == "" {
 		return Manifest{}, fmt.Errorf("预暂存插件目录为空")
 	}
+	defer unregisterActiveStagedDir(staged.Dir)
 	cleanPluginsDir, err := validatePluginsDir(pluginsDir)
 	if err != nil {
 		staged.Cleanup()
@@ -193,7 +224,11 @@ func replaceDir(srcDir, pluginsDir, expectedName string) (Manifest, error) {
 	if err != nil {
 		return zero, err
 	}
-	defer os.RemoveAll(tempDir)
+	registerActiveStagedDir(tempDir)
+	defer func() {
+		unregisterActiveStagedDir(tempDir)
+		_ = os.RemoveAll(tempDir)
+	}()
 
 	// 先删掉 MkdirTemp 建的空目录，再把 src 拷进去，保持 copyDir 语义。
 	if err := os.RemoveAll(tempDir); err != nil {
@@ -213,6 +248,10 @@ func replaceDir(srcDir, pluginsDir, expectedName string) (Manifest, error) {
 		return zero, fmt.Errorf("更新前后插件名不一致：%s != %s", staged.Name, m.Name)
 	}
 	if _, _, err := validateEntryPaths(staged); err != nil {
+		_ = os.RemoveAll(tempDir)
+		return zero, err
+	}
+	if err := ValidateMinBaseVersion(staged, BaseVersion); err != nil {
 		_ = os.RemoveAll(tempDir)
 		return zero, err
 	}
@@ -243,6 +282,11 @@ func swapPluginDirWithLoader(
 		return zero, err
 	}
 	dest := filepath.Join(pluginsDir, name)
+	if isReparse, rerr := fsutil.IsReparseOrSymlink(dest); rerr != nil && !os.IsNotExist(rerr) {
+		return zero, fmt.Errorf("检查插件目录属性失败 %s：%w", name, rerr)
+	} else if rerr == nil && isReparse {
+		return zero, fmt.Errorf("插件目录不允许符号链接或目录联接点：%s", name)
+	}
 	st, err := os.Stat(dest)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -262,6 +306,8 @@ func swapPluginDirWithLoader(
 		return zero, err
 	}
 	backupDir := backupHolder
+	registerActiveStagedDir(backupDir)
+	defer unregisterActiveStagedDir(backupDir)
 	if err := renamePluginDirWithRetry(dest, backupDir); err != nil {
 		_ = os.RemoveAll(backupHolder)
 		return zero, err
@@ -327,11 +373,25 @@ func recoverPluginTransactions(pluginsDir string) []error {
 
 	var errs []error
 	for _, entry := range entries {
-		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), ".plugin-replace-") {
+		if !entry.IsDir() {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(pluginsDir, entry.Name())); err != nil {
-			errs = append(errs, fmt.Errorf("清理中断的插件替换目录 %s：%w", entry.Name(), err))
+		if !strings.HasPrefix(entry.Name(), ".plugin-replace-") && !strings.HasPrefix(entry.Name(), ".plugin-import-") {
+			continue
+		}
+		tmpPath := filepath.Join(pluginsDir, entry.Name())
+		if isActiveStagedDir(tmpPath) {
+			continue
+		}
+		if isReparse, rerr := fsutil.IsReparseOrSymlink(tmpPath); rerr != nil && !os.IsNotExist(rerr) {
+			errs = append(errs, fmt.Errorf("检查临时目录属性失败 %s：%w", entry.Name(), rerr))
+			continue
+		} else if rerr == nil && isReparse {
+			errs = append(errs, fmt.Errorf("拒绝清理符号链接或目录联接点临时目录 %s", entry.Name()))
+			continue
+		}
+		if err := os.RemoveAll(tmpPath); err != nil {
+			errs = append(errs, fmt.Errorf("清理中断的插件临时目录 %s：%w", entry.Name(), err))
 		}
 	}
 
@@ -340,6 +400,16 @@ func recoverPluginTransactions(pluginsDir string) []error {
 			continue
 		}
 		backupDir := filepath.Join(pluginsDir, entry.Name())
+		if isActiveStagedDir(backupDir) {
+			continue
+		}
+		if isReparse, rerr := fsutil.IsReparseOrSymlink(backupDir); rerr != nil && !os.IsNotExist(rerr) {
+			errs = append(errs, fmt.Errorf("检查备份目录属性失败 %s：%w", entry.Name(), rerr))
+			continue
+		} else if rerr == nil && isReparse {
+			errs = append(errs, fmt.Errorf("备份目录为符号链接或目录联接点，已跳过：%s", entry.Name()))
+			continue
+		}
 		backupManifest, err := LoadManifest(filepath.Join(backupDir, "plugin.json"))
 		if err != nil {
 			entries, readErr := os.ReadDir(backupDir)
@@ -353,6 +423,13 @@ func recoverPluginTransactions(pluginsDir string) []error {
 			continue
 		}
 		dest := filepath.Join(pluginsDir, backupManifest.Name)
+		if isReparse, rerr := fsutil.IsReparseOrSymlink(dest); rerr != nil && !os.IsNotExist(rerr) {
+			errs = append(errs, fmt.Errorf("检查目标插件目录属性失败 %s：%w", backupManifest.Name, rerr))
+			continue
+		} else if rerr == nil && isReparse {
+			errs = append(errs, fmt.Errorf("恢复插件 %s 时检测到符号链接或目录联接点，已拒绝覆盖：%s", backupManifest.Name, dest))
+			continue
+		}
 		if _, statErr := os.Stat(dest); statErr == nil {
 			current, loadErr := LoadManifest(filepath.Join(dest, "plugin.json"))
 			if loadErr == nil && current.Name == backupManifest.Name {

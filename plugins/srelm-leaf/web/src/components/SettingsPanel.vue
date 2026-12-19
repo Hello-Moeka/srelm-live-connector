@@ -359,6 +359,9 @@ const uploadStatus = ref('');
 const drops = ref<CustomDropItem[]>([]);
 const thumbUrls = ref<Record<string, string>>({});
 
+let panelDisposed = false;
+let thumbRefreshSeq = 0;
+
 function revokeAllThumbs() {
   for (const url of Object.values(thumbUrls.value)) {
     URL.revokeObjectURL(url);
@@ -367,13 +370,24 @@ function revokeAllThumbs() {
 }
 
 async function refreshDropsAndThumbs() {
-  drops.value = [...getCustomDrops()];
+  const seq = ++thumbRefreshSeq;
+  const snapshotDrops = [...getCustomDrops()];
+  drops.value = snapshotDrops;
   const blobs = await loadAllDropImages();
+  if (panelDisposed || seq !== thumbRefreshSeq) {
+    return;
+  }
   revokeAllThumbs();
   const next: Record<string, string> = {};
-  for (const d of drops.value) {
+  for (const d of snapshotDrops) {
     const blob = blobs.get(d.id);
     if (blob) next[d.id] = URL.createObjectURL(blob);
+  }
+  if (panelDisposed || seq !== thumbRefreshSeq) {
+    for (const url of Object.values(next)) {
+      URL.revokeObjectURL(url);
+    }
+    return;
   }
   thumbUrls.value = next;
 }
@@ -385,7 +399,7 @@ function triggerFilePicker() {
 
 const MAX_DROP_BYTES = 5 * 1024 * 1024;
 const MAX_DROPS_COUNT = 64;
-const SUPPORTED_IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|avif|ico)$/i;
+const SUPPORTED_IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
 
 async function handleFiles(files: FileList | null) {
   if (!files || files.length === 0) return;
@@ -493,6 +507,8 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  panelDisposed = true;
+  thumbRefreshSeq++;
   revokeAllThumbs();
 });
 </script>

@@ -13,12 +13,13 @@ func ValidateDocument(doc Document) []error {
 	}
 	seenIDs := map[string]bool{}
 	for index, rule := range doc.Rules {
-		if rule.ID == "" {
+		trimmedID := strings.TrimSpace(rule.ID)
+		if trimmedID == "" {
 			errs = append(errs, fmt.Errorf("第 %d 条规则缺少 id", index+1))
-		} else if seenIDs[rule.ID] {
-			errs = append(errs, fmt.Errorf("规则 id %q 重复", rule.ID))
+		} else if seenIDs[trimmedID] {
+			errs = append(errs, fmt.Errorf("规则 id %q 重复", trimmedID))
 		} else {
-			seenIDs[rule.ID] = true
+			seenIDs[trimmedID] = true
 		}
 		errs = append(errs, validateRule(rule, index)...)
 	}
@@ -133,7 +134,7 @@ func rulesCanOverlap(a, b Rule) bool {
 	}
 	switch a.Event {
 	case EventGift:
-		return strings.EqualFold(a.Match.GiftName, b.Match.GiftName)
+		return strings.EqualFold(strings.TrimSpace(a.Match.GiftName), strings.TrimSpace(b.Match.GiftName))
 	case EventGuard:
 		return a.Match.GuardLevel == b.Match.GuardLevel
 	case EventInteract:

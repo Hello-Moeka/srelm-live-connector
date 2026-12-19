@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -63,6 +64,32 @@ func isDeniedEnvKey(key string) bool {
 	return false
 }
 
+// sanitizeGoProxy 剥离 GOPROXY URL 中可能内嵌的 Basic Auth 凭据，防止私有代理密码泄露给子进程。
+func sanitizeGoProxy(raw string) string {
+	var out strings.Builder
+	start := 0
+	for i := 0; i <= len(raw); i++ {
+		if i == len(raw) || raw[i] == ',' || raw[i] == '|' {
+			token := strings.TrimSpace(raw[start:i])
+			if u, err := url.Parse(token); err != nil {
+				// Fail closed if URL contains unparseable characters (e.g. raw credentials).
+				if strings.Contains(token, "@") {
+					token = ""
+				}
+			} else if u.User != nil {
+				u.User = nil
+				token = u.String()
+			}
+			out.WriteString(token)
+			if i < len(raw) {
+				out.WriteByte(raw[i])
+			}
+			start = i + 1
+		}
+	}
+	return out.String()
+}
+
 // FilterPluginEnv 按 allowlist 过滤 "KEY=value" 形式的环境变量，
 // 并显式剔除 BILI_*、SRELM_* 与 token/secret/password/cookie 类变量。
 // 同名变量（大小写不敏感）以后出现的为准；返回值按变量名排序，保证稳定可测。
@@ -80,6 +107,9 @@ func FilterPluginEnv(env []string) []string {
 		}
 		if isDeniedEnvKey(key) {
 			continue
+		}
+		if upper == "GOPROXY" {
+			kv = key + "=" + sanitizeGoProxy(kv[idx+1:])
 		}
 		merged[upper] = kv
 	}
@@ -113,6 +143,9 @@ func buildPluginEnv(base []string, extra map[string]string) []string {
 		if isDeniedEnvKey(key) {
 			continue
 		}
+		if upper == "GOPROXY" {
+			kv = key + "=" + sanitizeGoProxy(kv[idx+1:])
+		}
 		merged[upper] = kv
 	}
 	for key, value := range extra {
@@ -122,7 +155,11 @@ func buildPluginEnv(base []string, extra map[string]string) []string {
 		if isDeniedEnvKey(key) {
 			continue
 		}
-		merged[strings.ToUpper(key)] = key + "=" + value
+		upper := strings.ToUpper(key)
+		if upper == "GOPROXY" {
+			value = sanitizeGoProxy(value)
+		}
+		merged[upper] = key + "=" + value
 	}
 	out := make([]string, 0, len(merged))
 	for _, kv := range merged {

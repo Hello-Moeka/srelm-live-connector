@@ -29,3 +29,17 @@ func TestWriteFileAtomicReplacesExistingFile(t *testing.T) {
 		t.Fatalf("temporary files were left behind: %v", matches)
 	}
 }
+
+func TestReadFileLimitedRejectsOversizedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "big.bin")
+	if err := os.WriteFile(path, make([]byte, 64), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadFileLimited(path, 32); err == nil {
+		t.Fatal("expected error for oversized file")
+	}
+	data, err := ReadFileLimited(path, 64)
+	if err != nil || len(data) != 64 {
+		t.Fatalf("expected 64 bytes, got len=%d err=%v", len(data), err)
+	}
+}

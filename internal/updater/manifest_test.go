@@ -124,6 +124,12 @@ func TestManifestValidationAndAntiRollback(t *testing.T) {
 	if err := CheckAntiRollback("2026-12-15T09:00:00Z", "2026-12-15T09:00:00Z"); err != nil {
 		t.Fatalf("equal timestamp should pass: %v", err)
 	}
+	if err := CheckAntiRollback("2025-12-31T23:59:59Z", ""); err == nil {
+		t.Fatal("manifest older than baseline must fail")
+	}
+	if err := CheckAntiRollback("2026-12-15T09:00:00Z", "corrupt-ts"); err == nil {
+		t.Fatal("corrupt lastGeneratedAt must fail closed")
+	}
 }
 
 func TestLoadTrustedPublicKeysFailClosed(t *testing.T) {

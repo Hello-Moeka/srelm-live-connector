@@ -1,4 +1,5 @@
 import { resolveDropPoolForEvent } from '../game/customDrops';
+import { scheduleSaveToStorage, setSeenEventIdsHooks } from '../game/save';
 import { leafQueue } from '../game/state';
 import { uiState } from '../game/uiBridge';
 import { applyRemoteSyncState } from './hydrate';
@@ -16,8 +17,29 @@ export interface SrelmLeafEvent {
 }
 
 const MAX_SEEN_IDS = 1024;
+const PERSISTED_SEEN_IDS = 256;
 const seenIds: string[] = [];
 const seenSet = new Set<string>();
+
+export function getRecentSeenEventIds(): string[] {
+  if (seenIds.length <= PERSISTED_SEEN_IDS) {
+    return seenIds.slice();
+  }
+  return seenIds.slice(seenIds.length - PERSISTED_SEEN_IDS);
+}
+
+export function hydrateSeenEventIds(ids?: unknown): void {
+  if (!Array.isArray(ids)) return;
+  for (const raw of ids) {
+    if (typeof raw !== 'string' || !raw) continue;
+    rememberEventId(raw);
+  }
+}
+
+export function resetSeenEventIdsForTest(): void {
+  seenIds.length = 0;
+  seenSet.clear();
+}
 
 function rememberEventId(id: string): boolean {
   if (!id) return true;
@@ -48,6 +70,8 @@ export function processIncomingLeafEvent(ev: SrelmLeafEvent): boolean {
 
   const userName = typeof ev.userName === 'string' ? ev.userName : undefined;
   leafQueue.addGift(ev.price, pool, userName, ev.uid);
+  // Short debounce persist so paid gifts survive abrupt plugin shutdown.
+  scheduleSaveToStorage(500);
   return true;
 }
 
@@ -117,3 +141,5 @@ export function connectSrelmEvents(endpoint = '/api/events'): () => void {
     source.close();
   };
 }
+
+setSeenEventIdsHooks(getRecentSeenEventIds, hydrateSeenEventIds);

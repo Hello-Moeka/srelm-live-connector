@@ -3,9 +3,12 @@ package server
 import (
 	"compress/gzip"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"srelm-leaf-v2/internal/bridge"
@@ -32,7 +36,7 @@ const (
 	clientQueueCapacity   = 256
 	maxSSEClients         = 32
 	maxWriteReadDeadline  = 15 * time.Second
-	leafTokenCookieName   = "srelm_leaf_token"
+	leafTokenCookiePrefix = "srelm_leaf_session_"
 	leafTokenCookieMaxAge = 30 * 24 * 3600
 )
 
@@ -105,16 +109,38 @@ type bufferedEvent struct {
 type Server struct {
 	opts       Options
 	writeToken string
+	bootID     string
 	httpSrv    *http.Server
 	listener   net.Listener
 	actualPort int
 	now        func() time.Time
 
-	mu      sync.Mutex
-	clients map[chan []byte]struct{}
-	history []bufferedEvent
-	nextSeq uint64
-	closed  bool
+	mu           sync.Mutex
+	clients      map[chan []byte]struct{}
+	history      []bufferedEvent
+	nextSeq      uint64
+	closed       bool
+	shuttingDown atomic.Bool
+	notifyMu     sync.Mutex
+}
+
+func newBootID() string {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err == nil {
+		return hex.EncodeToString(b)
+	}
+	return fmt.Sprintf("%x", time.Now().UnixNano())
+}
+
+func (s *Server) sessionCookieName() string {
+	return leafTokenCookiePrefix + strconv.Itoa(s.ActualPort())
+}
+
+func (s *Server) cookieToken() string {
+	mac := hmac.New(sha256.New, []byte(s.writeToken))
+	mac.Write([]byte("leaf-cookie-ro:"))
+	mac.Write([]byte(strconv.Itoa(s.ActualPort())))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func New(opts Options) (*Server, error) {
@@ -142,6 +168,7 @@ func New(opts Options) (*Server, error) {
 	s := &Server{
 		opts:       opts,
 		writeToken: writeToken,
+		bootID:     newBootID(),
 		now:        time.Now,
 		clients:    make(map[chan []byte]struct{}),
 	}
@@ -179,45 +206,52 @@ func (s *Server) AccessToken() string {
 	return s.writeToken
 }
 
-func (s *Server) validateToken(r *http.Request) (valid bool, explicit bool) {
-	cands := make([]struct {
-		value    string
-		explicit bool
-	}, 0, 4)
+func (s *Server) hasValidExplicitWriteToken(r *http.Request) bool {
+	cands := make([]string, 0, 3)
 	if v := strings.TrimSpace(r.Header.Get("X-Srelm-Token")); v != "" {
-		cands = append(cands, struct {
-			value    string
-			explicit bool
-		}{value: v, explicit: true})
+		cands = append(cands, v)
 	}
 	if auth := strings.TrimSpace(r.Header.Get("Authorization")); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
 		if v := strings.TrimSpace(auth[7:]); v != "" {
-			cands = append(cands, struct {
-				value    string
-				explicit bool
-			}{value: v, explicit: true})
+			cands = append(cands, v)
 		}
 	}
 	if v := strings.TrimSpace(r.URL.Query().Get("token")); v != "" {
-		cands = append(cands, struct {
-			value    string
-			explicit bool
-		}{value: v, explicit: true})
-	}
-	if c, err := r.Cookie(leafTokenCookieName); err == nil {
-		if v := strings.TrimSpace(c.Value); v != "" {
-			cands = append(cands, struct {
-				value    string
-				explicit bool
-			}{value: v, explicit: false})
-		}
+		cands = append(cands, v)
 	}
 	for _, cand := range cands {
-		if len(cand.value) == len(s.writeToken) && subtle.ConstantTimeCompare([]byte(cand.value), []byte(s.writeToken)) == 1 {
-			return true, cand.explicit
+		if len(cand) == len(s.writeToken) && subtle.ConstantTimeCompare([]byte(cand), []byte(s.writeToken)) == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) validateToken(r *http.Request) (valid bool, explicit bool) {
+	if s.hasValidExplicitWriteToken(r) {
+		return true, true
+	}
+	if c, err := r.Cookie(s.sessionCookieName()); err == nil {
+		if v := strings.TrimSpace(c.Value); v != "" {
+			want := s.cookieToken()
+			if len(v) == len(want) && subtle.ConstantTimeCompare([]byte(v), []byte(want)) == 1 {
+				return true, false
+			}
 		}
 	}
 	return false, false
+}
+
+func (s *Server) isSameOriginPort(parsed *url.URL) bool {
+	if parsed == nil || !isLoopbackHostname(parsed.Host) {
+		return false
+	}
+	portStr := parsed.Port()
+	if portStr == "" {
+		return false
+	}
+	port, err := strconv.Atoi(portStr)
+	return err == nil && port == s.ActualPort()
 }
 
 func isLoopbackHostname(rawHost string) bool {
@@ -238,23 +272,36 @@ func (s *Server) localLoopbackSecurityMiddleware(next http.Handler) http.Handler
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
+		isAPI := strings.HasPrefix(r.URL.Path, "/api/")
 		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
 			parsed, err := url.Parse(origin)
-			if err != nil || !isLoopbackHostname(parsed.Host) {
+			if err != nil || !isLoopbackHostname(parsed.Host) || (isAPI && !s.isSameOriginPort(parsed)) {
 				http.Error(w, "forbidden origin", http.StatusForbidden)
 				return
 			}
 		}
 		site := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
-		if site == "cross-site" {
-			http.Error(w, "forbidden cross-site request", http.StatusForbidden)
-			return
+		mode := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Mode")))
+		explicitValid := s.hasValidExplicitWriteToken(r)
+		if isAPI {
+			// API endpoints reject both cross-site and cross-port same-site requests.
+			if site != "" && site != "same-origin" && site != "none" {
+				http.Error(w, "forbidden cross-site request", http.StatusForbidden)
+				return
+			}
+		} else if site == "cross-site" {
+			// Allow opening the entry page from external links/docs when carrying explicit ?token=.
+			if !((r.Method == http.MethodGet || r.Method == http.MethodHead) && mode == "navigate" && explicitValid) {
+				http.Error(w, "forbidden cross-site request", http.StatusForbidden)
+				return
+			}
 		}
 		if r.Method == http.MethodPut || r.Method == http.MethodPost || r.Method == http.MethodDelete {
 			if site != "" && site != "same-origin" {
 				http.Error(w, "forbidden cross-site mutation", http.StatusForbidden)
 				return
 			}
+			// Mutations strictly require explicit writeToken; read-only session cookies are rejected.
 			tok := strings.TrimSpace(r.Header.Get("X-Srelm-Token"))
 			if tok == "" {
 				if auth := strings.TrimSpace(r.Header.Get("Authorization")); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
@@ -274,8 +321,8 @@ func (s *Server) localLoopbackSecurityMiddleware(next http.Handler) http.Handler
 			}
 			if explicit {
 				http.SetCookie(w, &http.Cookie{
-					Name:     leafTokenCookieName,
-					Value:    s.writeToken,
+					Name:     s.sessionCookieName(),
+					Value:    s.cookieToken(),
 					Path:     "/",
 					MaxAge:   leafTokenCookieMaxAge,
 					HttpOnly: true,
@@ -370,30 +417,44 @@ func (s *Server) BroadcastLeafEvent(ev bridge.LeafEvent) {
 
 	s.nextSeq++
 	seq := s.nextSeq
-	frame := []byte(fmt.Sprintf("id: %d\nevent: leaf_event\ndata: %s\n\n", seq, payload))
-	delivered := len(s.clients) > 0
+	frame := []byte(fmt.Sprintf("id: %s:%d\nevent: leaf_event\ndata: %s\n\n", s.bootID, seq, payload))
+
+	sent := 0
+	for ch := range s.clients {
+		select {
+		case ch <- frame:
+			sent++
+		default:
+			// Slow client drops frame rather than stalling stdin loop
+		}
+	}
 
 	s.pruneHistoryLocked(now)
 	s.history = append(s.history, bufferedEvent{
 		seq:       seq,
 		frame:     frame,
 		ts:        now,
-		delivered: delivered,
+		delivered: sent > 0,
 	})
 	if len(s.history) > eventBufferMax {
 		s.history = append([]bufferedEvent(nil), s.history[len(s.history)-eventBufferMax:]...)
 	}
+}
 
-	for ch := range s.clients {
-		select {
-		case ch <- frame:
-		default:
-			// Slow client drops frame rather than stalling stdin loop
-		}
+func (s *Server) notifyClientsCount() {
+	if s.opts.OnClientsChange == nil || s.shuttingDown.Load() {
+		return
 	}
+	s.notifyMu.Lock()
+	defer s.notifyMu.Unlock()
+	if s.shuttingDown.Load() {
+		return
+	}
+	s.opts.OnClientsChange(s.ClientCount())
 }
 
 func (s *Server) Close(ctx context.Context) error {
+	s.shuttingDown.Store(true)
 	s.mu.Lock()
 	if !s.closed {
 		s.closed = true
@@ -404,18 +465,24 @@ func (s *Server) Close(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 	if s.opts.OnClientsChange != nil {
+		s.notifyMu.Lock()
 		s.opts.OnClientsChange(0)
+		s.notifyMu.Unlock()
 	}
 	return s.httpSrv.Shutdown(ctx)
 }
 
 func (s *Server) BroadcastStateSync(clientID string, doc storage.StateDoc) {
-	payload, err := json.Marshal(map[string]any{
+	msg := map[string]any{
 		"clientId":     clientID,
 		"revision":     doc.Revision,
 		"saveRevision": doc.SaveRevision,
 		"updatedAt":    doc.UpdatedAt,
-	})
+	}
+	if doc.LeaderClientID != "" {
+		msg["leaderClientId"] = doc.LeaderClientID
+	}
+	payload, err := json.Marshal(msg)
 	if err != nil {
 		return
 	}
@@ -459,24 +526,21 @@ func (s *Server) subscribeClient(lastSeq uint64, hasLastSeq bool) (chan []byte, 
 
 	ch := make(chan []byte, clientQueueCapacity)
 	s.clients[ch] = struct{}{}
-	count := len(s.clients)
 	s.mu.Unlock()
-	if s.opts.OnClientsChange != nil {
-		s.opts.OnClientsChange(count)
-	}
+	s.notifyClientsCount()
 	return ch, replay, true
 }
 
 func (s *Server) removeClient(ch chan []byte) {
 	s.mu.Lock()
-	if _, ok := s.clients[ch]; ok {
+	_, existed := s.clients[ch]
+	if existed {
 		delete(s.clients, ch)
 		close(ch)
 	}
-	count := len(s.clients)
 	s.mu.Unlock()
-	if s.opts.OnClientsChange != nil {
-		s.opts.OnClientsChange(count)
+	if existed {
+		s.notifyClientsCount()
 	}
 }
 
@@ -506,7 +570,16 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	var lastSeq uint64
 	var hasLastSeq bool
 	if lastIDStr != "" {
-		if parsed, err := strconv.ParseUint(lastIDStr, 10, 64); err == nil && parsed > 0 {
+		if bootPrefix, seqPart, hasSep := strings.Cut(lastIDStr, ":"); hasSep {
+			if bootPrefix == s.bootID {
+				if parsed, err := strconv.ParseUint(seqPart, 10, 64); err == nil && parsed > 0 {
+					lastSeq = parsed
+					hasLastSeq = true
+				}
+			}
+			// Mismatched bootID means this Last-Event-ID came from a previous process;
+			// treat as fresh reconnect so undelivered events from this boot replay.
+		} else if parsed, err := strconv.ParseUint(lastIDStr, 10, 64); err == nil && parsed > 0 {
 			lastSeq = parsed
 			hasLastSeq = true
 		}
@@ -600,6 +673,9 @@ func stateDocResponse(base map[string]any, doc storage.StateDoc) map[string]any 
 	if doc.LastClientID != "" {
 		base["clientId"] = doc.LastClientID
 	}
+	if doc.LeaderClientID != "" {
+		base["leaderClientId"] = doc.LeaderClientID
+	}
 	if len(doc.Save) > 0 {
 		base["save"] = doc.Save
 	}
@@ -615,14 +691,22 @@ func stateDocResponse(base map[string]any, doc storage.StateDoc) map[string]any 
 	return base
 }
 
-func (s *Server) handleGetState(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("X-Srelm-Write-Token", s.writeToken)
+func (s *Server) handleGetState(w http.ResponseWriter, r *http.Request) {
+	// Only echo writeToken when the caller explicitly presented valid writeToken;
+	// cookie-only sessions remain read-only so cross-port cookies cannot leak write access.
+	explicitWrite := s.hasValidExplicitWriteToken(r)
+	if explicitWrite {
+		w.Header().Set("X-Srelm-Write-Token", s.writeToken)
+	}
 	if s.opts.Store == nil {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"enabled":    false,
-			"hasState":   false,
-			"writeToken": s.writeToken,
-		})
+		resp := map[string]any{
+			"enabled":  false,
+			"hasState": false,
+		}
+		if explicitWrite {
+			resp["writeToken"] = s.writeToken
+		}
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
 	doc, hasState, err := s.opts.Store.LoadState()
@@ -631,23 +715,30 @@ func (s *Server) handleGetState(w http.ResponseWriter, _ *http.Request) {
 			s.opts.OnWarn("load game-state failed: " + err.Error())
 		}
 		if errors.Is(err, storage.ErrCorruptState) {
-			writeJSON(w, http.StatusOK, map[string]any{
-				"enabled":    true,
-				"hasState":   false,
-				"corrupt":    true,
-				"revision":   0,
-				"writeToken": s.writeToken,
-			})
+			resp := map[string]any{
+				"enabled":  true,
+				"hasState": false,
+				"corrupt":  true,
+				"revision": 0,
+			}
+			if explicitWrite {
+				resp["writeToken"] = s.writeToken
+			}
+			writeJSON(w, http.StatusOK, resp)
 			return
 		}
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	resp := stateDocResponse(map[string]any{
-		"enabled":    true,
-		"hasState":   hasState,
-		"writeToken": s.writeToken,
-	}, doc)
+	doc.LeaderClientID = s.opts.Store.ActiveLeader()
+	payload := map[string]any{
+		"enabled":  true,
+		"hasState": hasState,
+	}
+	if explicitWrite {
+		payload["writeToken"] = s.writeToken
+	}
+	resp := stateDocResponse(payload, doc)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -703,13 +794,17 @@ func (s *Server) handlePutState(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if patch.CustomDrops.Set || (patch.Save.Set && patch.Save.Raw == nil) {
+		_, _ = s.opts.Store.PruneOrphanDrops(1 * time.Minute)
+	}
 	s.BroadcastStateSync(patch.ClientID, doc)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"enabled":      true,
-		"persisted":    true,
-		"revision":     doc.Revision,
-		"saveRevision": doc.SaveRevision,
-		"updatedAt":    doc.UpdatedAt,
+		"enabled":        true,
+		"persisted":      true,
+		"revision":       doc.Revision,
+		"saveRevision":   doc.SaveRevision,
+		"leaderClientId": doc.LeaderClientID,
+		"updatedAt":      doc.UpdatedAt,
 	})
 }
 
@@ -849,6 +944,7 @@ func (s *Server) staticHandler(root fs.FS) http.Handler {
 			return
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		clean := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 		if clean == "" || clean == "." {
 			clean = "index.html"

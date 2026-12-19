@@ -78,14 +78,15 @@ func TestServerHealthStaticAndSSE(t *testing.T) {
 		t.Fatalf("expected gzip Content-Encoding on /, got %q", idxResp.Header.Get("Content-Encoding"))
 	}
 	var tokenCookie *http.Cookie
+	wantCookieName := srv.sessionCookieName()
 	for _, c := range idxResp.Cookies() {
-		if c.Name == leafTokenCookieName {
+		if c.Name == wantCookieName {
 			tokenCookie = c
 			break
 		}
 	}
-	if tokenCookie == nil || tokenCookie.Value != srv.AccessToken() || tokenCookie.MaxAge != leafTokenCookieMaxAge {
-		t.Fatalf("expected 30d %s cookie, got %+v", leafTokenCookieName, idxResp.Cookies())
+	if tokenCookie == nil || tokenCookie.Value != srv.cookieToken() || tokenCookie.Value == srv.AccessToken() || tokenCookie.MaxAge != leafTokenCookieMaxAge {
+		t.Fatalf("expected 30d derived read-only %s cookie, got %+v", wantCookieName, idxResp.Cookies())
 	}
 	gzReader, err := gzip.NewReader(idxResp.Body)
 	if err != nil {

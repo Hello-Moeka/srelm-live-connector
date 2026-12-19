@@ -103,6 +103,16 @@ func TestLoadOnboardingValidationErrors(t *testing.T) {
 			content: `{"version":1,"steps":[{"id":"a","targetId":"t","preferredSide":"center","title":"x","content":"y"}]}`,
 			wantErr: "preferredSide 非法",
 		},
+		{
+			name:    "invalid targetId quote",
+			content: `{"version":1,"steps":[{"id":"a","targetId":"bad\"id","title":"x","content":"y"}]}`,
+			wantErr: "targetId 格式无效",
+		},
+		{
+			name:    "invalid targetId backslash",
+			content: `{"version":1,"steps":[{"id":"a","targetId":"bad\\","title":"x","content":"y"}]}`,
+			wantErr: "targetId 格式无效",
+		},
 	}
 
 	for _, tc := range cases {

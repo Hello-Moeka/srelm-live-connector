@@ -21,6 +21,7 @@ const dropsState: { drops: CustomDropItem[] } = {
 };
 
 let versionCounter = 0;
+const MAX_TRIGGER_CACHE_SIZE = 256;
 const triggerCache = new Map<string, Set<string> | null>();
 
 function parseTriggers(raw: string): Set<string> | null {
@@ -31,6 +32,10 @@ function parseTriggers(raw: string): Set<string> | null {
     .map((s) => s.trim().toLowerCase())
     .filter((s) => s.length > 0);
   const set = parts.length === 0 || parts.includes(CUSTOM_WILDCARD) ? null : new Set(parts);
+  if (triggerCache.size >= MAX_TRIGGER_CACHE_SIZE) {
+    const oldestKey = triggerCache.keys().next().value;
+    if (oldestKey !== undefined) triggerCache.delete(oldestKey);
+  }
   triggerCache.set(raw, set);
   return set;
 }
@@ -93,6 +98,8 @@ export function addCustomDrop(item: CustomDropItem): void {
 export function removeCustomDrop(id: string): void {
   const idx = dropsState.drops.findIndex((d) => d.id === id);
   if (idx >= 0) {
+    const removed = dropsState.drops[idx];
+    triggerCache.delete(removed.triggersRaw);
     dropsState.drops.splice(idx, 1);
     bumpCustomDropsVersion();
   }
@@ -101,6 +108,7 @@ export function removeCustomDrop(id: string): void {
 export function updateCustomDropTriggers(id: string, triggersRaw: string): void {
   const item = dropsState.drops.find((d) => d.id === id);
   if (item && item.triggersRaw !== triggersRaw) {
+    triggerCache.delete(item.triggersRaw);
     item.triggersRaw = triggersRaw;
     bumpCustomDropsVersion();
   }

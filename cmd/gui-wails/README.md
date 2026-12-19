@@ -41,7 +41,7 @@ npm run build
 
 ## 生产构建（Windows x64）
 
-在仓库**根目录**执行以下脚本（当前底座版本为 `1.3.1`）：
+在仓库**根目录**执行以下脚本（当前底座版本为 `1.4.2`）：
 
 ```powershell
 # 1. 先构建前端静态资源
@@ -51,7 +51,7 @@ npm run build
 Set-Location ..\..\..
 
 # 2. 生成 Windows 版本资源并编译 Wails 桌面程序
-powershell -ExecutionPolicy Bypass -File .\scripts\build-app.ps1 -Version 1.3.1
+powershell -ExecutionPolicy Bypass -File .\scripts\build-app.ps1 -Version 1.4.2
 ```
 
 脚本会先通过 `tools/winresgen` 生成临时 `.syso` 资源并注入 `-X main.appVersion` 与 `-X lockchain-base/internal/plugin.BaseVersion`，构建产物位于 `cmd/gui-wails/build/bin/SrelmB站玩法连接器.exe`（构建完成后自动清理临时 `.syso`）。

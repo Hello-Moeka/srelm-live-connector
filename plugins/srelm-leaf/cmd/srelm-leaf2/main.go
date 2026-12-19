@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -24,7 +26,7 @@ import (
 
 const (
 	pluginName    = "捡叶子模拟器"
-	pluginVersion = "1.0.9"
+	pluginVersion = "1.0.10"
 )
 
 type pluginStatus struct {
@@ -188,6 +190,13 @@ func main() {
 		return
 	}
 
+	if strings.TrimSpace(os.Getenv("SRELM_PLUGIN_DATA_DIR")) == "" {
+		baseDir := "."
+		if exe, err := os.Executable(); err == nil && strings.TrimSpace(exe) != "" {
+			baseDir = filepath.Dir(exe)
+		}
+		_ = os.Setenv("SRELM_PLUGIN_DATA_DIR", filepath.Join(baseDir, ".srelm-leaf-data"))
+	}
 	if err := runPlugin(os.Stdin, os.Stdout, *portFlag, *webDirFlag); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -236,7 +245,7 @@ func runStandalone(port int, webDir, dataDir string) error {
 	return srv.Close(ctx)
 }
 
-func newWarnLimiter(interval time.Duration) func(string, string) {
+func newWarnLimiter(interval time.Duration, sink func(key, msg string) error) func(string, string) {
 	var mu sync.Mutex
 	last := map[string]time.Time{}
 	suppressed := map[string]int{}
@@ -256,18 +265,17 @@ func newWarnLimiter(interval time.Duration) func(string, string) {
 		if count > 0 {
 			msg = fmt.Sprintf("%s（此前已折叠 %d 条同类日志）", msg, count)
 		}
-		_ = logWarnFn(key, msg)
+		if sink != nil {
+			_ = sink(key, msg)
+		}
 	}
 }
 
-var logWarnFn func(key, msg string) error
-
 func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir string) error {
 	writer := ipc.NewWriter(stdout)
-	logWarnFn = func(id, msg string) error {
+	warnLimited := newWarnLimiter(time.Second, func(id, msg string) error {
 		return writer.Log(id, "warn", msg)
-	}
-	warnLimited := newWarnLimiter(time.Second)
+	})
 
 	dataDir := os.Getenv("SRELM_PLUGIN_DATA_DIR")
 	cfg, err := pluginconfig.Load(dataDir)
@@ -296,6 +304,12 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 	store, storeErr := storage.New(dataDir)
 	if storeErr != nil {
 		_ = writer.Log("log-storage", "warn", storeErr.Error())
+	} else if store != nil {
+		if pruned, perr := store.PruneOrphanDrops(5 * time.Minute); perr != nil {
+			_ = writer.Log("log-storage-gc", "warn", "清理孤儿掉落物图片失败："+perr.Error())
+		} else if pruned > 0 {
+			_ = writer.Log("log-storage-gc", "info", fmt.Sprintf("已清理 %d 个未引用的孤儿掉落物缓存文件", pruned))
+		}
 	}
 
 	var srv *server.Server
@@ -340,7 +354,7 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 		}
 	}
 	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
 		defer cancel()
 		_ = srv.Close(ctx)
 	}()
@@ -355,6 +369,55 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 	}
 	publishStatus("status-init")
 
+	// Fast-path ping handling: read loop answers pong directly so slow commands
+	// or event bursts never stall base heartbeat probes. Commands and events use
+	// separate queues with command priority so event floods cannot drop commands.
+	commandCh := make(chan ipc.Message, 64)
+	eventCh := make(chan ipc.Message, 256)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		dispatch := func(msg ipc.Message) {
+			switch msg.Type {
+			case "event":
+				handlePluginEvent(msg.Payload, dedupWin, srv, status, warnLimited)
+				eventStatusThrottler.Trigger()
+			case "command":
+				handlePluginCommand(msg.ID, msg.Payload, activePort, browserToken, dataDir, status, writer)
+			}
+		}
+		cmdQ := commandCh
+		evQ := eventCh
+		for cmdQ != nil || evQ != nil {
+			if cmdQ != nil {
+				select {
+				case msg, ok := <-cmdQ:
+					if !ok {
+						cmdQ = nil
+						continue
+					}
+					dispatch(msg)
+					continue
+				default:
+				}
+			}
+			select {
+			case msg, ok := <-cmdQ:
+				if !ok {
+					cmdQ = nil
+					continue
+				}
+				dispatch(msg)
+			case msg, ok := <-evQ:
+				if !ok {
+					evQ = nil
+					continue
+				}
+				dispatch(msg)
+			}
+		}
+	}()
+
 	errStop := fmt.Errorf("shutdown")
 	scanErr := ipc.ScanLinesRecovering(stdin, func(msg ipc.Message) error {
 		switch msg.Type {
@@ -365,12 +428,20 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 			return errStop
 		case "hello":
 			return nil
-		case "event":
-			handlePluginEvent(msg.Payload, dedupWin, srv, status, warnLimited)
-			eventStatusThrottler.Trigger()
-			return nil
 		case "command":
-			handlePluginCommand(msg.ID, msg.Payload, activePort, browserToken, dataDir, status, writer)
+			select {
+			case commandCh <- msg:
+			default:
+				warnLimited("log-command-queue-full", "命令队列已满，已丢弃命令："+msg.ID)
+				_ = writer.Action(msg.ID, map[string]any{"ok": false, "error": "命令队列已满"})
+			}
+			return nil
+		case "event":
+			select {
+			case eventCh <- msg:
+			default:
+				warnLimited("log-event-queue-full", "事件队列已满，已丢弃事件："+msg.ID)
+			}
 			return nil
 		default:
 			return nil
@@ -378,6 +449,12 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 	}, func(_ []byte, badErr error) {
 		warnLimited("log-badline", badErr.Error())
 	})
+	close(commandCh)
+	close(eventCh)
+	select {
+	case <-workerDone:
+	case <-time.After(500 * time.Millisecond):
+	}
 
 	if scanErr == errStop {
 		return nil
@@ -431,11 +508,17 @@ func handlePluginCommand(
 			_ = writer.Action(reqID, map[string]any{"applied": false, "error": err.Error()})
 			return
 		}
+		if newCfg.BrowserToken == "" && browserToken != "" {
+			if saveErr := pluginconfig.SaveBrowserToken(dataDir, browserToken); saveErr != nil {
+				_ = writer.Log("log-reload-config-token", "warn", "回写缺失的 browserToken 失败："+saveErr.Error())
+			}
+		}
 		restartRequired := newCfg.BrowserPort != activePort
 		_ = writer.Action(reqID, map[string]any{
-			"applied":         true,
-			"browserPort":     newCfg.BrowserPort,
-			"restartRequired": restartRequired,
+			"applied":          true,
+			"browserPort":      newCfg.BrowserPort,
+			"restartRequired":  restartRequired,
+			"browserSourceUrl": buildBrowserURL(activePort, browserToken, false),
 		})
 	case "copy-obs-url":
 		targetURL := buildBrowserURL(activePort, browserToken, false)

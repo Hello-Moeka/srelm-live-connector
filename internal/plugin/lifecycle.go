@@ -141,29 +141,8 @@ func Uninstall(pluginsDir, pluginDataDir string, m Manifest) error {
 }
 
 func ensureNoReparseInChain(root, target string) error {
-	rel, err := filepath.Rel(root, target)
-	if err != nil {
-		return err
-	}
-	if rel == "." {
-		return nil
-	}
-	cur := root
-	for _, part := range strings.Split(rel, string(os.PathSeparator)) {
-		if part == "" || part == "." {
-			continue
-		}
-		cur = filepath.Join(cur, part)
-		isReparse, err := fsutil.IsReparseOrSymlink(cur)
-		if os.IsNotExist(err) {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		if isReparse {
-			return fmt.Errorf("uninstallCleanup 路径包含符号链接或目录联接点：%s", cur)
-		}
+	if err := fsutil.EnsureNoReparseInChain(root, target); err != nil {
+		return fmt.Errorf("uninstallCleanup %w", err)
 	}
 	return nil
 }

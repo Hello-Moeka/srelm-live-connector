@@ -37,6 +37,7 @@ type SupervisorOptions struct {
 type Supervisor struct {
 	options SupervisorOptions
 
+	stateCbMu  sync.Mutex
 	mu         sync.RWMutex
 	generation uint64
 	started    bool
@@ -94,7 +95,18 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	s.status = initial
 	s.mu.Unlock()
 
-	s.notifyState(initial)
+	s.stateCbMu.Lock()
+	s.mu.Lock()
+	if !s.stopped && s.running {
+		callback := s.options.OnState
+		s.mu.Unlock()
+		if callback != nil {
+			callback(initial)
+		}
+	} else {
+		s.mu.Unlock()
+	}
+	s.stateCbMu.Unlock()
 	defer func() {
 		cancel()
 		s.mu.Lock()
@@ -190,7 +202,6 @@ func (s *Supervisor) Stop() {
 		StatusDetail: "已断开",
 	}
 	s.status = status
-	callback := s.options.OnState
 	s.mu.Unlock()
 
 	if cancel != nil {
@@ -205,9 +216,15 @@ func (s *Supervisor) Stop() {
 		case <-time.After(2 * time.Second):
 		}
 	}
+	s.stateCbMu.Lock()
+	s.mu.Lock()
+	s.status = status
+	callback := s.options.OnState
+	s.mu.Unlock()
 	if callback != nil {
 		callback(status)
 	}
+	s.stateCbMu.Unlock()
 }
 
 func (s *Supervisor) Status() ConnectionStatus {
@@ -241,8 +258,10 @@ func (s *Supervisor) acceptState(generation uint64, status ConnectionStatus) {
 	if status.State == ConnectionError {
 		return
 	}
+	s.stateCbMu.Lock()
+	defer s.stateCbMu.Unlock()
 	s.mu.Lock()
-	if generation != s.generation || !s.running {
+	if generation != s.generation || !s.running || s.stopped {
 		s.mu.Unlock()
 		return
 	}
@@ -271,8 +290,10 @@ func (s *Supervisor) acceptEvent(generation uint64, event events.Event) {
 }
 
 func (s *Supervisor) setReconnecting(reconnectCount int, delay time.Duration, cause error) {
+	s.stateCbMu.Lock()
+	defer s.stateCbMu.Unlock()
 	s.mu.Lock()
-	if !s.running {
+	if s.stopped || !s.running {
 		s.mu.Unlock()
 		return
 	}
@@ -298,7 +319,13 @@ func (s *Supervisor) finishTerminal(err error) error {
 	if liveErr := asLiveError(err); liveErr != nil {
 		message = liveErr.Message
 	}
+	s.stateCbMu.Lock()
+	defer s.stateCbMu.Unlock()
 	s.mu.Lock()
+	if s.stopped || !s.running {
+		s.mu.Unlock()
+		return err
+	}
 	status := mergeConnectionStatus(s.status, ConnectionStatus{
 		State:         ConnectionError,
 		Room:          strings.TrimSpace(s.options.ClientOptions.Room),

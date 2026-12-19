@@ -18,6 +18,24 @@ const (
 	maxManifestBytes     = int64(4 << 20)
 )
 
+// isForbiddenPluginPackagePath 检查插件包相对路径是否夹带运行期数据或敏感凭据文件。
+func isForbiddenPluginPackagePath(relSlash string) bool {
+	lower := strings.ToLower(strings.TrimPrefix(path.Clean(strings.ReplaceAll(relSlash, `\`, "/")), "/"))
+	switch lower {
+	case "config.json", "config.json.bak", "session.dat", "state.json", "runtime-state.json", "event-rules.draft.json", "rules.json", "rules.json.bak":
+		return true
+	}
+	if strings.Contains(lower, ".corrupt-") {
+		return true
+	}
+	for _, dirPrefix := range []string{"plugin-data", "logs"} {
+		if lower == dirPrefix || strings.HasPrefix(lower, dirPrefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // ImportZip 把插件 zip 装进 pluginsDir。压缩包只能含一个插件根目录，
 // 解包先写到同级临时目录，校验成功后再重命名，避免失败时留下半个插件。
 func ImportZip(zipPath, pluginsDir string) (Manifest, error) {
@@ -46,6 +64,8 @@ func ImportZip(zipPath, pluginsDir string) (Manifest, error) {
 	if err != nil {
 		return zero, err
 	}
+	registerActiveStagedDir(tempDir)
+	defer unregisterActiveStagedDir(tempDir)
 	defer os.RemoveAll(tempDir)
 
 	// remaining 是实际解压字节的硬预算：头字段可伪造，
@@ -62,6 +82,9 @@ func ImportZip(zipPath, pluginsDir string) (Manifest, error) {
 		}
 		if relative == "" {
 			continue
+		}
+		if isForbiddenPluginPackagePath(relative) {
+			return zero, fmt.Errorf("插件包严禁夹带运行时或敏感文件：%s", file.Name)
 		}
 		if file.Mode()&os.ModeSymlink != 0 {
 			return zero, fmt.Errorf("zip 不允许符号链接：%s", file.Name)
@@ -92,6 +115,9 @@ func ImportZip(zipPath, pluginsDir string) (Manifest, error) {
 		return zero, err
 	}
 	if _, _, err := validateEntryPaths(m); err != nil {
+		return zero, err
+	}
+	if err := ValidateMinBaseVersion(m, BaseVersion); err != nil {
 		return zero, err
 	}
 	if _, err := LoadOnboarding(tempDir); err != nil {
@@ -317,6 +343,8 @@ func ImportDir(srcDir, pluginsDir string) (Manifest, error) {
 	if err != nil {
 		return zero, err
 	}
+	registerActiveStagedDir(tempDir)
+	defer unregisterActiveStagedDir(tempDir)
 	defer os.RemoveAll(tempDir)
 	if err := os.RemoveAll(tempDir); err != nil {
 		return zero, err
@@ -331,6 +359,10 @@ func ImportDir(srcDir, pluginsDir string) (Manifest, error) {
 		return zero, err
 	}
 	if _, _, err := validateEntryPaths(staged); err != nil {
+		_ = os.RemoveAll(tempDir)
+		return zero, err
+	}
+	if err := ValidateMinBaseVersion(staged, BaseVersion); err != nil {
 		_ = os.RemoveAll(tempDir)
 		return zero, err
 	}
@@ -359,6 +391,9 @@ func copyDir(src, dst string) error {
 		relative, err := filepath.Rel(src, current)
 		if err != nil {
 			return err
+		}
+		if relative != "." && isForbiddenPluginPackagePath(filepath.ToSlash(relative)) {
+			return fmt.Errorf("插件目录严禁夹带运行时或敏感文件：%s", filepath.ToSlash(relative))
 		}
 		target, err := safeJoin(dst, relative)
 		if err != nil {

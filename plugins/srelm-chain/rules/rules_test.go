@@ -119,25 +119,31 @@ func TestLoadLegacyArrayFailsAndKeepsFile(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsUnknownNestedFields(t *testing.T) {
+func TestLoadIgnoresUnknownFieldsForForwardCompat(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rules.json")
 	raw := `{
 	  "schemaVersion": 1,
+	  "futureDocFlag": true,
 	  "rules": [{
-	    "id": "typo",
-	    "title": "typo",
+	    "id": "future-rule",
+	    "title": "future",
 	    "enabled": true,
 	    "event": "superchat",
-	    "userFilter": {"enabled": false},
-	    "match": {"minAmout": 10},
-	    "action": {"type": "add", "value": 1, "allowNegative": false}
+	    "futureRuleField": "ignored",
+	    "userFilter": {"enabled": false, "futureUserFilter": 123},
+	    "match": {"minAmount": 10, "futureMatchField": "ok"},
+	    "action": {"type": "add", "value": 1, "allowNegative": false, "futureActionField": true}
 	  }]
 	}`
 	if err := os.WriteFile(path, []byte(raw), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(path); err == nil {
-		t.Fatal("unknown nested rule field must be rejected")
+	doc, err := Load(path)
+	if err != nil {
+		t.Fatalf("future unknown rule fields must be tolerated, got %v", err)
+	}
+	if len(doc.Rules) != 1 || doc.Rules[0].ID != "future-rule" {
+		t.Fatalf("unexpected loaded rules: %+v", doc.Rules)
 	}
 }
 

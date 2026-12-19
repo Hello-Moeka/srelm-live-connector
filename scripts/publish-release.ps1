@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = "1.4.1",
+    [string]$Version = "1.4.2",
     [switch]$OnlyBase,
     [string]$OnlyPlugin = "",
     [string]$MinBaseVersion = "",
@@ -14,7 +14,7 @@
     [string]$PublicUrl = "https://update.srelm.cn",
     [ValidateSet("stable", "beta")][string]$Channel = "stable",
     [ValidateSet("", "stable", "beta")][string]$Status = "",
-    [string]$Server = "root@101.132.177.207",
+    [string]$Server = $env:SRELM_DEPLOY_SERVER,
     [string]$RemoteDataDir = "/www/wwwroot/update.srelm.cn/data",
     [string]$Owner = "www:www",
     [switch]$Force,
@@ -207,6 +207,9 @@ foreach ($ch in @("stable", "beta")) {
 }
 
 if (-not $SkipDeploy) {
+    if ([string]::IsNullOrWhiteSpace($Server)) {
+        throw "未指定部署服务器，请通过 -Server 参数或环境变量 SRELM_DEPLOY_SERVER 提供（如 user@host）。"
+    }
     Write-Host "3/3 正在原子部署到上海阿里云..." -ForegroundColor Cyan
     & $ReleaseTool deploy --data-dir $DataDir --server $Server --remote-data-dir $RemoteDataDir --owner $Owner
     if ($LASTEXITCODE -ne 0) {

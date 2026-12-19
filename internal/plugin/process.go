@@ -31,7 +31,7 @@ var (
 )
 
 // BaseVersion 是握手 hello 中声明的底座版本，可通过 -ldflags 注入。
-var BaseVersion = "1.4.1"
+var BaseVersion = "1.4.2"
 
 // 默认写入队列与健康检查参数。
 const (
@@ -190,6 +190,7 @@ type Running struct {
 	hbStop chan struct{}
 	hbDone chan struct{}
 	stderr *stderrRingBuffer
+	msgSeq atomic.Uint64
 }
 
 // stderrRingBuffer 线程安全地缓存插件 stderr 最近 maxBytes 字节输出，
@@ -406,9 +407,6 @@ func StartWithOptions(
 	if err := ValidatePermissionDeclarations(m); err != nil {
 		return nil, err
 	}
-	opts.RequireKeyboardMouse = opts.RequireKeyboardMouse || m.Permissions["keyboardMouse"]
-	opts.RequireOverlay = opts.RequireOverlay || m.Permissions["overlay"]
-	opts.RequireNetwork = opts.RequireNetwork || m.Permissions["network"]
 	if err := CheckPermissions(m, opts.RequireKeyboardMouse, opts.RequireOverlay, opts.RequireNetwork); err != nil {
 		return nil, err
 	}
@@ -821,16 +819,34 @@ func (r *Running) readProtocol(stdout io.Reader, ready chan<- error) {
 	}
 
 	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 64*1024), ipc.MaxLineBytes)
+	sc.Buffer(make([]byte, 64*1024), ipc.MaxLineBytes+2)
+	var badLineCount int
+	var lastBadLineLog time.Time
+	var oversizedErr error
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
 			continue
 		}
+		if len(line) > ipc.MaxLineBytes {
+			oversizedErr = fmt.Errorf("line too long: %d", len(line))
+			break
+		}
 		msg, err := ipc.DecodeLine(line)
 		if err != nil {
 			if !readySent {
 				sendReady(err)
+			} else {
+				badLineCount++
+				now := time.Now()
+				if r.OnLog != nil && (lastBadLineLog.IsZero() || now.Sub(lastBadLineLog) >= time.Second) {
+					msgText := fmt.Sprintf("插件输出了非法 IPC 行（已累计跳过 %d 行）：%v", badLineCount, err)
+					lastBadLineLog = now
+					r.OnLog(r.Manifest.Name, ipc.MustPayload(map[string]any{
+						"level": "warn",
+						"msg":   msgText,
+					}))
+				}
 			}
 			continue
 		}
@@ -853,6 +869,9 @@ func (r *Running) readProtocol(stdout io.Reader, ready chan<- error) {
 	}
 
 	scanErr := sc.Err()
+	if scanErr == nil && oversizedErr != nil {
+		scanErr = oversizedErr
+	}
 	if scanErr != nil {
 		scanErr = fmt.Errorf("插件输出读取失败：%w", scanErr)
 		r.markCrashed(scanErr)
@@ -880,7 +899,11 @@ func (r *Running) readProtocol(stdout io.Reader, ready chan<- error) {
 		if tail := r.stderr.TailString(); tail != "" {
 			if len(tail) > 512 {
 				tail = tail[len(tail)-512:]
+				for len(tail) > 0 && (tail[0]&0xc0) == 0x80 {
+					tail = tail[1:]
+				}
 			}
+			tail = strings.ToValidUTF8(tail, "")
 			waitErr = fmt.Errorf("%w（stderr: %s）", waitErr, tail)
 		}
 	}
@@ -899,7 +922,7 @@ func (r *Running) SendEvent(payload any) error {
 	}
 	return r.enqueueAndWait(ipc.Message{
 		Type:    "event",
-		ID:      fmt.Sprintf("ev-%d", time.Now().UnixNano()),
+		ID:      fmt.Sprintf("ev-%d-%d", time.Now().UnixNano(), r.msgSeq.Add(1)),
 		Payload: b,
 	}, "event")
 }
@@ -1040,7 +1063,7 @@ func (r *Running) SendCommandPayloadWithID(cmd, id string, payload map[string]an
 // sendPing 发送一次心跳 ping。走同一写入队列以避免与事件并发写，
 // 但失败计数归心跳循环，避免与写者重复计数。
 func (r *Running) sendPing() error {
-	id := fmt.Sprintf("ping-%d", time.Now().UnixNano())
+	id := fmt.Sprintf("ping-%d-%d", time.Now().UnixNano(), r.msgSeq.Add(1))
 	r.statsMu.Lock()
 	r.hbPending = true
 	r.hbPendingID = id

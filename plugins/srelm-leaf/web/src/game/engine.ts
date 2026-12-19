@@ -18,6 +18,7 @@ import {
   BOARD_LEAF_STRIDE,
   consumePendingBagRestore,
   consumePendingBoardRestore,
+  getDirtyEpoch,
   markSaveDirty,
   resetProgressState,
   resetTutorialDoneFlag,
@@ -199,6 +200,8 @@ export class LeafEngine implements TutorialHost {
   private pickupAccum = 0;
   private lastPointerX = 0;
   private lastPointerY = 0;
+  private tutorialSyntheticLeaves = 0;
+  private tutorialSyntheticByBag = new WeakMap<ThrownBag, number>();
 
   async mount(
     container: HTMLElement,
@@ -348,6 +351,7 @@ export class LeafEngine implements TutorialHost {
       leaf.destroy({ children: true });
     }
     this.leaves = [];
+    this.tutorialSpawned.clear();
     for (const bag of this.thrownBags) {
       app.stage.removeChild(bag);
       bag.destroy({ children: true });
@@ -384,8 +388,11 @@ export class LeafEngine implements TutorialHost {
       if (!missingDropTex) {
         this.restoreBoard(savedBoard);
       } else {
+        this.cachedBoardSnapshot = savedBoard;
+        this.boardSnapshotDirty = false;
+        const epochBeforeSync = getDirtyEpoch();
         void syncDropTextures().then(() => {
-          if (!this.app || this.remoteSyncGen !== gen) return;
+          if (!this.app || this.remoteSyncGen !== gen || getDirtyEpoch() !== epochBeforeSync) return;
           this.dropTexVersion = getCustomDropsVersion();
           this.restoreBoard(savedBoard);
           syncSavedFingerprint();
@@ -438,7 +445,7 @@ export class LeafEngine implements TutorialHost {
       this.app.stage.off('pointerupoutside', this.onPointerUp);
       this.app.canvas.removeEventListener('contextmenu', this.onContextMenu);
       this.app.canvas.removeEventListener('mousedown', this.onMouseDown);
-      this.app.destroy({ removeView: true }, { children: true, texture: true });
+      this.app.destroy({ removeView: true }, { children: true, texture: false });
       this.app = null;
       resetGlowTexture();
       resetEffectsTextures();
@@ -1051,7 +1058,10 @@ export class LeafEngine implements TutorialHost {
   }
 
   private collectLeaf(leaf: LeafSprite): void {
-    leafQueue.collectOne();
+    const isTutorialLeaf = this.tutorialSpawned.has(leaf);
+    if (!isTutorialLeaf) {
+      leafQueue.collectOne();
+    }
     if (this.tutorial?.running) {
       this.tutorialStats.picks += 1;
     }
@@ -1108,6 +1118,7 @@ export class LeafEngine implements TutorialHost {
       uiState.goldPulseSeq += 1;
       this.goldParticles?.burst(lx, ly, target.x, target.y, 8);
     }
+    scheduleSaveToStorage(500);
   }
 
   private aoeGoldify(cx: number, cy: number): void {
@@ -1120,7 +1131,9 @@ export class LeafEngine implements TutorialHost {
     for (let i = snapshot.length - 1; i >= 0; i--) {
       const leaf = snapshot[i];
       if (!leaf.isPickable()) continue;
-      collected++;
+      if (!this.tutorialSpawned.has(leaf)) {
+        collected++;
+      }
       const reward = calcCollectLeafReward('gold');
       if (reward.gold.gt(0)) addGold(reward.gold);
       this.intakeTracker.noteIntake(1);
@@ -1134,6 +1147,7 @@ export class LeafEngine implements TutorialHost {
     }
     if (collected > 0) {
       leafQueue.collectMany(collected);
+      scheduleSaveToStorage(500);
     }
   }
 
@@ -1200,17 +1214,21 @@ export class LeafEngine implements TutorialHost {
 
     const bagTarget = bag.getCollectTarget();
     const collectedMeta: Array<{ x: number; y: number; kind: LeafKind }> = [];
+    let realCollected = 0;
     for (let i = 0; i < targets.length; i++) {
       const leaf = targets[i];
       if (bag.isFull()) break;
       collectedMeta.push({ x: leaf.x, y: leaf.y, kind: leaf.kind });
+      if (!this.tutorialSpawned.has(leaf)) {
+        realCollected++;
+      }
       this.beginCollectingLeaf(leaf, bagTarget);
       const full = bag.collect();
       bag.pulseCollect(full);
     }
 
-    if (collectedMeta.length > 0) {
-      leafQueue.collectMany(collectedMeta.length);
+    if (realCollected > 0) {
+      leafQueue.collectMany(realCollected);
     }
 
     if (kind === 'charged') {
@@ -1269,6 +1287,11 @@ export class LeafEngine implements TutorialHost {
     thrown.zIndex = THROWN_Z;
     app.stage.addChild(thrown);
     this.thrownBags.push(thrown);
+    if (this.tutorialSyntheticLeaves > 0) {
+      const synthetic = Math.min(leafCount, this.tutorialSyntheticLeaves);
+      this.tutorialSyntheticLeaves -= synthetic;
+      this.tutorialSyntheticByBag.set(thrown, synthetic);
+    }
 
     const reward = calcThrowBagReward();
     if (reward.gold.gt(0)) addGold(reward.gold);
@@ -1482,10 +1505,14 @@ export class LeafEngine implements TutorialHost {
     if (this.tutorial?.running) {
       this.tutorialStats.solved += 1;
     }
-    const reward =
-      mode === 'auto' ? calcAutoBagReward(bag.leafCount) : calcManualBagReward(bag.leafCount);
-    addGold(reward.gold);
-    addPpProgress(reward.pp);
+    const synthetic = this.tutorialSyntheticByBag.get(bag) ?? 0;
+    const billableLeaves = Math.max(0, bag.leafCount - synthetic);
+    if (billableLeaves > 0) {
+      const reward =
+        mode === 'auto' ? calcAutoBagReward(billableLeaves) : calcManualBagReward(billableLeaves);
+      addGold(reward.gold);
+      addPpProgress(reward.pp);
+    }
     uiState.goldPulseSeq += 1;
     this.uiSfx?.play('sell');
 
@@ -1563,22 +1590,26 @@ export class LeafEngine implements TutorialHost {
       this.tutorialSpawned.add(leaf);
       spawned++;
     }
-    if (spawned > 0) leafQueue.confirmOnScreen(spawned);
+    void spawned;
   }
 
   tutorialClearLeaves(): void {
-    let removed = 0;
     for (const leaf of this.tutorialSpawned) {
       if (!this.leafIndex.has(leaf)) continue;
       this.removeLeaf(leaf);
-      removed++;
     }
     this.tutorialSpawned.clear();
-    leafQueue.releaseOnScreen(removed);
   }
 
   tutorialFillBag(): void {
-    this.leafBag?.fillToFull();
+    const bag = this.leafBag;
+    if (!bag) return;
+    const before = bag.getCount();
+    bag.fillToFull();
+    const isReplay = progressState.shiftCount > 0 || (progressState.levels.agility ?? 0) > 0;
+    if (isReplay) {
+      this.tutorialSyntheticLeaves += Math.max(0, bag.getCount() - before);
+    }
   }
 
   tutorialPickedCount(): number {
@@ -1664,6 +1695,7 @@ export class LeafEngine implements TutorialHost {
   }
 
   clearAllLeaves(): void {
+    this.remoteSyncGen++;
     const app = this.app;
     this.layers?.clearEffects();
     for (const leaf of this.leaves) {
@@ -1671,6 +1703,7 @@ export class LeafEngine implements TutorialHost {
       leaf.destroy({ children: true });
     }
     this.leaves = [];
+    this.tutorialSpawned.clear();
     for (const bag of this.thrownBags) {
       if (app) app.stage.removeChild(bag);
       bag.destroy({ children: true });
@@ -1685,6 +1718,7 @@ export class LeafEngine implements TutorialHost {
     this.openColumnCount = 0;
     this.columnRows.clear();
     this.leafBag?.resetCount();
+    this.tutorialSyntheticLeaves = 0;
     this.intakeTracker.reset();
     leafQueue.resetAll();
     this.pointerDown = false;

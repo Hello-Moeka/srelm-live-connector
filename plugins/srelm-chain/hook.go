@@ -113,26 +113,38 @@ const (
 )
 
 var (
-	hookActionCh     = make(chan uint8, 64)
-	hookWorkerOnce   sync.Once
-	hookThreadMu     sync.Mutex
-	hookThreadID     uint32
-	keyboardHookH    uintptr
-	mouseHookH       uintptr
-	hookDone         chan struct{}
+	hookEmergencyCh = make(chan struct{}, 1)
+	hookUnlockCh    = make(chan struct{}, 64)
+	hookWorkerOnce  sync.Once
+	hookThreadMu    sync.Mutex
+	hookThreadID    uint32
+	keyboardHookH   uintptr
+	mouseHookH      uintptr
+	hookDone        chan struct{}
 )
+
+func runHookEmergency() {
+	defer hookEmergencyPending.Store(false)
+	if hookPanic != nil {
+		hookPanic()
+	}
+}
 
 func startHookWorker() {
 	hookWorkerOnce.Do(func() {
 		go func() {
-			for action := range hookActionCh {
-				switch action {
-				case hookActionEmergency:
-					if hookPanic != nil {
-						hookPanic()
-					}
-					hookEmergencyPending.Store(false)
-				case hookActionUnlock:
+			for {
+				// Priority drain: emergency always preempts queued unlock decrements.
+				select {
+				case <-hookEmergencyCh:
+					runHookEmergency()
+					continue
+				default:
+				}
+				select {
+				case <-hookEmergencyCh:
+					runHookEmergency()
+				case <-hookUnlockCh:
 					if hookUnlock != nil {
 						hookUnlock()
 					}
@@ -143,9 +155,18 @@ func startHookWorker() {
 }
 
 func dispatchHookAction(action uint8) {
-	select {
-	case hookActionCh <- action:
-	default:
+	switch action {
+	case hookActionEmergency:
+		// Buffered size-1 edge trigger coalesces repeats and can never be starved by unlocks.
+		select {
+		case hookEmergencyCh <- struct{}{}:
+		default:
+		}
+	case hookActionUnlock:
+		select {
+		case hookUnlockCh <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -438,9 +459,11 @@ func hookThread() {
 	case keyboardHook == 0:
 		setInputDiag("把你电脑锁起来键盘钩子安装失败：" + keyboardErr.Error())
 		signalHookReady(fmt.Errorf("keyboard hook: %w", keyboardErr))
+		return
 	default:
 		setInputDiag("把你电脑锁起来鼠标钩子安装失败：" + mouseErr.Error())
 		signalHookReady(fmt.Errorf("mouse hook: %w", mouseErr))
+		return
 	}
 	var msg [48]byte
 	for {

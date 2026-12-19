@@ -34,7 +34,6 @@ func Load(path string) (eventrules.Document, error) {
 	}
 	var doc eventrules.Document
 	decoder := json.NewDecoder(bytes.NewReader(b))
-	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&doc); err != nil {
 		return eventrules.Document{}, err
 	}

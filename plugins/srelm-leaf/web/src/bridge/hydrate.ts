@@ -4,6 +4,7 @@ import {
   flushStateSync,
   getClientId,
   getServerSaveRevision,
+  isRecentlyInteractive,
   listBackendDrops,
   scheduleStateSync,
   setBackendPersistenceEnabled,
@@ -22,11 +23,15 @@ import { loadLocalDropImages, syncDropTextures } from '../game/dropDb';
 import {
   applySavePayload,
   buildSavePayload,
+  consumePendingBagRestore,
+  consumePendingBoardRestore,
   hasLocalSave,
+  isSaveDirty,
   notifyLiveSaveSync,
   parseSavePayload,
   readLocalSavePayload,
   resetProgressState,
+  resetTutorialDoneFlag,
   SAVE_STORAGE_KEY,
   saveToStorage,
   syncSavedFingerprint,
@@ -47,20 +52,38 @@ export function applyRemoteSyncState(remote: BackendStateResponse): void {
   }
   const prevSaveRev = getServerSaveRevision();
   const remoteSaveRev = typeof remote.saveRevision === 'number' ? remote.saveRevision : null;
+  const localId = getClientId();
   if (typeof remote.revision === 'number') {
     setServerRevision(remote.revision);
   }
-  if (remoteSaveRev !== null) {
-    setServerSaveRevision(remoteSaveRev);
-  }
-  if (remote.clientId && remote.clientId === getClientId()) {
+  if (remote.clientId && remote.clientId === localId) {
+    if (remoteSaveRev !== null) {
+      setServerSaveRevision(remoteSaveRev);
+    }
     return;
   }
 
+  // Protect active interactive local gameplay from passive remote autosave rollback.
+  // Explicit clears (remote.save === null) still propagate.
+  const isRemoteActiveLeader =
+    Boolean(remote.leaderClientId) &&
+    remote.leaderClientId !== localId &&
+    (!remote.clientId || remote.clientId === remote.leaderClientId);
+  const blockPassiveOverwrite =
+    remote.save !== null &&
+    isRecentlyInteractive() &&
+    isSaveDirty() &&
+    !isRemoteActiveLeader;
+
+  if (!blockPassiveOverwrite && remoteSaveRev !== null) {
+    setServerSaveRevision(remoteSaveRev);
+  }
+
   const shouldApplySave =
-    remoteSaveRev === null ||
-    remoteSaveRev > prevSaveRev ||
-    (remote.save === null && remoteSaveRev !== prevSaveRev);
+    !blockPassiveOverwrite &&
+    (remoteSaveRev === null ||
+      remoteSaveRev > prevSaveRev ||
+      (remote.save === null && remoteSaveRev !== prevSaveRev));
 
   setHydrating(true);
   let shouldNotifyEngine = false;
@@ -156,6 +179,19 @@ export async function hydrateFromBackend(timeoutMs = 1500): Promise<void> {
           applySavePayload(remoteSave);
           saveToStorage();
         }
+      }
+    } else if ((remote.saveRevision ?? 0) > 0) {
+      // Server explicitly cleared the save (saveRevision > 0 && save missing); drop stale local and in-memory copy
+      resetProgressState();
+      leafQueue.resetAll();
+      resetTutorialDoneFlag();
+      consumePendingBoardRestore();
+      consumePendingBagRestore();
+      syncSavedFingerprint();
+      try {
+        window.localStorage.removeItem(SAVE_STORAGE_KEY);
+      } catch {
+        // ignore storage error
       }
     } else if (hasLocalSave()) {
       migratePatch.save = buildSavePayload();

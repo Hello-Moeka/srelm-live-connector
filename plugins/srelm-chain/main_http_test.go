@@ -54,8 +54,26 @@ func TestOverlaySetsLongLivedCookieAndAcceptsHeaderOrCookie(t *testing.T) {
 		t.Fatalf("overlay status = %d, want 200", recOverlay.Code)
 	}
 	cookies := recOverlay.Result().Cookies()
-	if len(cookies) == 0 || cookies[0].Name != chainTokenCookieName || cookies[0].MaxAge != chainTokenCookieMaxAge {
-		t.Fatalf("expected 30d %s cookie, got %+v", chainTokenCookieName, cookies)
+	wantCookieName := chainSessionCookieName(configSnapshot().OverlayPort)
+	if len(cookies) == 0 || cookies[0].Name != wantCookieName || cookies[0].MaxAge != chainTokenCookieMaxAge {
+		t.Fatalf("expected 30d %s cookie, got %+v", wantCookieName, cookies)
+	}
+	if cookies[0].Value == "test-token-cookie-123456" {
+		t.Fatal("session cookie must not expose raw overlayToken")
+	}
+
+	// /assets/ rejects unauthenticated requests and accepts cookie
+	recAssetUnauth := httptest.NewRecorder()
+	overlayAssetHandler(recAssetUnauth, httptest.NewRequest(http.MethodGet, "/assets/chain-generated-seamless-strip-v2.png", nil))
+	if recAssetUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated /assets/ status = %d, want 401", recAssetUnauth.Code)
+	}
+	reqAsset := httptest.NewRequest(http.MethodGet, "/assets/chain-generated-seamless-strip-v2.png", nil)
+	reqAsset.AddCookie(cookies[0])
+	recAsset := httptest.NewRecorder()
+	overlayAssetHandler(recAsset, reqAsset)
+	if recAsset.Code != http.StatusOK {
+		t.Fatalf("authenticated /assets/ status = %d, want 200", recAsset.Code)
 	}
 
 	// /state works with session cookie alone

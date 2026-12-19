@@ -48,6 +48,18 @@ func DefaultPrefs() Prefs {
 	}
 }
 
+// Clone 返回 Prefs 的深拷贝（隔离 ChannelStates map 引用），用于跨锁落盘与快照返回。
+func (p Prefs) Clone() Prefs {
+	out := p
+	if p.ChannelStates != nil {
+		out.ChannelStates = make(map[string]ChannelSyncState, len(p.ChannelStates))
+		for k, v := range p.ChannelStates {
+			out.ChannelStates[k] = v
+		}
+	}
+	return out
+}
+
 // EffectiveChannel 返回经过白名单归一化的更新通道（默认为 stable）。
 func (p Prefs) EffectiveChannel() string {
 	ch, err := NormalizeChannel(p.Channel)

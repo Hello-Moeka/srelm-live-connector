@@ -432,19 +432,26 @@ func validateOptionalHTTPURL(fieldName, raw string) error {
 	return nil
 }
 
-// CheckAntiRollback 校验新清单的 generatedAt 不早于本地已信任的最近清单时间，防止旧签名清单重放降级。
+// minTrustedManifestTime 是签名清单允许的最低历史时间戳基线，
+// 防止全新安装首次拉取时遭受极早期历史清单重放冻结攻击。
+const minTrustedManifestTime = "2026-01-01T00:00:00Z"
+
+// CheckAntiRollback 校验新清单的 generatedAt 不早于本地已信任的最近清单时间及最低基线时间，防止旧签名清单重放降级。
 func CheckAntiRollback(generatedAt, lastGeneratedAt string) error {
+	nextTime, err := time.Parse(time.RFC3339, strings.TrimSpace(generatedAt))
+	if err != nil {
+		return fmt.Errorf("新清单 generatedAt 无效: %w", err)
+	}
+	if baseline, bErr := time.Parse(time.RFC3339, minTrustedManifestTime); bErr == nil && nextTime.Before(baseline) {
+		return fmt.Errorf("检测到清单时间戳过旧（新清单 %s 早于可信基线 %s），已拒绝", generatedAt, minTrustedManifestTime)
+	}
 	lastTrim := strings.TrimSpace(lastGeneratedAt)
 	if lastTrim == "" {
 		return nil
 	}
 	prevTime, err := time.Parse(time.RFC3339, lastTrim)
 	if err != nil {
-		return nil
-	}
-	nextTime, err := time.Parse(time.RFC3339, strings.TrimSpace(generatedAt))
-	if err != nil {
-		return fmt.Errorf("新清单 generatedAt 无效: %w", err)
+		return fmt.Errorf("本地已信任清单时间戳损坏 (%q)，已拒绝回退校验放行: %w", lastGeneratedAt, err)
 	}
 	if nextTime.Before(prevTime) {
 		return fmt.Errorf("检测到清单时间戳回退（新清单 %s 早于本地已信任清单 %s），已拒绝", generatedAt, lastGeneratedAt)

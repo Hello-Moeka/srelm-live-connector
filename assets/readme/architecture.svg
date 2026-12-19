@@ -30,7 +30,7 @@
 
   <!-- Container 2: x=202, y=58, w=180, h=256 (right=382, bottom=314) -->
   <rect x="202" y="58" width="180" height="256" rx="10" stroke="#94a3b8" stroke-dasharray="6,4" fill="#f8fafc"/>
-  <text x="212" y="72" font-size="11" fill="#64748b">Srelm 桌面底座 (v1.3.1)</text>
+  <text x="212" y="72" font-size="11" fill="#64748b">Srelm 桌面底座 (v1.4.2)</text>
 
   <!-- Container 3: x=410, y=58, w=164, h=256 (right=574, bottom=314) -->
   <rect x="410" y="58" width="164" height="256" rx="10" stroke="#94a3b8" stroke-dasharray="6,4" fill="#f8fafc"/>

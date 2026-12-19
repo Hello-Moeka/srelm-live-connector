@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -128,9 +129,19 @@ func (s *SessionStore) Save(session StoredSession) error {
 		_ = os.Remove(tempPath)
 		return fmt.Errorf("restrict session ACL: %w", err)
 	}
-	if err := os.Rename(tempPath, s.Path); err != nil {
+	var renameErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		renameErr = os.Rename(tempPath, s.Path)
+		if renameErr == nil {
+			break
+		}
+		if attempt < 4 {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	if renameErr != nil {
 		_ = os.Remove(tempPath)
-		return fmt.Errorf("write session: %w", err)
+		return fmt.Errorf("write session: %w", renameErr)
 	}
 	return nil
 }
@@ -139,6 +150,9 @@ func (s *SessionStore) Load() (StoredSession, error) {
 	var session StoredSession
 	if s == nil || s.Path == "" {
 		return session, fmt.Errorf("session path is empty")
+	}
+	if isReparse, rerr := fsutil.IsReparseOrSymlink(s.Path); rerr == nil && isReparse {
+		return session, fmt.Errorf("session path is a symlink or reparse point")
 	}
 	payload, err := fsutil.ReadFileLimited(s.Path, maxSessionFile)
 	if err != nil {

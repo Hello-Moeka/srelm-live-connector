@@ -2,13 +2,13 @@
 ; 默认打包底座 + 全部 2 个内置插件，并在覆盖升级时严格保留用户登录态、配置与插件数据。
 
 #ifndef AppVersion
-  #define AppVersion "1.3.1"
+  #define AppVersion "1.4.2"
 #endif
 #ifndef ChainPluginVersion
-  #define ChainPluginVersion "1.1.7"
+  #define ChainPluginVersion "1.1.16"
 #endif
 #ifndef LeafPluginVersion
-  #define LeafPluginVersion "1.0.1"
+  #define LeafPluginVersion "1.0.10"
 #endif
 #ifndef StageDir
   #define StageDir "..\..\dist\.installer-staging"
@@ -98,60 +98,84 @@ Name: "{autodesktop}\Srelm B站玩法连接器"; Filename: "{app}\SrelmB站玩�
 [Run]
 Filename: "{app}\SrelmB站玩法连接器.exe"; Description: "{cm:LaunchProgram,Srelm B站玩法连接器}"; Flags: nowait postinstall skipifsilent
 
+[UninstallDelete]
+; 仅清理在线自更新产生的旧主程序备份与临时残留，绝不触碰 config.json、session.dat、plugin-data 与 logs。
+Type: files; Name: "{app}\SrelmB站玩法连接器.exe.old"
+Type: files; Name: "{app}\.update-resume.json"
+Type: files; Name: "{app}\.update-write-test-*"
+Type: filesandordirs; Name: "{app}\.update-cache"
+Type: filesandordirs; Name: "{app}\.base-update-staging-*"
+Type: filesandordirs; Name: "{app}\.base-rollback-*"
+
 [Code]
-function IsImageRunning(const ImageName: string): Boolean;
-var
-  ResultCode: Integer;
+function EscapePsSingleQuote(const S: string): string;
 begin
-  Result := False;
-  if Exec(
-    ExpandConstant('{cmd}'),
-    '/C tasklist /FO CSV /NH /FI "IMAGENAME eq ' + ImageName + '" 2>NUL | find /I "' + ImageName + '" >NUL',
-    '',
-    SW_HIDE,
-    ewWaitUntilTerminated,
-    ResultCode
-  ) then
-  begin
-    Result := (ResultCode = 0);
-  end;
+  Result := S;
+  StringChangeEx(Result, '''', '''''', True);
+end;
+
+function AppDirPrefix(): string;
+begin
+  Result := AddBackslash(ExpandConstant('{app}'));
 end;
 
 function AnyTargetProcessRunning(): Boolean;
-begin
-  Result :=
-    IsImageRunning('SrelmB站玩法连接器.exe') or
-    IsImageRunning('Srelm锁链整蛊.exe') or
-    IsImageRunning('捡叶子模拟器.exe');
-end;
-
-procedure KillTargetProcess(const ImageName: string);
 var
   ResultCode: Integer;
-begin
-  Exec(
-    ExpandConstant('{cmd}'),
-    '/C taskkill /F /T /IM "' + ImageName + '" >NUL 2>&1',
-    '',
-    SW_HIDE,
-    ewWaitUntilTerminated,
-    ResultCode
-  );
-end;
-
-function ParseVersionTuple(const Ver: string; var Major, Minor, Patch: Integer): Boolean;
-var
-  Clean, Part: string;
-  Dot1, Dot2, DashPos: Integer;
+  Prefix, Cmd: string;
 begin
   Result := False;
-  Major := 0; Minor := 0; Patch := 0;
+  Prefix := EscapePsSingleQuote(AppDirPrefix());
+  Cmd :=
+    '-NoProfile -NonInteractive -WindowStyle Hidden -Command ' +
+    '"$p = ''' + Prefix + '''; ' +
+    '$self = $PID; ' +
+    '$parent = (Get-CimInstance Win32_Process -Filter (''ProcessId='' + $self) -ErrorAction SilentlyContinue).ParentProcessId; ' +
+    '$hit = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ' +
+    '$_.ProcessId -ne $self -and $_.ProcessId -ne $parent -and $_.ExecutablePath -and ' +
+    '$_.ExecutablePath.StartsWith($p, [System.StringComparison]::OrdinalIgnoreCase) }; ' +
+    'if ($hit) { exit 0 } else { exit 1 }"';
+  if Exec('powershell.exe', Cmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Result := (ResultCode = 0);
+end;
+
+procedure KillAllTargetProcesses();
+var
+  ResultCode: Integer;
+  Prefix, Cmd: string;
+begin
+  Prefix := EscapePsSingleQuote(AppDirPrefix());
+  Cmd :=
+    '-NoProfile -NonInteractive -WindowStyle Hidden -Command ' +
+    '"$p = ''' + Prefix + '''; ' +
+    '$self = $PID; ' +
+    '$parent = (Get-CimInstance Win32_Process -Filter (''ProcessId='' + $self) -ErrorAction SilentlyContinue).ParentProcessId; ' +
+    'Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ' +
+    '$_.ProcessId -ne $self -and $_.ProcessId -ne $parent -and $_.ExecutablePath -and ' +
+    '$_.ExecutablePath.StartsWith($p, [System.StringComparison]::OrdinalIgnoreCase) } | ' +
+    'ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"';
+  Exec('powershell.exe', Cmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+function ParseVersionTuple(const Ver: string; var Major, Minor, Patch: Integer; var IsPreRelease: Boolean): Boolean;
+var
+  Clean, Part: string;
+  Dot1, Dot2, DashPos, PlusPos: Integer;
+begin
+  Result := False;
+  Major := 0; Minor := 0; Patch := 0; IsPreRelease := False;
   Clean := Trim(Ver);
   if (Length(Clean) > 0) and ((Clean[1] = 'v') or (Clean[1] = 'V')) then
     Delete(Clean, 1, 1);
+  PlusPos := Pos('+', Clean);
+  if PlusPos > 0 then
+    Clean := Copy(Clean, 1, PlusPos - 1);
   DashPos := Pos('-', Clean);
   if DashPos > 0 then
+  begin
+    IsPreRelease := True;
     Clean := Copy(Clean, 1, DashPos - 1);
+  end;
   Dot1 := Pos('.', Clean);
   if Dot1 = 0 then Exit;
   Part := Copy(Clean, 1, Dot1 - 1);
@@ -174,35 +198,119 @@ end;
 function CompareVersionTuples(const A, B: string): Integer;
 var
   AMaj, AMin, APatch, BMaj, BMin, BPatch: Integer;
+  APre, BPre: Boolean;
 begin
   Result := 0;
-  if (not ParseVersionTuple(A, AMaj, AMin, APatch)) or
-     (not ParseVersionTuple(B, BMaj, BMin, BPatch)) then
+  if (not ParseVersionTuple(A, AMaj, AMin, APatch, APre)) or
+     (not ParseVersionTuple(B, BMaj, BMin, BPatch, BPre)) then
     Exit;
   if AMaj <> BMaj then begin if AMaj > BMaj then Result := 1 else Result := -1; Exit; end;
   if AMin <> BMin then begin if AMin > BMin then Result := 1 else Result := -1; Exit; end;
   if APatch <> BPatch then begin if APatch > BPatch then Result := 1 else Result := -1; Exit; end;
+  if APre <> BPre then begin if APre then Result := -1 else Result := 1; Exit; end;
 end;
 
 function ExtractJsonStringField(const Content, Key: string): string;
 var
-  Pattern, Rest: string;
-  P, Q1, Q2: Integer;
+  I, Len, Depth: Integer;
+  InStr, Escaped, ExpectKey: Boolean;
+  CurKey, Val: string;
 begin
   Result := '';
-  Pattern := '"' + Key + '"';
-  P := Pos(Pattern, Content);
-  if P = 0 then Exit;
-  Rest := Copy(Content, P + Length(Pattern), Length(Content));
-  P := Pos(':', Rest);
-  if P = 0 then Exit;
-  Rest := Copy(Rest, P + 1, Length(Rest));
-  Q1 := Pos('"', Rest);
-  if Q1 = 0 then Exit;
-  Rest := Copy(Rest, Q1 + 1, Length(Rest));
-  Q2 := Pos('"', Rest);
-  if Q2 = 0 then Exit;
-  Result := Copy(Rest, 1, Q2 - 1);
+  Len := Length(Content);
+  Depth := 0;
+  InStr := False;
+  Escaped := False;
+  ExpectKey := False;
+  I := 1;
+  while I <= Len do
+  begin
+    if InStr then
+    begin
+      if Escaped then
+        Escaped := False
+      else if Content[I] = '\' then
+        Escaped := True
+      else if Content[I] = '"' then
+        InStr := False;
+      Inc(I);
+      Continue;
+    end;
+    if Content[I] = '{' then
+    begin
+      Inc(Depth);
+      if Depth = 1 then ExpectKey := True;
+      Inc(I);
+    end
+    else if Content[I] = '}' then
+    begin
+      if Depth > 0 then Dec(Depth);
+      ExpectKey := False;
+      Inc(I);
+    end
+    else if Content[I] = '[' then
+    begin
+      Inc(Depth);
+      ExpectKey := False;
+      Inc(I);
+    end
+    else if Content[I] = ']' then
+    begin
+      if Depth > 0 then Dec(Depth);
+      Inc(I);
+    end
+    else if (Depth = 1) and (Content[I] = ',') then
+    begin
+      ExpectKey := True;
+      Inc(I);
+    end
+    else if (Depth = 1) and ExpectKey and (Content[I] = '"') then
+    begin
+      ExpectKey := False;
+      CurKey := '';
+      Inc(I);
+      Escaped := False;
+      while I <= Len do
+      begin
+        if Escaped then begin CurKey := CurKey + Content[I]; Escaped := False; end
+        else if Content[I] = '\' then Escaped := True
+        else if Content[I] = '"' then begin Inc(I); Break; end
+        else CurKey := CurKey + Content[I];
+        Inc(I);
+      end;
+      while (I <= Len) and ((Content[I] = ' ') or (Content[I] = #9) or (Content[I] = #13) or (Content[I] = #10)) do
+        Inc(I);
+      if (I <= Len) and (Content[I] = ':') then
+      begin
+        Inc(I);
+        while (I <= Len) and ((Content[I] = ' ') or (Content[I] = #9) or (Content[I] = #13) or (Content[I] = #10)) do
+          Inc(I);
+        if (CurKey = Key) and (I <= Len) and (Content[I] = '"') then
+        begin
+          Val := '';
+          Inc(I);
+          Escaped := False;
+          while I <= Len do
+          begin
+            if Escaped then begin Val := Val + Content[I]; Escaped := False; end
+            else if Content[I] = '\' then Escaped := True
+            else if Content[I] = '"' then begin Result := Val; Exit; end
+            else Val := Val + Content[I];
+            Inc(I);
+          end;
+          Exit;
+        end;
+      end;
+    end
+    else if Content[I] = '"' then
+    begin
+      InStr := True;
+      Escaped := False;
+      Inc(I);
+    end
+    else
+      Inc(I);
+  end;
 end;
 
 function ShouldInstallPlugin(const PluginDirName, BundledVersion: string): Boolean;
@@ -217,13 +325,6 @@ begin
   InstalledVer := ExtractJsonStringField(string(RawAnsi), 'version');
   if (InstalledVer <> '') and (CompareVersionTuples(InstalledVer, BundledVersion) > 0) then
     Result := False;
-end;
-
-procedure KillAllTargetProcesses();
-begin
-  KillTargetProcess('SrelmB站玩法连接器.exe');
-  KillTargetProcess('Srelm锁链整蛊.exe');
-  KillTargetProcess('捡叶子模拟器.exe');
 end;
 
 function InitializeUninstall(): Boolean;

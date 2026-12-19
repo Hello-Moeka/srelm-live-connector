@@ -21,11 +21,11 @@
 
 | 组件 | 标识 / 目录 | 当前版本 | 核心协议与运行环境 |
 | --- | --- | --- | --- |
-| 桌面底座 | `SrelmB站玩法连接器`（`cmd/gui-wails/`） | `1.4.1` | Windows 10/11 x64，Go `1.26.5`，Wails `v2.10.1` + WebView2 |
-| CLI 底座 | `cmd/base/` | `1.4.1` | 本地协议演练（`-sim`）与离线导入（`import`） |
+| 桌面底座 | `SrelmB站玩法连接器`（`cmd/gui-wails/`） | `1.4.2` | Windows 10/11 x64，Go `1.26.5`，Wails `v2.10.1` + WebView2 |
+| CLI 底座 | `cmd/base/` | `1.4.2` | 本地协议演练（`-sim`）与离线导入（`import`） |
 | 传输与契约 | `contracts/` | `protocol=1` / `pluginApiVersion=1` / `eventSchemaVersion=1` | `eventRules.schemaVersion=1`，`onboarding.version=1` |
-| 官方插件 1 | `把你电脑锁起来`（`plugins/srelm-chain/`） | `1.1.15` | 独立 `go.mod`，键鼠钩子 + 原生覆盖层 + OBS 浏览器源 |
-| 官方插件 2 | `我爱捡叶子`（`plugins/srelm-leaf/`） | `1.0.9` | Go 后端 + Vue/PixiJS 前端 + SSE 补发 + 合批渲染 + 端口顺延持久化 |
+| 官方插件 1 | `把你电脑锁起来`（`plugins/srelm-chain/`） | `1.1.16` | 独立 `go.mod`，键鼠钩子 + 原生覆盖层 + OBS 浏览器源 |
+| 官方插件 2 | `我爱捡叶子`（`plugins/srelm-leaf/`） | `1.0.10` | Go 后端 + Vue/PixiJS 前端 + SSE 补发 + 合批渲染 + 端口顺延持久化 |
 
 ---
 
@@ -34,7 +34,7 @@
 ```text
 cmd/gui-wails/          Wails 桌面应用与 React 前端（底座唯一 GUI，旧 cmd/gui 已移除）
 cmd/base/               CLI 调试与离线导入工具（-sim / import）
-internal/               底座核心模块（appdirs/config/eventrules/events/fsutil/ipc/live/plugin/rules/sim/updater）
+internal/               底座核心模块（appdirs/config/eventrules/events/fsutil/ipc/live/plugin/sim/updater）
 contracts/              Layer 1 机器可读契约（protocol.md 与 *.schema.json，最高优先级）
 docs/                   Layer 2~3 底座架构、事件映射、规则、插件开发与 Agent 手册
 plugins/                Layer 4 各官方独立插件（含独立 go.mod/构建脚本/README.md）及联调示例 _echo-go
@@ -89,6 +89,6 @@ go test -race -count=1 ./internal/... ./cmd/base ./cmd/gui-wails
 # 3. 使用 CLI 底座进行插件模拟事件联调（会创建并注入 SRELM_PLUGIN_DATA_DIR）
 go run .\cmd\base -dir <临时测试根目录> -sim
 
-# 4. 全量构建并打包发布产物与安装程序（当前底座版本 1.4.1）
-powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1 -Version 1.4.1 -Package
+# 4. 全量构建并打包发布产物与安装程序（当前底座版本 1.4.2）
+powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1 -Version 1.4.2 -Package
 ```

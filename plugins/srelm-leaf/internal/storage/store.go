@@ -29,6 +29,7 @@ const (
 	MaxDropsCount    = 64
 	MaxDropDimension = 4096
 	MaxDropPixels    = 16 << 20
+	LeaderLeaseTTL   = 30 * time.Second
 )
 
 var (
@@ -57,13 +58,14 @@ func (e *RevisionConflictError) Unwrap() error {
 }
 
 type StateDoc struct {
-	Revision     int64           `json:"revision,omitempty"`
-	SaveRevision int64           `json:"saveRevision,omitempty"`
-	LastClientID string          `json:"clientId,omitempty"`
-	Save         json.RawMessage `json:"save,omitempty"`
-	Settings     json.RawMessage `json:"settings,omitempty"`
-	CustomDrops  json.RawMessage `json:"customDrops,omitempty"`
-	UpdatedAt    string          `json:"updatedAt,omitempty"`
+	Revision       int64           `json:"revision,omitempty"`
+	SaveRevision   int64           `json:"saveRevision,omitempty"`
+	LastClientID   string          `json:"clientId,omitempty"`
+	LeaderClientID string          `json:"leaderClientId,omitempty"`
+	Save           json.RawMessage `json:"save,omitempty"`
+	Settings       json.RawMessage `json:"settings,omitempty"`
+	CustomDrops    json.RawMessage `json:"customDrops,omitempty"`
+	UpdatedAt      string          `json:"updatedAt,omitempty"`
 }
 
 func (d StateDoc) HasAny() bool {
@@ -92,6 +94,7 @@ func (f *RawPatchField) UnmarshalJSON(data []byte) error {
 type StatePatch struct {
 	BaseRevision *int64        `json:"baseRevision,omitempty"`
 	ClientID     string        `json:"clientId,omitempty"`
+	Interactive  bool          `json:"interactive,omitempty"`
 	Save         RawPatchField `json:"save"`
 	Settings     RawPatchField `json:"settings"`
 	CustomDrops  RawPatchField `json:"customDrops"`
@@ -105,14 +108,17 @@ type DropMeta struct {
 }
 
 type Store struct {
-	mu             sync.Mutex
-	dir            string
-	dropsDir       string
-	cachedValid    bool
-	cachedModTime  time.Time
-	cachedSize     int64
-	cachedDoc      StateDoc
-	cachedHasState bool
+	mu               sync.Mutex
+	dir              string
+	dropsDir         string
+	cachedValid      bool
+	cachedModTime    time.Time
+	cachedSize       int64
+	cachedDoc        StateDoc
+	cachedHasState   bool
+	leaderClientID   string
+	leaderLeaseUntil time.Time
+	nowFn            func() time.Time
 }
 
 // New initializes a persistent store under dir.
@@ -206,8 +212,27 @@ func (s *Store) PatchState(patch StatePatch) (StateDoc, error) {
 		current = StateDoc{}
 	}
 
+	now := s.now()
 	if patch.BaseRevision != nil && *patch.BaseRevision != current.Revision {
+		current.LeaderClientID = s.activeLeaderLocked(now)
 		return StateDoc{}, &RevisionConflictError{Current: current}
+	}
+
+	// Single-writer interactive leader lease: prevent an idle OBS browser source
+	// from silently overwriting an actively played browser tab's progress.
+	activeLeader := s.activeLeaderLocked(now)
+	clientID := strings.TrimSpace(patch.ClientID)
+	if patch.Save.Set && !patch.Interactive && activeLeader != "" && activeLeader != clientID {
+		current.LeaderClientID = activeLeader
+		return StateDoc{}, &RevisionConflictError{Current: current}
+	}
+	if patch.Interactive && clientID != "" {
+		s.leaderClientID = clientID
+		s.leaderLeaseUntil = now.Add(LeaderLeaseTTL)
+		activeLeader = clientID
+	} else if activeLeader == "" && patch.Save.Set && clientID != "" {
+		// When no interactive leader exists (e.g., OBS-only session), allow passive saves.
+		activeLeader = ""
 	}
 
 	if patch.Save.Set {
@@ -233,7 +258,8 @@ func (s *Store) PatchState(patch StatePatch) (StateDoc, error) {
 		current.SaveRevision = current.Revision
 	}
 	current.LastClientID = patch.ClientID
-	current.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	current.LeaderClientID = activeLeader
+	current.UpdatedAt = now.UTC().Format(time.RFC3339)
 
 	encoded, err := json.Marshal(current)
 	if err != nil {
@@ -265,17 +291,38 @@ func ValidateDropID(id string) error {
 	return nil
 }
 
+func (s *Store) now() time.Time {
+	if s.nowFn != nil {
+		return s.nowFn()
+	}
+	return time.Now()
+}
+
+func (s *Store) activeLeaderLocked(now time.Time) string {
+	if s.leaderClientID != "" && now.Before(s.leaderLeaseUntil) {
+		return s.leaderClientID
+	}
+	s.leaderClientID = ""
+	s.leaderLeaseUntil = time.Time{}
+	return ""
+}
+
+func (s *Store) ActiveLeader() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.activeLeaderLocked(s.now())
+}
+
 func detectImageContentType(declared string, data []byte) (string, bool) {
 	if len(data) == 0 {
 		return "", false
 	}
+	_ = declared
 	sniffed := strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(data), ";")[0]))
-	if strings.HasPrefix(sniffed, "image/") && sniffed != "image/svg+xml" {
+	switch sniffed {
+	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif":
 		return sniffed, true
 	}
-	// http.DetectContentType in some Go builds returns application/octet-stream for AVIF/ICO edge cases,
-	// while WebP/PNG/GIF/JPEG/BMP return image/*. Allow safe raster formats recognized by magic header.
-	_ = declared
 	if isWebP(data) {
 		return "image/webp", true
 	}
@@ -446,6 +493,81 @@ func (s *Store) DeleteDrop(id string) error {
 	return nil
 }
 
+// PruneOrphanDrops removes drop image files in dropsDir that are no longer referenced
+// by either game-state.json customDrops or save.board.dropIds and are older than minAge.
+func (s *Store) PruneOrphanDrops(minAge time.Duration) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	doc, _, err := s.loadStateLocked()
+	if err != nil {
+		return 0, err
+	}
+	keep := make(map[string]struct{})
+	if len(doc.CustomDrops) > 0 {
+		var list []struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(doc.CustomDrops, &list) == nil {
+			for _, item := range list {
+				if id := strings.TrimSpace(item.ID); id != "" {
+					keep[id] = struct{}{}
+				}
+			}
+		}
+	}
+	if len(doc.Save) > 0 {
+		var sv struct {
+			Board struct {
+				DropIDs []string `json:"dropIds"`
+			} `json:"board"`
+		}
+		if json.Unmarshal(doc.Save, &sv) == nil {
+			for _, id := range sv.Board.DropIDs {
+				if trimmed := strings.TrimSpace(id); trimmed != "" {
+					keep[trimmed] = struct{}{}
+				}
+			}
+		}
+	}
+
+	entries, err := os.ReadDir(s.dropsDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("storage: read drops dir for gc: %w", err)
+	}
+	now := s.now()
+	removed := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".bin") {
+			continue
+		}
+		id := strings.TrimSuffix(entry.Name(), ".bin")
+		if ValidateDropID(id) != nil {
+			continue
+		}
+		if _, ok := keep[id]; ok {
+			continue
+		}
+		if minAge > 0 {
+			info, ierr := entry.Info()
+			if ierr != nil {
+				continue
+			}
+			if now.Sub(info.ModTime()) < minAge {
+				continue
+			}
+		}
+		if rerr := os.Remove(filepath.Join(s.dropsDir, id+".bin")); rerr == nil {
+			removed++
+		}
+		_ = os.Remove(filepath.Join(s.dropsDir, id+".meta.json"))
+	}
+	return removed, nil
+}
+
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	base := filepath.Base(path)
@@ -531,7 +653,7 @@ func validateImageDimensions(contentType string, data []byte) error {
 			return ErrInvalidImage
 		}
 	default:
-		return nil
+		return ErrInvalidImage
 	}
 	if w <= 0 || h <= 0 || w > MaxDropDimension || h > MaxDropDimension || int64(w)*int64(h) > MaxDropPixels {
 		return ErrInvalidImage

@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestClientFetchManifestETagAnd304(t *testing.T) {
@@ -230,4 +232,58 @@ func TestClientDownloadFallbackOn429AndRejectsBadSHA(t *testing.T) {
 	if _, _, err := client.DownloadAsset(context.Background(), badAsset, "1.2.10", cacheDir, nil); err == nil {
 		t.Fatal("expected sha256 mismatch error")
 	}
+}
+
+func TestDownloadStallTimeoutAndHTTPSDowngradeRejected(t *testing.T) {
+	// 1. Stall timeout without data race
+	prev := defaultStallTimeout
+	defaultStallTimeout = 120 * time.Millisecond
+	defer func() { defaultStallTimeout = prev }()
+
+	stallSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		if fl, ok := w.(http.Flusher); ok {
+			_, _ = w.Write([]byte("hi"))
+			fl.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer stallSrv.Close()
+
+	c := NewClient(ClientOptions{BaseURL: stallSrv.URL})
+	part := filepath.Join(t.TempDir(), "stall.part")
+	asset := AssetSpec{Target: "t", AssetID: "a", Filename: "a.zip", Size: 1024, SHA256: strings.Repeat("a", 64)}
+	if err := c.downloadWithRangeOnce(context.Background(), stallSrv.URL+"/dl", asset, part, "primary", nil); err == nil {
+		t.Fatal("expected stall timeout error")
+	}
+
+	// 2. HTTPS -> HTTP redirect must be rejected by default client CheckRedirect
+	httpTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("plain"))
+	}))
+	defer httpTarget.Close()
+
+	httpsRedir := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, httpTarget.URL, http.StatusFound)
+	}))
+	defer httpsRedir.Close()
+
+	defaultClient := NewClient(ClientOptions{BaseURL: httpsRedir.URL})
+	if err := defaultClient.httpClient.CheckRedirect(&http.Request{URL: mustParseURL(t, httpTarget.URL)}, []*http.Request{{URL: mustParseURL(t, httpsRedir.URL)}}); err == nil {
+		t.Fatal("expected https -> http downgrade redirect rejection")
+	}
+
+	// 3. Cross-origin ticket downloadUrl must be rejected
+	if _, err := defaultClient.resolveTicketDownloadURL("https://evil.example/a.zip"); err == nil {
+		t.Fatal("expected cross-origin downloadUrl rejection")
+	}
+}
+
+func mustParseURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }

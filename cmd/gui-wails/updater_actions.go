@@ -109,7 +109,8 @@ type updateManager struct {
 	prefsPath string
 	cacheDir  string
 
-	opMu sync.Mutex // 串行化检查、下载、应用操作
+	opMu      sync.Mutex // 串行化检查、下载、应用操作
+	prefsIoMu sync.Mutex // 串行化 updater.json 原子落盘，防止后台检查与偏好修改 Lost Update
 
 	mu                 sync.RWMutex
 	prefs              updater.Prefs
@@ -200,6 +201,16 @@ func (m *updateManager) newClientForChannel(channel string) (*updater.Client, er
 		AllowFallback: allowFallback,
 		UserAgent:     fmt.Sprintf("Srelm-Live-Connector/%s", m.effectiveBaseVersion()),
 	}), nil
+}
+
+func (m *updateManager) savePrefsSnapshot() error {
+	m.prefsIoMu.Lock()
+	defer m.prefsIoMu.Unlock()
+	m.mu.RLock()
+	prefsCopy := m.prefs.Clone()
+	prefsPath := m.prefsPath
+	m.mu.RUnlock()
+	return updater.SavePrefs(prefsPath, prefsCopy)
 }
 
 func (m *updateManager) effectiveBaseVersion() string {
@@ -345,11 +356,9 @@ func (a *App) checkUpdatesLocked(manual bool) (UpdateStateView, error) {
 
 	a.updateMgr.mu.Lock()
 	a.updateMgr.checking = false
-	prefsCopy := a.updateMgr.prefs
-	prefsPath := a.updateMgr.prefsPath
 	a.updateMgr.mu.Unlock()
 
-	if saveErr := updater.SavePrefs(prefsPath, prefsCopy); saveErr != nil {
+	if saveErr := a.updateMgr.savePrefsSnapshot(); saveErr != nil {
 		a.appendLog("保存更新配置失败：" + saveErr.Error())
 	}
 
@@ -392,10 +401,9 @@ func (a *App) SetUpdateChannel(channel string) (UpdateStateView, error) {
 	a.updateMgr.mu.Lock()
 	changed := a.updateMgr.channel != normCh
 	a.updateMgr.channel = normCh
-	next := a.updateMgr.prefs
+	next := a.updateMgr.prefs.Clone()
 	next.Channel = normCh
 	a.updateMgr.prefs = next
-	prefsPath := a.updateMgr.prefsPath
 	var oldStaged *updater.StagedBaseUpdate
 	if changed {
 		a.updateMgr.manifest = nil
@@ -413,7 +421,7 @@ func (a *App) SetUpdateChannel(channel string) (UpdateStateView, error) {
 		oldStaged.Cleanup()
 	}
 
-	if err := updater.SavePrefs(prefsPath, next); err != nil {
+	if err := a.updateMgr.savePrefsSnapshot(); err != nil {
 		return a.buildUpdateStateView(), fmt.Errorf("保存更新通道失败：%w", err)
 	}
 	if changed {
@@ -432,14 +440,13 @@ func (a *App) SetUpdatePrefs(autoCheck bool, allowFallback bool) (UpdateStateVie
 		return UpdateStateView{}, fmt.Errorf("更新器尚未初始化")
 	}
 	a.updateMgr.mu.Lock()
-	next := a.updateMgr.prefs
+	next := a.updateMgr.prefs.Clone()
 	next.AutoCheckOnStartup = autoCheck
 	next.AllowFallbackMirror = allowFallback
-	prefsPath := a.updateMgr.prefsPath
 	a.updateMgr.prefs = next
 	a.updateMgr.mu.Unlock()
 
-	if err := updater.SavePrefs(prefsPath, next); err != nil {
+	if err := a.updateMgr.savePrefsSnapshot(); err != nil {
 		return a.buildUpdateStateView(), fmt.Errorf("保存更新设置失败：%w", err)
 	}
 	view := a.buildUpdateStateView()
@@ -460,13 +467,12 @@ func (a *App) IgnoreBaseUpdate(version string) (UpdateStateView, error) {
 		}
 	}
 	a.updateMgr.mu.Lock()
-	next := a.updateMgr.prefs
+	next := a.updateMgr.prefs.Clone()
 	next.IgnoredBaseVersion = trimmed
-	prefsPath := a.updateMgr.prefsPath
 	a.updateMgr.prefs = next
 	a.updateMgr.mu.Unlock()
 
-	if err := updater.SavePrefs(prefsPath, next); err != nil {
+	if err := a.updateMgr.savePrefsSnapshot(); err != nil {
 		return a.buildUpdateStateView(), fmt.Errorf("保存忽略版本设置失败：%w", err)
 	}
 	view := a.buildUpdateStateView()
@@ -705,6 +711,12 @@ func (a *App) InstallPluginOnline(name string) (Snapshot, error) {
 	if inspectErr != nil {
 		return a.snapshot(), fmt.Errorf("读取插件安装包清单失败：%w", inspectErr)
 	}
+	if target.Name != name {
+		return a.snapshot(), fmt.Errorf("插件安装包属于 %s，与目标插件 %s 不一致", target.Name, name)
+	}
+	if target.Version != release.Version {
+		return a.snapshot(), fmt.Errorf("插件安装包版本 %s 与签名清单版本 %s 不一致", target.Version, release.Version)
+	}
 	if compatErr := a.validatePluginCompatibilityForBase(target); compatErr != nil {
 		return a.snapshot(), fmt.Errorf("插件安装包校验失败：%w", compatErr)
 	}
@@ -714,11 +726,12 @@ func (a *App) InstallPluginOnline(name string) (Snapshot, error) {
 		return a.snapshot(), fmt.Errorf("应用正在关闭")
 	}
 	manifest, err := plugin.ImportZip(zipPath, a.pluginsDir())
-	a.lifecycleMu.Unlock()
 	if err != nil {
+		a.lifecycleMu.Unlock()
 		return a.snapshot(), fmt.Errorf("导入插件 %s 失败：%w", name, err)
 	}
-	snap, importErr := a.finishPluginImport(manifest)
+	snap, importErr := a.finishPluginImportNoLock(manifest)
+	a.lifecycleMu.Unlock()
 	a.emit("updater:state", a.buildUpdateStateView())
 	a.emit("updater:progress", updater.ProgressEvent{
 		Target:  name,
@@ -895,6 +908,10 @@ func (a *App) ApplyBaseUpdateAndRestart() error {
 		if trayErr := a.startTray(); trayErr != nil {
 			a.appendLog("恢复系统托盘失败：" + trayErr.Error())
 		}
+		if len(runningNames) > 0 {
+			a.restorePluginsAfterFailedBaseUpdate(runningNames)
+		}
+		a.emit("app:snapshot", a.snapshot())
 		return err
 	}
 
@@ -912,6 +929,26 @@ func (a *App) ApplyBaseUpdateAndRestart() error {
 		}()
 	}
 	return nil
+}
+
+func (a *App) restorePluginsAfterFailedBaseUpdate(names []string) {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+	if a.closing.Load() {
+		return
+	}
+	for _, name := range names {
+		a.mu.RLock()
+		manifest, exists := a.manifests[name]
+		enabled := exists && plugin.IsEnabled(manifest, a.cfg.Enabled)
+		a.mu.RUnlock()
+		if !enabled {
+			continue
+		}
+		if err := a.startPluginNoLock(name); err != nil {
+			a.appendLog(fmt.Sprintf("底座更新回滚后自动恢复插件「%s」失败：%v", name, err))
+		}
+	}
 }
 
 func (a *App) stopAllPluginsForUpdateNoLock(names []string) {
@@ -993,7 +1030,7 @@ func (a *App) handlePostUpdateStartup() {
 		}
 	}
 	a.emitSnapshot()
-	a.emit("updater:resumed", UpdateResumedNotice{
+	notice := UpdateResumedNotice{
 		Reason:         state.Reason,
 		FromVersion:    state.FromVersion,
 		ToVersion:      state.ToVersion,
@@ -1001,7 +1038,17 @@ func (a *App) handlePostUpdateStartup() {
 		RestoredCount:  len(restored),
 		RestoredNames:  restored,
 		FailedMessages: failed,
-	})
+	}
+	a.startupPromptMu.Lock()
+	ready := a.frontendReady.Load()
+	if !ready {
+		copyNotice := notice
+		a.pendingResumedNotice = &copyNotice
+	}
+	a.startupPromptMu.Unlock()
+	if ready && !a.closing.Load() {
+		a.emit("updater:resumed", notice)
+	}
 }
 
 func (a *App) resolveBaseDownloadTarget() (updater.BaseRelease, string, bool, error) {

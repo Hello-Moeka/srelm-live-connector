@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -24,7 +25,10 @@ const (
 	maxManifestBytes = 4 << 20
 	maxErrorBody     = 16 << 10
 	progressInterval = 150 * time.Millisecond
+	maxRedirects     = 5
 )
+
+var defaultStallTimeout = 20 * time.Second
 
 // ErrManifestNotFound 表示远端尚未为指定通道签发清单（HTTP 404）。
 var ErrManifestNotFound = errors.New("更新清单不存在 (HTTP 404)")
@@ -125,6 +129,19 @@ func NewClient(opts ClientOptions) *Client {
 				TLSHandshakeTimeout:   10 * time.Second,
 				ResponseHeaderTimeout: 15 * time.Second,
 				IdleConnTimeout:       30 * time.Second,
+			},
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= maxRedirects {
+					return fmt.Errorf("重定向次数超过上限 (%d)", maxRedirects)
+				}
+				if !strings.EqualFold(req.URL.Scheme, "https") {
+					for _, prev := range via {
+						if strings.EqualFold(prev.URL.Scheme, "https") {
+							return fmt.Errorf("拒绝 HTTPS 降级重定向至 %s", req.URL.Scheme)
+						}
+					}
+				}
+				return nil
 			},
 		}
 	}
@@ -533,7 +550,10 @@ func (c *Client) downloadWithRangeOnce(
 		}
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
+	reqCtx, cancelReq := context.WithCancel(ctx)
+	defer cancelReq()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, downloadURL, nil)
 	if err != nil {
 		return err
 	}
@@ -571,12 +591,47 @@ func (c *Client) downloadWithRangeOnce(
 		return err
 	}
 
+	stallTimeout := defaultStallTimeout
+	if stallTimeout <= 0 {
+		stallTimeout = 20 * time.Second
+	}
+	checkInterval := time.Second
+	if stallTimeout/4 < checkInterval && stallTimeout/4 > 0 {
+		checkInterval = stallTimeout / 4
+	}
+	var lastProgressNano atomic.Int64
+	lastProgressNano.Store(time.Now().UnixNano())
+	var stalled atomic.Bool
+	stopWatchdog := make(chan struct{})
+	watchdogDone := make(chan struct{})
+	go func() {
+		defer close(watchdogDone)
+		ticker := time.NewTicker(checkInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopWatchdog:
+				return
+			case <-reqCtx.Done():
+				return
+			case <-ticker.C:
+				last := lastProgressNano.Load()
+				if time.Since(time.Unix(0, last)) >= stallTimeout {
+					stalled.Store(true)
+					cancelReq()
+					_ = resp.Body.Close()
+					return
+				}
+			}
+		}
+	}()
+	defer func() {
+		close(stopWatchdog)
+		<-watchdogDone
+	}()
+
 	remaining := asset.Size - offset
-	limited := io.LimitReader(&stallTimeoutReader{
-		ctx:     ctx,
-		body:    resp.Body,
-		timeout: 20 * time.Second,
-	}, remaining+1)
+	limited := io.LimitReader(resp.Body, remaining+1)
 	written := offset
 	buf := make([]byte, 32*1024)
 	lastTick := time.Now()
@@ -599,6 +654,7 @@ func (c *Client) downloadWithRangeOnce(
 	for {
 		n, readErr := limited.Read(buf)
 		if n > 0 {
+			lastProgressNano.Store(time.Now().UnixNano())
 			if written+int64(n) > asset.Size {
 				copyErr = fmt.Errorf("下载文件大小超过清单声明上限 (%d 字节)", asset.Size)
 				break
@@ -625,7 +681,11 @@ func (c *Client) downloadWithRangeOnce(
 			break
 		}
 		if readErr != nil {
-			copyErr = readErr
+			if stalled.Load() && ctx.Err() == nil {
+				copyErr = fmt.Errorf("下载流读取空闲超时 (%s)", stallTimeout)
+			} else {
+				copyErr = readErr
+			}
 			break
 		}
 	}
@@ -718,40 +778,6 @@ func calcPercent(done, total int64) float64 {
 		return 100
 	}
 	return p
-}
-
-// stallTimeoutReader 对单次 Read 施加空闲超时（Stall Timeout），防止 TCP 半开挂起下载协程。
-type stallTimeoutReader struct {
-	ctx     context.Context
-	body    io.ReadCloser
-	timeout time.Duration
-}
-
-func (r *stallTimeoutReader) Read(p []byte) (int, error) {
-	if r.ctx.Err() != nil {
-		return 0, r.ctx.Err()
-	}
-	type readResult struct {
-		n   int
-		err error
-	}
-	ch := make(chan readResult, 1)
-	go func() {
-		n, err := r.body.Read(p)
-		ch <- readResult{n: n, err: err}
-	}()
-	timer := time.NewTimer(r.timeout)
-	defer timer.Stop()
-	select {
-	case res := <-ch:
-		return res.n, res.err
-	case <-r.ctx.Done():
-		_ = r.body.Close()
-		return 0, r.ctx.Err()
-	case <-timer.C:
-		_ = r.body.Close()
-		return 0, fmt.Errorf("下载流读取空闲超时 (%s)", r.timeout)
-	}
 }
 
 func validContentRangeStart(header string, expectedOffset, totalSize int64) bool {

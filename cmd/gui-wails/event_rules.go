@@ -67,8 +67,8 @@ func (a *App) SaveEventRuleDraft(name string, doc eventrules.Document) (EventRul
 		return EventRuleEditorView{}, fmt.Errorf("插件启动后才能保存事件规则")
 	}
 	dataDir := a.pluginDataDir(name)
-	a.pluginDataMu.Lock()
-	defer a.pluginDataMu.Unlock()
+	unlockData := a.lockPluginData(name)
+	defer unlockData()
 	if err := ensureSafePluginDataDir(a.dataDir, dataDir, name); err != nil {
 		return EventRuleEditorView{}, err
 	}
@@ -98,8 +98,8 @@ func (a *App) ApplyEventRules(name string, doc eventrules.Document) (EventRuleEd
 	dataDir := a.pluginDataDir(name)
 	normalizeEventRuleDocument(&doc)
 
-	a.pluginDataMu.Lock()
-	defer a.pluginDataMu.Unlock()
+	unlockData := a.lockPluginData(name)
+	defer unlockData()
 	if err := ensureSafePluginDataDir(a.dataDir, dataDir, name); err != nil {
 		return EventRuleEditorView{}, err
 	}

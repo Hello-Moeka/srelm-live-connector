@@ -118,7 +118,7 @@ func ScanLinesRecovering(r io.Reader, fn func(Message) error, onBadLine func(lin
 				m, derr := DecodeLine(line)
 				if derr != nil {
 					if onBadLine != nil {
-						onBadLine(line, derr)
+						reportBadLine(onBadLine, line, derr)
 					}
 				} else if ferr := fn(m); ferr != nil {
 					return ferr
@@ -134,20 +134,19 @@ func ScanLinesRecovering(r io.Reader, fn func(Message) error, onBadLine func(lin
 	}
 }
 
+func reportBadLine(onBadLine func(line []byte, err error), line []byte, err error) {
+	defer func() { _ = recover() }()
+	onBadLine(line, err)
+}
+
 func readLineBounded(reader *bufio.Reader) (line []byte, tooLong bool, err error) {
-	var buf []byte
+	const maxRawLineBytes = MaxLineBytes + 2 // 允许行尾 \r\n 不挤占 JSON 有效载荷上限
+	buf := make([]byte, 0, 4096)
 	for {
 		var fragment []byte
 		fragment, err = reader.ReadSlice('\n')
-		contentLen := len(fragment)
-		if err == nil && contentLen > 0 {
-			contentLen--
-			if contentLen > 0 && fragment[contentLen-1] == '\r' {
-				contentLen--
-			}
-		}
-		if !tooLong {
-			if len(buf)+contentLen > MaxLineBytes {
+		if !tooLong && len(fragment) > 0 {
+			if len(buf)+len(fragment) > maxRawLineBytes {
 				tooLong = true
 				buf = nil
 			} else {
@@ -155,10 +154,18 @@ func readLineBounded(reader *bufio.Reader) (line []byte, tooLong bool, err error
 			}
 		}
 		if err == nil {
+			trimmed := bytes.TrimRight(buf, "\r\n")
+			if !tooLong && len(trimmed) > MaxLineBytes {
+				return nil, true, nil
+			}
 			return buf, tooLong, nil
 		}
 		if err == bufio.ErrBufferFull {
 			continue
+		}
+		trimmed := bytes.TrimRight(buf, "\r\n")
+		if !tooLong && len(trimmed) > MaxLineBytes {
+			return nil, true, err
 		}
 		return buf, tooLong, err
 	}

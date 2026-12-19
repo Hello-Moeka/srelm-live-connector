@@ -8,8 +8,8 @@ import (
 
 func (a *App) StartQrLogin() (live.AuthView, error) {
 	a.liveLifecycleMu.Lock()
-	defer a.liveLifecycleMu.Unlock()
 	a.stopLive()
+	a.liveLifecycleMu.Unlock()
 	if a.auth == nil {
 		return live.AuthView{}, fmt.Errorf("B站登录组件未初始化")
 	}
@@ -42,15 +42,12 @@ func (a *App) GetBilibiliAuth() (live.AuthView, error) {
 func (a *App) RestoreBilibiliSession() (live.AuthView, error) {
 	a.liveLifecycleMu.Lock()
 	a.stopLive()
+	a.liveLifecycleMu.Unlock()
 	if a.auth == nil {
-		a.liveLifecycleMu.Unlock()
 		return live.AuthView{}, fmt.Errorf("B站登录组件未初始化")
 	}
 	view := a.auth.Restore(a.ctxOrBackground())
 	shouldAutoConnect := view.Phase == live.QrPhaseSuccess
-	a.liveLifecycleMu.Unlock()
-	// autoConnectSavedLive eventually calls ConnectLive, which takes the same
-	// lifecycle lock. Never call it while that lock is held.
 	if shouldAutoConnect {
 		a.autoConnectSavedLive()
 	}

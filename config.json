@@ -1,8 +1,7 @@
 {
   "configVersion": 2,
   "enabled": {
-    "_echo-go": false,
-    "_echo-py": false
+    "_echo-go": false
   },
   "live": {
     "enabled": false,

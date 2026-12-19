@@ -110,19 +110,49 @@ func normalizePluginConfig(c pluginConfig) (pluginConfig, error) {
 	return c, nil
 }
 
-func readPluginConfig(path string) (pluginConfig, error) {
+func savePluginConfigDirect(path string, c pluginConfig) error {
+	configSaveMu.Lock()
+	defer configSaveMu.Unlock()
+	c, err := normalizePluginConfig(c)
+	if err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	if dir := filepath.Dir(path); dir != "" {
+		_ = os.MkdirAll(dir, 0755)
+	}
+	if err := fsutil.WriteFileAtomic(path, append(b, '\n'), 0600); err != nil {
+		return err
+	}
+	cfgMu.Lock()
+	overlayPortMergePending = false
+	cfgMu.Unlock()
+	return nil
+}
+
+func readPluginConfigWithTokenFlag(path string) (pluginConfig, bool, error) {
 	c := defaultPluginConfig()
 	b, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return c, nil
+			return c, false, nil
 		}
-		return c, err
+		return c, false, err
 	}
 	if err := json.Unmarshal(b, &c); err != nil {
-		return c, err
+		return c, false, err
 	}
-	return normalizePluginConfig(c)
+	hasDiskToken := strings.TrimSpace(c.OverlayToken) != "" && c.OverlayToken != "srelm-chain"
+	norm, err := normalizePluginConfig(c)
+	return norm, hasDiskToken, err
+}
+
+func readPluginConfig(path string) (pluginConfig, error) {
+	c, _, err := readPluginConfigWithTokenFlag(path)
+	return c, err
 }
 
 func savePluginConfig(path string, c pluginConfig) error {
@@ -262,7 +292,9 @@ func loadPluginConfigOrFallback() (pluginConfig, bool, error) {
 			rawDecoded = true
 		}
 		backup := fmt.Sprintf("%s.corrupt-%d.bak", path, time.Now().UnixNano())
-		_ = os.WriteFile(backup, b, 0600)
+		if renErr := os.Rename(path, backup); renErr != nil {
+			_ = os.WriteFile(backup, b, 0600)
+		}
 	}
 	fresh := sanitizeFallbackConfig(rawParsed, rawDecoded, corrupt)
 	applyPluginConfig(fresh)
@@ -383,5 +415,5 @@ func writeStatus(port string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(pluginDataPath("status.json"), b, 0600)
+	return fsutil.WriteFileAtomic(pluginDataPath("status.json"), b, 0600)
 }

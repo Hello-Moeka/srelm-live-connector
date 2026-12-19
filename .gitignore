@@ -16,7 +16,7 @@ plugins/**/*.exe
 
 # Portable runtime data
 /cmd/gui-wails/config.json
-/plugins/srelm-chain/config.json
+/plugins/*/config.json
 config.local.json
 config.json.bak
 session.dat

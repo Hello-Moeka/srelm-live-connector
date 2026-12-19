@@ -97,7 +97,7 @@ func ParseAndMap(raw json.RawMessage) (kind string, leaf *LeafEvent, err error) 
 	if env.SchemaVersion != SupportedSchemaVersion || strings.TrimSpace(env.ID) == "" || strings.TrimSpace(env.TS) == "" {
 		return "", nil, ErrInvalidEnvelope
 	}
-	if env.Source != "bilibili" && env.Source != "sim" {
+	if strings.TrimSpace(env.Source) == "" {
 		return "", nil, ErrInvalidEnvelope
 	}
 	if env.User != nil && (env.User.UID < 1 || strings.TrimSpace(env.User.UName) == "") {

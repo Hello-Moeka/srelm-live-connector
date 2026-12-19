@@ -26,8 +26,8 @@ func TestPageHTMLUsesValidCSSAndLowLatencyStateStream(t *testing.T) {
 		`Math.min(width - 32, width * 0.60, height * 0.32, 500)`,
 		`Math.min(width - 40, height * 0.50, 500)`,
 		"prefers-reduced-motion:reduce",
-		`fetch("/state?token="`,
-		`new EventSource("/events?token="`,
+		`fetch("/state" + query`,
+		`new EventSource("/events" + query)`,
 		`eventSource.addEventListener("state"`,
 		"setInterval(pollState, 1000)",
 		"startPolling",
@@ -39,11 +39,12 @@ func TestPageHTMLUsesValidCSSAndLowLatencyStateStream(t *testing.T) {
 }
 
 func TestOverlayAssetsAreEmbeddedPNGs(t *testing.T) {
+	useTestToken(t, "test-asset-token")
 	for _, path := range []string{
 		"/assets/chain-generated-seamless-strip-v2.png",
 	} {
 		rec := httptest.NewRecorder()
-		overlayAssetHandler(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		overlayAssetHandler(rec, httptest.NewRequest(http.MethodGet, path+"?token=test-asset-token", nil))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s status = %d, want 200", path, rec.Code)
 		}
@@ -57,8 +58,9 @@ func TestOverlayAssetsAreEmbeddedPNGs(t *testing.T) {
 }
 
 func TestOverlayAssetHandlerRejectsUnknownAsset(t *testing.T) {
+	useTestToken(t, "test-asset-token")
 	rec := httptest.NewRecorder()
-	overlayAssetHandler(rec, httptest.NewRequest(http.MethodGet, "/assets/missing.png", nil))
+	overlayAssetHandler(rec, httptest.NewRequest(http.MethodGet, "/assets/missing.png?token=test-asset-token", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("missing asset status = %d, want 404", rec.Code)
 	}

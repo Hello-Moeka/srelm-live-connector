@@ -18,8 +18,8 @@ func buildEchoPluginManifest(t *testing.T) Manifest {
 	}
 	pluginDir := t.TempDir()
 	binaryPath := filepath.Join(pluginDir, "echo-go.exe")
-	build := exec.Command("go", "build", "-trimpath", "-o", binaryPath, "./plugins/_echo-go")
-	build.Dir = root
+	build := exec.Command("go", "build", "-trimpath", "-o", binaryPath, ".")
+	build.Dir = filepath.Join(root, "plugins", "_echo-go")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build echo plugin: %v\n%s", err, output)
 	}

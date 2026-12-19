@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -31,6 +32,7 @@ type message struct {
 }
 
 type plugin struct {
+	outMu    sync.Mutex
 	out      *bufio.Writer
 	dataDir  string
 	step     int64
@@ -73,6 +75,60 @@ func newPlugin(out io.Writer, dataDir string) *plugin {
 }
 
 func (p *plugin) runLoop(r io.Reader) error {
+	// Fast-path ping handling: read loop answers pong directly so slow business
+	// commands can never block base heartbeat checks. Commands and events use
+	// separate queues with command priority so event floods cannot drop commands.
+	commandCh := make(chan message, 64)
+	eventCh := make(chan message, 256)
+	doneCh := make(chan struct{})
+	go func() {
+		defer close(doneCh)
+		cmdQ := commandCh
+		evQ := eventCh
+		for cmdQ != nil || evQ != nil {
+			if cmdQ != nil {
+				select {
+				case msg, ok := <-cmdQ:
+					if !ok {
+						cmdQ = nil
+						continue
+					}
+					if herr := p.handle(msg); herr != nil {
+						_ = p.log("error", herr.Error())
+					}
+					continue
+				default:
+				}
+			}
+			select {
+			case msg, ok := <-cmdQ:
+				if !ok {
+					cmdQ = nil
+					continue
+				}
+				if herr := p.handle(msg); herr != nil {
+					_ = p.log("error", herr.Error())
+				}
+			case msg, ok := <-evQ:
+				if !ok {
+					evQ = nil
+					continue
+				}
+				if herr := p.handle(msg); herr != nil {
+					_ = p.log("error", herr.Error())
+				}
+			}
+		}
+	}()
+	finish := func() {
+		close(commandCh)
+		close(eventCh)
+		select {
+		case <-doneCh:
+		case <-time.After(1 * time.Second):
+		}
+	}
+
 	reader := bufio.NewReaderSize(r, 64*1024)
 	for {
 		raw, tooLong, err := readLineBounded(reader)
@@ -87,16 +143,39 @@ func (p *plugin) runLoop(r io.Reader) error {
 				} else if msg.Version != protocolVersion || msg.Type == "" {
 					_ = p.log("warn", "unsupported protocol envelope, skipped")
 				} else {
-					if herr := p.handle(msg); herr != nil {
-						_ = p.log("error", herr.Error())
-					}
-					if msg.Type == "shutdown" {
+					switch msg.Type {
+					case "ping":
+						if herr := p.send("pong", msg.ID, nil); herr != nil {
+							_ = p.log("error", herr.Error())
+						}
+					case "shutdown":
+						finish()
 						return nil
+					case "command":
+						select {
+						case commandCh <- msg:
+						default:
+							_ = p.log("warn", "command queue full, dropped: "+msg.ID)
+							_ = p.send("action", msg.ID, map[string]any{"error": "command queue full"})
+						}
+					case "event":
+						select {
+						case eventCh <- msg:
+						default:
+							_ = p.log("warn", "event queue full, dropped: "+msg.ID)
+						}
+					default:
+						select {
+						case commandCh <- msg:
+						default:
+							_ = p.log("warn", "message queue full, dropped: "+msg.Type)
+						}
 					}
 				}
 			}
 		}
 		if err != nil {
+			finish()
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
@@ -106,12 +185,13 @@ func (p *plugin) runLoop(r io.Reader) error {
 }
 
 func readLineBounded(reader *bufio.Reader) ([]byte, bool, error) {
+	const maxRawLineBytes = maxLineBytes + 2 // 允许行尾 \r\n 不挤占 JSON 有效载荷上限
 	line := make([]byte, 0, 4096)
 	tooLong := false
 	for {
 		fragment, err := reader.ReadSlice('\n')
 		if !tooLong && len(fragment) > 0 {
-			if len(line)+len(fragment) > maxLineBytes {
+			if len(line)+len(fragment) > maxRawLineBytes {
 				tooLong = true
 				line = nil
 			} else {
@@ -120,11 +200,19 @@ func readLineBounded(reader *bufio.Reader) ([]byte, bool, error) {
 		}
 		switch err {
 		case nil:
-			return line, tooLong, nil
+			trimmed := bytes.TrimRight(line, "\r\n")
+			if !tooLong && len(trimmed) > maxLineBytes {
+				return nil, true, nil
+			}
+			return trimmed, tooLong, nil
 		case bufio.ErrBufferFull:
 			continue
 		default:
-			return line, tooLong, err
+			trimmed := bytes.TrimRight(line, "\r\n")
+			if !tooLong && len(trimmed) > maxLineBytes {
+				return nil, true, err
+			}
+			return trimmed, tooLong, err
 		}
 	}
 }
@@ -215,6 +303,7 @@ func (p *plugin) handleCommand(msg message) error {
 		Cmd string `json:"cmd"`
 	}
 	if err := json.Unmarshal(msg.Payload, &command); err != nil {
+		_ = p.send("action", msg.ID, map[string]any{"error": "decode command: " + err.Error()})
 		return fmt.Errorf("decode command: %w", err)
 	}
 
@@ -256,6 +345,10 @@ func (p *plugin) loadConfig() error {
 
 	next := config{Step: p.step, Announce: p.announce}
 	if err := json.Unmarshal(data, &next); err != nil {
+		bakPath := fmt.Sprintf("%s.corrupt-%d.bak", path, time.Now().UnixNano())
+		if rerr := os.Rename(path, bakPath); rerr == nil {
+			return fmt.Errorf("decode config (backed up to %s): %w", filepath.Base(bakPath), err)
+		}
 		return fmt.Errorf("decode config: %w", err)
 	}
 	if next.Step < 1 || next.Step > 100 {
@@ -286,6 +379,8 @@ func (p *plugin) send(kind, id string, payload any) error {
 	if len(data) > maxLineBytes {
 		return fmt.Errorf("protocol line too long: %d bytes", len(data))
 	}
+	p.outMu.Lock()
+	defer p.outMu.Unlock()
 	if _, err := p.out.Write(append(data, '\n')); err != nil {
 		return err
 	}

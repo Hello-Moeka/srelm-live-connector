@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"lockchain-base/internal/fsutil"
 )
 
 // validateEntryPaths 校验插件入口命令与工作目录：
@@ -27,15 +29,24 @@ func validateEntryPaths(m Manifest) (binAbs, workAbs string, err error) {
 	if err != nil {
 		return "", "", fmt.Errorf("entry.command 路径越界：%s", bin)
 	}
-	st, err := os.Stat(target)
+	if err := fsutil.EnsureNoReparseInChain(m.Dir, target); err != nil {
+		return "", "", fmt.Errorf("entry.command %w", err)
+	}
+	st, err := os.Lstat(target)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", "", fmt.Errorf("入口可执行文件不存在：%s", bin)
 		}
 		return "", "", fmt.Errorf("入口可执行文件不可访问：%s", bin)
 	}
+	if fsutil.IsFileInfoReparseOrSymlink(st) {
+		return "", "", fmt.Errorf("entry.command 不允许符号链接或目录联接点：%s", bin)
+	}
 	if st.IsDir() {
 		return "", "", fmt.Errorf("入口可执行文件是目录：%s", bin)
+	}
+	if !st.Mode().IsRegular() {
+		return "", "", fmt.Errorf("入口可执行文件必须是常规文件：%s", bin)
 	}
 	absBin, err := filepath.Abs(target)
 	if err != nil {
@@ -55,7 +66,20 @@ func validateEntryPaths(m Manifest) (binAbs, workAbs string, err error) {
 	if err != nil {
 		return "", "", fmt.Errorf("entry.workdir 路径越界：%s", m.Entry.Workdir)
 	}
-	if wst, werr := os.Stat(workTarget); werr == nil && !wst.IsDir() {
+	if err := fsutil.EnsureNoReparseInChain(m.Dir, workTarget); err != nil {
+		return "", "", fmt.Errorf("entry.workdir %w", err)
+	}
+	wst, werr := os.Lstat(workTarget)
+	if werr != nil {
+		if os.IsNotExist(werr) {
+			return "", "", fmt.Errorf("entry.workdir 不存在：%s", m.Entry.Workdir)
+		}
+		return "", "", fmt.Errorf("entry.workdir 不可访问：%s", m.Entry.Workdir)
+	}
+	if fsutil.IsFileInfoReparseOrSymlink(wst) {
+		return "", "", fmt.Errorf("entry.workdir 不允许符号链接或目录联接点：%s", m.Entry.Workdir)
+	}
+	if !wst.IsDir() {
 		return "", "", fmt.Errorf("entry.workdir 不是目录：%s", m.Entry.Workdir)
 	}
 	absWork, err := filepath.Abs(workTarget)

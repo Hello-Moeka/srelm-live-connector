@@ -886,8 +886,13 @@ func drawCounterPlateStatic(hdc uintptr, width, height int32) {
 	drawMetalRivet(hdc, panel.Left+rivetX, panel.Bottom-panelHeight*18/100, rivetRadius)
 	drawMetalRivet(hdc, panel.Right-rivetX, panel.Bottom-panelHeight*18/100, rivetRadius)
 
+	dpi := overlayRuntime.activeDPI
+	if dpi == 0 {
+		dpi = 96
+	}
+	scaleMin := func(v int32) int32 { return v * int32(dpi) / 96 }
 	if panelWidth >= 300 {
-		protocolHeight := clampInt32(panelWidth*22/1000, 7, 18)
+		protocolHeight := clampInt32(panelWidth*22/1000, scaleMin(7), scaleMin(18))
 		protocolFont := getOverlayFont(protocolHeight, 600, "Bahnschrift Condensed")
 		drawOverlayTextAligned(
 			hdc,
@@ -900,7 +905,7 @@ func drawCounterPlateStatic(hdc uintptr, width, height int32) {
 		)
 	}
 
-	footerHeight := clampInt32(panelWidth*22/1000, 7, 18)
+	footerHeight := clampInt32(panelWidth*22/1000, scaleMin(7), scaleMin(18))
 	footerFont := getOverlayFont(footerHeight, 500, "Bahnschrift")
 	footerY := panel.Bottom - panelHeight*15/100
 	drawOverlayTextAligned(
@@ -977,9 +982,14 @@ func drawCounterValue(hdc uintptr, width, height int32, count int64) {
 		countColor = rgb(213, 207, 195)
 	}
 
-	statusHeight := clampInt32(panelWidth*26/1000, 8, 20)
+	dpi := overlayRuntime.activeDPI
+	if dpi == 0 {
+		dpi = 96
+	}
+	scaleMin := func(v int32) int32 { return v * int32(dpi) / 96 }
+	statusHeight := clampInt32(panelWidth*26/1000, scaleMin(8), scaleMin(20))
 	statusFont := getOverlayFont(statusHeight, 600, "Microsoft YaHei UI")
-	statusEnFont := getOverlayFont(clampInt32(panelWidth*19/1000, 6, 15), 500, "Bahnschrift")
+	statusEnFont := getOverlayFont(clampInt32(panelWidth*19/1000, scaleMin(6), scaleMin(15)), 500, "Bahnschrift")
 	statusX := panel.Left + panelWidth*10/100
 	statusY := panel.Top + panelHeight*12/100
 	dotRadius := maxInt32(2, panelWidth*7/1000)

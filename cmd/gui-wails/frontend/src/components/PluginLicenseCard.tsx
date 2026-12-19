@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from 'react'
+import { FormEvent, useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
   Clock,
@@ -161,6 +161,16 @@ export function PluginLicenseCard({
   const [pendingAction, setPendingAction] = useState<'refresh' | 'activate' | 'unbind' | null>(null)
   const [actionError, setActionError] = useState('')
   const [pushedState, setPushedState] = useState<main.PluginLicenseStatus | null>(null)
+  const mountedRef = useRef(true)
+  const reqSeqRef = useRef(0)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      reqSeqRef.current++
+    }
+  }, [pluginName])
 
   useEffect(() => {
     setPushedState(null)
@@ -206,18 +216,23 @@ export function PluginLicenseCard({
   const isWorking = busy || pendingAction !== null
 
   const handleRefresh = async () => {
+    const seq = ++reqSeqRef.current
     setActionError('')
     setPendingAction('refresh')
     try {
       const next = onRefresh ? await onRefresh() : await GetPluginLicenseStatus(pluginName)
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
       if (next) {
         setPushedState(next)
         onLicenseEvent?.(next)
       }
     } catch (error) {
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
       setActionError(formatError(error))
     } finally {
-      setPendingAction(null)
+      if (mountedRef.current && seq === reqSeqRef.current) {
+        setPendingAction(null)
+      }
     }
   }
 
@@ -225,38 +240,48 @@ export function PluginLicenseCard({
     event.preventDefault()
     const trimmed = keyInput.trim()
     if (!trimmed) return
+    const seq = ++reqSeqRef.current
     setActionError('')
     setPendingAction('activate')
     try {
       const next = onActivate
         ? await onActivate(trimmed)
         : await ActivatePluginLicense(pluginName, trimmed)
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
       if (next) {
         setPushedState(next)
         onLicenseEvent?.(next)
       }
       setKeyInput('')
     } catch (error) {
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
       setActionError(formatError(error))
     } finally {
-      setPendingAction(null)
+      if (mountedRef.current && seq === reqSeqRef.current) {
+        setPendingAction(null)
+      }
     }
   }
 
   const handleConfirmUnbind = async () => {
+    const seq = ++reqSeqRef.current
     setActionError('')
     setPendingAction('unbind')
     try {
       const next = onUnbind ? await onUnbind() : await UnbindPluginLicense(pluginName)
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
       if (next) {
         setPushedState(next)
         onLicenseEvent?.(next)
       }
       setConfirmUnbind(false)
     } catch (error) {
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
       setActionError(formatError(error))
     } finally {
-      setPendingAction(null)
+      if (mountedRef.current && seq === reqSeqRef.current) {
+        setPendingAction(null)
+      }
     }
   }
 

@@ -297,9 +297,6 @@ func (t *systemTray) run(ready chan<- error) {
 
 	var msg trayMessage
 	for {
-		if t.stopped.Load() {
-			break
-		}
 		ret, _, _ := trayGetMessage.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
 		if int32(ret) <= 0 {
 			break
@@ -412,6 +409,9 @@ func (t *systemTray) windowProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 	}
 	switch uint32(msg) {
 	case trayCallbackMessage:
+		if t.stopped.Load() {
+			return 0
+		}
 		event := uint32(lParam) & 0xffff
 		switch event {
 		case 0x0203, 0x0202:
@@ -425,6 +425,9 @@ func (t *systemTray) windowProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 			return 0
 		}
 	case trayWMCommand:
+		if t.stopped.Load() {
+			return 0
+		}
 		switch uint32(wParam) & 0xffff {
 		case trayMenuShow:
 			go t.callShow()

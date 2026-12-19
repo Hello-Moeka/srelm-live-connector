@@ -353,3 +353,38 @@ func TestStageZipForAndCommitStagedPlugin(t *testing.T) {
 		t.Fatal("mismatched expectedName must fail")
 	}
 }
+
+func TestRecoverPluginTransactionsSkipsActiveStagedDir(t *testing.T) {
+	root := t.TempDir()
+	pluginsDir := filepath.Join(root, "plugins")
+	writePluginDir(t, pluginsDir, "demo", "1.0.0", "old.txt", "old")
+
+	zipPath := filepath.Join(root, "demo-v1.0.2.zip")
+	writeTestZip(t, zipPath, map[string]string{
+		"demo/plugin.json": `{"name":"demo","version":"1.0.2","pluginApiVersion":1,"eventSchemaVersion":1,"subscribe":[],"entry":{"command":["run.exe"]}}`,
+		"demo/run.exe":     "stub",
+		"demo/new.txt":     "new",
+	})
+
+	staged, err := StageZipFor(zipPath, pluginsDir, "demo")
+	if err != nil {
+		t.Fatalf("StageZipFor failed: %v", err)
+	}
+	defer staged.Cleanup()
+
+	// 并发发现或刷新触发 recoverPluginTransactions 时，不得误删正在暂存中的目录
+	if errs := recoverPluginTransactions(pluginsDir); len(errs) != 0 {
+		t.Fatalf("recoverPluginTransactions errors: %v", errs)
+	}
+	if _, err := os.Stat(staged.Dir); err != nil {
+		t.Fatalf("active staged dir was deleted by recoverPluginTransactions: %v", err)
+	}
+
+	installed, err := CommitStagedPlugin(pluginsDir, staged)
+	if err != nil {
+		t.Fatalf("CommitStagedPlugin after recover failed: %v", err)
+	}
+	if installed.Version != "1.0.2" {
+		t.Fatalf("version = %q, want 1.0.2", installed.Version)
+	}
+}

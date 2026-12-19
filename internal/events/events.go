@@ -160,8 +160,12 @@ func validateData(kind string, data map[string]any) error {
 		if _, err := requireText(data, "command", false); err != nil {
 			return err
 		}
-		if _, err := requireBool(data, "unknown"); err != nil {
+		unknown, err := requireBool(data, "unknown")
+		if err != nil {
 			return err
+		}
+		if !unknown {
+			return fmt.Errorf("system data.unknown must be true")
 		}
 	}
 	for key := range data {

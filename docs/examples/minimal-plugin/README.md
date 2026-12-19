@@ -1,6 +1,6 @@
 # 最小 Srelm 插件（`minimal-plugin`）
 
-这是一个零第三方依赖的 Go 插件最小可运行示例，演示如何接入 **Srelm 直播底座（`v1.3.1`）**：
+这是一个零第三方依赖的 Go 插件最小可运行示例，演示如何接入 **Srelm 直播底座（`v1.4.2`）**：
 
 - `plugin.json` 清单定义与 `configSchema` / `actions` / `status.fields`；
 - `ready`、`hello`、`event`、`command`、`ping/pong`、`shutdown` 与 `log` 协议闭环；

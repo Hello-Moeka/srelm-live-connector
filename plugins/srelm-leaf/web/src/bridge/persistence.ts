@@ -7,6 +7,7 @@ export interface BackendStateResponse {
   revision?: number;
   saveRevision?: number;
   clientId?: string;
+  leaderClientId?: string;
   writeToken?: string;
   save?: unknown;
   settings?: unknown;
@@ -21,13 +22,45 @@ export interface BackendDropMeta {
   updatedAt: string;
 }
 
-function readInitialUrlToken(): string {
-  if (typeof window === 'undefined' || !window.location) return '';
+const WRITE_TOKEN_STORAGE_KEY = 'srelm-leaf2-write-token';
+
+function readStoredWriteToken(): string {
+  if (typeof localStorage === 'undefined') return '';
   try {
-    return new URLSearchParams(window.location.search).get('token')?.trim() || '';
+    return localStorage.getItem(WRITE_TOKEN_STORAGE_KEY)?.trim() || '';
   } catch {
     return '';
   }
+}
+
+function persistWriteToken(token: string): void {
+  if (!token || typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(WRITE_TOKEN_STORAGE_KEY, token);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function readInitialUrlToken(): string {
+  if (typeof window === 'undefined' || !window.location) return '';
+  if (isReadonlyMode()) {
+    try {
+      return new URLSearchParams(window.location.search).get('token')?.trim() || '';
+    } catch {
+      return '';
+    }
+  }
+  try {
+    const fromUrl = new URLSearchParams(window.location.search).get('token')?.trim() || '';
+    if (fromUrl) {
+      persistWriteToken(fromUrl);
+      return fromUrl;
+    }
+  } catch {
+    // ignore
+  }
+  return readStoredWriteToken();
 }
 
 const localClientId =
@@ -36,6 +69,7 @@ let backendEnabled = false;
 let hydrating = false;
 let serverRevision = 0;
 let serverSaveRevision = 0;
+let lastInteractionAt = 0;
 let writeToken = readInitialUrlToken();
 let pendingPatch: Record<string, unknown> = {};
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -66,19 +100,31 @@ export function setServerSaveRevision(rev: number): void {
   }
 }
 
+export function recordUserInteraction(at = Date.now()): void {
+  if (typeof at === 'number' && Number.isFinite(at) && at > 0) {
+    lastInteractionAt = at;
+  }
+}
+
+export function isRecentlyInteractive(windowMs = 25000): boolean {
+  return lastInteractionAt > 0 && Date.now() - lastInteractionAt <= windowMs;
+}
+
 export function setWriteToken(token: string): void {
+  if (isReadonlyMode()) return;
   if (typeof token === 'string' && token.length > 0) {
     writeToken = token;
+    persistWriteToken(token);
   }
 }
 
 export function getWriteToken(): string {
-  return writeToken;
+  return isReadonlyMode() ? '' : writeToken;
 }
 
 function buildWriteHeaders(base?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = base ? { ...base } : {};
-  if (writeToken) {
+  if (!isReadonlyMode() && writeToken) {
     headers['X-Srelm-Token'] = writeToken;
   }
   return headers;
@@ -178,6 +224,7 @@ async function performSingleFlush(keepalive: boolean): Promise<void> {
       ...payload,
       baseRevision: serverRevision,
       clientId: localClientId,
+      interactive: isRecentlyInteractive(),
     };
     let body = JSON.stringify(bodyObj);
     let useKeepalive = keepalive && utf8ByteLength(body) <= KEEPALIVE_MAX_BYTES;
@@ -186,6 +233,7 @@ async function performSingleFlush(keepalive: boolean): Promise<void> {
         ...trimSaveBoardForKeepalive(payload),
         baseRevision: serverRevision,
         clientId: localClientId,
+        interactive: isRecentlyInteractive(),
       };
       body = JSON.stringify(bodyObj);
       useKeepalive = utf8ByteLength(body) <= KEEPALIVE_MAX_BYTES;
@@ -280,6 +328,7 @@ export async function clearSaveOnBackend(): Promise<void> {
         body: JSON.stringify({
           baseRevision: serverRevision,
           clientId: localClientId,
+          interactive: true,
           save: null,
         }),
         keepalive: true,

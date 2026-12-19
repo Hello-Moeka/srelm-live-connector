@@ -7,13 +7,18 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+
+	"lockchain-base/internal/fsutil"
 )
 
 const (
 	CurrentOnboardingVersion = 1
 	maxOnboardingBytes       = int64(256 << 10)
 )
+
+var onboardingTargetIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
 
 type OnboardingStep struct {
 	ID            string `json:"id"`
@@ -39,6 +44,16 @@ func LoadOnboarding(pluginDir string) (*OnboardingGuide, error) {
 		return nil, nil
 	}
 	path := filepath.Join(pluginDir, "onboarding.json")
+	if isReparse, err := fsutil.IsReparseOrSymlink(pluginDir); err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("检查插件目录属性失败：%w", err)
+	} else if err == nil && isReparse {
+		return nil, fmt.Errorf("插件目录不允许符号链接或目录联接点")
+	}
+	if isReparse, err := fsutil.IsReparseOrSymlink(path); err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("检查 onboarding.json 属性失败：%w", err)
+	} else if err == nil && isReparse {
+		return nil, fmt.Errorf("onboarding.json 不允许符号链接或目录联接点")
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -51,6 +66,9 @@ func LoadOnboarding(pluginDir string) (*OnboardingGuide, error) {
 	info, err := file.Stat()
 	if err != nil {
 		return nil, err
+	}
+	if fsutil.IsFileInfoReparseOrSymlink(info) || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("onboarding.json 必须是常规文件")
 	}
 	if info.Size() > maxOnboardingBytes {
 		return nil, fmt.Errorf("onboarding.json 超过大小上限 %d KB", maxOnboardingBytes>>10)
@@ -109,6 +127,9 @@ func parseOnboarding(b []byte) (*OnboardingGuide, error) {
 
 		if step.TargetID == "" {
 			return nil, fmt.Errorf("onboarding.json 步骤 %s 缺少 targetId", step.ID)
+		}
+		if !onboardingTargetIDPattern.MatchString(step.TargetID) {
+			return nil, fmt.Errorf("onboarding.json 步骤 %s 的 targetId 格式无效：%s", step.ID, step.TargetID)
 		}
 		if step.Title == "" {
 			return nil, fmt.Errorf("onboarding.json 步骤 %s 缺少 title", step.ID)

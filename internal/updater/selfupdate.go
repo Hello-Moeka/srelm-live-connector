@@ -219,7 +219,9 @@ func ApplyStagedBaseAndLaunch(
 		rollbackSupport()
 		_ = os.RemoveAll(backupDir)
 		_ = renameWithRetry(liveExe, stagedExe, 5, 100*time.Millisecond)
-		_ = renameWithRetry(oldExe, liveExe, 5, 100*time.Millisecond)
+		if rbErr := renameWithRetry(oldExe, liveExe, 5, 100*time.Millisecond); rbErr != nil {
+			return fmt.Errorf("启动新版主程序失败且回滚原程序失败（旧程序保留在 %s）: %w（回滚错误: %v）", oldExe, err, rbErr)
+		}
 		return fmt.Errorf("启动新版主程序失败（已自动回滚）: %w", err)
 	}
 
@@ -242,7 +244,11 @@ func CleanupAfterUpdate(appDir, exeName string) {
 	if err == nil {
 		for _, entry := range entries {
 			if entry.IsDir() && (strings.HasPrefix(entry.Name(), ".base-update-staging-") || strings.HasPrefix(entry.Name(), ".base-rollback-")) {
-				_ = os.RemoveAll(filepath.Join(cleanAppDir, entry.Name()))
+				target := filepath.Join(cleanAppDir, entry.Name())
+				if isReparse, rerr := fsutil.IsReparseOrSymlink(target); rerr != nil || isReparse {
+					continue
+				}
+				_ = os.RemoveAll(target)
 			}
 			if !entry.IsDir() && strings.HasPrefix(entry.Name(), ".update-write-test-") {
 				_ = os.Remove(filepath.Join(cleanAppDir, entry.Name()))
@@ -310,14 +316,17 @@ func syncStagedSupportFiles(stagedDir, appDir, backupDir, exeName string) (func(
 		if err != nil {
 			return err
 		}
+		if err := fsutil.EnsureNoReparseInChain(appDir, destPath); err != nil {
+			return err
+		}
 		if d.IsDir() {
 			return os.MkdirAll(destPath, 0755)
 		}
-		data, err := os.ReadFile(srcPath)
+		data, err := fsutil.ReadFileLimited(srcPath, maxBaseExtractBytes)
 		if err != nil {
 			return err
 		}
-		if prevRaw, rerr := os.ReadFile(destPath); rerr == nil {
+		if prevRaw, rerr := fsutil.ReadFileLimited(destPath, maxBaseExtractBytes); rerr == nil {
 			bakPath, jerr := safeJoinDir(backupDir, rel)
 			if jerr != nil {
 				return jerr
@@ -331,6 +340,8 @@ func syncStagedSupportFiles(stagedDir, appDir, backupDir, exeName string) (func(
 			backedUp = append(backedUp, backedUpFile{backupPath: bakPath, destPath: destPath})
 		} else if os.IsNotExist(rerr) {
 			createdFiles = append(createdFiles, destPath)
+		} else {
+			return rerr
 		}
 		return fsutil.WriteFileAtomic(destPath, data, 0644)
 	})
@@ -387,6 +398,9 @@ func isProtectedUserPath(slashRel string) bool {
 func cleanArchivePath(raw string) (string, error) {
 	if strings.Contains(raw, "\x00") {
 		return "", fmt.Errorf("归档条目含空字符")
+	}
+	if strings.Contains(raw, ":") {
+		return "", fmt.Errorf("归档条目不允许盘符或 NTFS 数据流路径: %s", raw)
 	}
 	slash := strings.ReplaceAll(raw, "\\", "/")
 	if strings.HasPrefix(slash, "/") {

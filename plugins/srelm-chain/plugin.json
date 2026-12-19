@@ -1,7 +1,7 @@
 {
   "name": "Srelm锁链整蛊",
   "displayName": "把你电脑锁起来",
-  "version": "1.1.15",
+  "version": "1.1.16",
   "pluginApiVersion": 1,
   "eventSchemaVersion": 1,
   "entry": {"command": ["Srelm锁链整蛊.exe"]},
@@ -56,6 +56,7 @@
         "type": "string",
         "title": "目标窗口",
         "x-order": 50,
+        "x-showWhen": {"mode": "window"},
         "default": "",
         "description": "窗口形态使用；仅在目标为前台时显示覆盖层，普通键鼠直通；启动插件后点击“扫描”选择目标窗口",
         "x-optionsCommand": "scan-windows"

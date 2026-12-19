@@ -33,6 +33,8 @@
           "targetId": {
             "type": "string",
             "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
             "description": "宿主详情页 DOM data-tour-id 目标标识。"
           },
           "tab": {

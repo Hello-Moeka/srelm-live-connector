@@ -10,8 +10,8 @@
 正式发布请从仓库根目录执行：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\build-app.ps1 -Version 1.3.1
-powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version 1.3.1
+powershell -ExecutionPolicy Bypass -File .\scripts\build-app.ps1 -Version 1.4.2
+powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version 1.4.2
 ```
 
 不要直接运行裸 `wails build` 作为发布构建，否则可能跳过 Windows 文件版本资源生成和发布包校验。

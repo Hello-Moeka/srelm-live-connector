@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -44,5 +47,39 @@ func TestMinimalPluginToleratesFutureBaseFieldsAndDedup(t *testing.T) {
 	}
 	if !gotAction || !gotPong {
 		t.Fatalf("missing expected frames: action=%v pong=%v output=%s", gotAction, gotPong, out.String())
+	}
+}
+
+func TestMinimalPluginCorruptConfigQuarantineAndConcurrentSend(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(cfgPath, []byte("{corrupt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	p := newPlugin(&out, dir)
+	if err := p.loadConfig(); err == nil || !strings.Contains(err.Error(), "corrupt-") {
+		t.Fatalf("expected corrupt config backup error, got %v", err)
+	}
+	if _, statErr := os.Stat(cfgPath); !os.IsNotExist(statErr) {
+		t.Fatalf("corrupt config.json should have been renamed aside, err=%v", statErr)
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				_ = p.log("info", "concurrent")
+			}
+		}()
+	}
+	wg.Wait()
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var m message
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("concurrent send produced corrupt JSON line %q: %v", line, err)
+		}
 	}
 }

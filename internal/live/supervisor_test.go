@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -408,5 +409,90 @@ func waitSupervisorState(
 		case <-timer.C:
 			return ConnectionStatus{}, false
 		}
+	}
+}
+
+func TestSupervisorStopPreventsTerminalStatusOverwrite(t *testing.T) {
+	s, err := NewSupervisor(SupervisorOptions{
+		ClientOptions: ClientOptions{Room: "123", UID: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.running = true
+	s.mu.Unlock()
+	s.Stop()
+	_ = s.finishTerminal(NewLiveError(CodeLoginRequired, "login required", true))
+	s.setReconnecting(1, time.Second, NewLiveError(CodeNetwork, "net", false))
+	if got := s.Status().State; got != ConnectionDisconnected {
+		t.Fatalf("state after Stop = %s, want %s", got, ConnectionDisconnected)
+	}
+}
+
+func TestSupervisorOnStateSerializedWithStop(t *testing.T) {
+	var (
+		inFlight atomic.Int32
+		overlap  atomic.Bool
+		mu       sync.Mutex
+		history  []ConnectionState
+	)
+	entered := make(chan struct{}, 4)
+	s, err := NewSupervisor(SupervisorOptions{
+		ClientOptions: ClientOptions{Room: "123", UID: 1},
+		OnState: func(status ConnectionStatus) {
+			if inFlight.Add(1) > 1 {
+				overlap.Store(true)
+			}
+			defer inFlight.Add(-1)
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			time.Sleep(30 * time.Millisecond)
+			mu.Lock()
+			history = append(history, status.State)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.running = true
+	gen := s.generation + 1
+	s.generation = gen
+	s.mu.Unlock()
+
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		s.acceptState(gen, ConnectionStatus{State: ConnectionAuthenticated, Room: "123"})
+	}()
+	go func() {
+		defer wg.Done()
+		s.setReconnecting(1, time.Second, NewLiveError(CodeNetwork, "net", false))
+	}()
+	go func() {
+		defer wg.Done()
+		_ = s.finishTerminal(NewLiveError(CodeLoginRequired, "login required", true))
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("OnState was not entered")
+	}
+	s.Stop()
+	wg.Wait()
+
+	if overlap.Load() {
+		t.Fatal("OnState callbacks ran concurrently")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(history) == 0 || history[len(history)-1] != ConnectionDisconnected {
+		t.Fatalf("last OnState = %v, want %s", history, ConnectionDisconnected)
 	}
 }

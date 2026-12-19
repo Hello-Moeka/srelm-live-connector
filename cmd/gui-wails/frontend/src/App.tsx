@@ -211,6 +211,7 @@ const interactTypes = [
 type SimulatorForm = {
   text: string
   giftName: string
+  blindGiftName: string
   giftQuantity: string
   giftUnitPrice: string
   guardLevel: string
@@ -219,11 +220,13 @@ type SimulatorForm = {
   interactType: string
   uid: string
   uname: string
+  face: string
 }
 
 const initialSimulatorForm: SimulatorForm = {
   text: '来了',
   giftName: '小心心',
+  blindGiftName: '',
   giftQuantity: '1',
   giftUnitPrice: '1',
   guardLevel: '3',
@@ -232,6 +235,7 @@ const initialSimulatorForm: SimulatorForm = {
   interactType: '2',
   uid: '10001',
   uname: '模拟用户',
+  face: '',
 }
 
 const subscriptionLabels: Record<string, string> = {
@@ -310,6 +314,8 @@ export default function App() {
   }, [compatibleUpdatableKey])
   const nextLogIdRef = useRef(1)
   const nextLogId = () => nextLogIdRef.current++
+  const detailSessionRef = useRef(0)
+  const activePluginNameRef = useRef('')
   const closeDialogRef = useRef<HTMLFormElement>(null)
   const confirmDialogRef = useRef<HTMLFormElement>(null)
   const startupUpdateDialogRef = useRef<HTMLFormElement>(null)
@@ -380,7 +386,7 @@ export default function App() {
         showNotice(`底座已切换为管理员身份运行${restored}${failedHint}`, next.failedMessages?.length ? 'info' : 'success')
       } else if (next.rollback) {
         showNotice(`底座已从已撤回版本 v${next.fromVersion} 安全回退至稳定版 v${next.toVersion}（配置与插件数据已保留${restored}）`, 'success')
-      } else {
+      } else if (next.toVersion) {
         showNotice(`底座已在线更新至 v${next.toVersion}${restored}`)
       }
     })
@@ -581,7 +587,11 @@ export default function App() {
       const live = next.plugins.find(
         (item) => item.name === current.plugin.name && item.running,
       )
-      if (!live) return null
+      if (!live) {
+        detailSessionRef.current += 1
+        activePluginNameRef.current = ''
+        return null
+      }
       return { ...current, plugin: live } as main.PluginDetail
     })
   }
@@ -715,8 +725,11 @@ export default function App() {
       showNotice('插件启动后才能进入其配置与文件页', 'info')
       return
     }
+    const session = ++detailSessionRef.current
+    activePluginNameRef.current = name
     await execute('enter-plugin', async () => {
       const next = await GetPluginDetail(name)
+      if (session !== detailSessionRef.current || activePluginNameRef.current !== name) return
       setDetail(next)
       setConfigDraft({ ...next.config })
       setScanOptions({})
@@ -724,13 +737,18 @@ export default function App() {
       setSelectedPlugin(name)
       if (next.plugin.license?.required && !next.plugin.licenseState) {
         void GetPluginLicenseStatus(name)
-          .then((status) => applyPluginLicense(name, status))
+          .then((status) => {
+            if (session !== detailSessionRef.current || activePluginNameRef.current !== name) return
+            applyPluginLicense(name, status)
+          })
           .catch(() => {})
       }
     })
   }
 
   const leaveDetail = () => {
+    detailSessionRef.current++
+    activePluginNameRef.current = ''
     setPluginTourOpen(false)
     setDetail(null)
     setPluginTab('overview')
@@ -818,12 +836,18 @@ export default function App() {
 
   const selectPage = (page: PageKey) => {
     setActivePage(page)
-    if (page === 'plugins' && detail) setDetail(null)
+    if (page === 'plugins' && detail) {
+      detailSessionRef.current++
+      activePluginNameRef.current = ''
+      setDetail(null)
+    }
   }
 
   const refreshPluginDetail = async (name: string) => {
+    const session = detailSessionRef.current
     try {
       const next = await GetPluginDetail(name)
+      if (session !== detailSessionRef.current || activePluginNameRef.current !== name) return
       setDetail(next)
     } catch {
       // 刷新失败时保留现有详情视图，避免打断编辑
@@ -1995,35 +2019,45 @@ export default function App() {
               onConfigChange={(key, value) =>
                 setConfigDraft((current) => ({ ...current, [key]: value }))
               }
-              onScan={(key) =>
-                execute(`scan:${key}`, async () => {
-                  const values = await ScanPluginOptions(detail.plugin.name, key)
+              onScan={(key) => {
+                const targetName = detail.plugin.name
+                const session = detailSessionRef.current
+                return execute(`scan:${key}`, async () => {
+                  const values = await ScanPluginOptions(targetName, key)
+                  if (session !== detailSessionRef.current || activePluginNameRef.current !== targetName) return
                   setScanOptions((current) => ({ ...current, [key]: values }))
                   if (values.length > 0) {
                     setConfigDraft((current) => ({ ...current, [key]: values[0] }))
                   }
                   showNotice(`已扫描到 ${values.length} 个可选项`, 'info')
                 })
-              }
-              onSaveConfig={() =>
-                execute(
+              }}
+              onSaveConfig={() => {
+                const targetName = detail.plugin.name
+                const session = detailSessionRef.current
+                const payload = { ...configDraft }
+                return execute(
                   'save-config',
                   async () => {
-                    const next = await SavePluginConfig(detail.plugin.name, configDraft)
+                    const next = await SavePluginConfig(targetName, payload)
+                    if (session !== detailSessionRef.current || activePluginNameRef.current !== targetName) return
                     setDetail(next)
                     setConfigDraft({ ...next.config })
                   },
                   '插件配置已保存',
                 )
-              }
+              }}
               onSaveFile={async (path, content) => {
+                const targetName = detail.plugin.name
+                const session = detailSessionRef.current
                 let saved = false
                 await execute(
                   `save-file:${path}`,
                   async () => {
-                    const next = await SavePluginFile(detail.plugin.name, path, content)
-                    setDetail(next)
+                    const next = await SavePluginFile(targetName, path, content)
                     saved = true
+                    if (session !== detailSessionRef.current || activePluginNameRef.current !== targetName) return
+                    setDetail(next)
                   },
                   '插件文件已保存',
                 )
@@ -3433,6 +3467,7 @@ function PluginDetailPage({
       </section>
 
       <PluginLicenseCard
+        key={detail.plugin.name}
         pluginName={detail.plugin.name}
         license={detail.plugin.license}
         licenseState={detail.plugin.licenseState}
@@ -4237,7 +4272,9 @@ function SimulatorPage({
       text: kind === 'danmu' ? form.text : kind === 'superchat' ? form.superchatText : '',
       uid: Number(form.uid),
       uname: form.uname.trim(),
+      face: form.face.trim() || undefined,
       giftName: kind === 'gift' ? form.giftName : '',
+      blindGiftName: kind === 'gift' && form.blindGiftName.trim() ? form.blindGiftName.trim() : undefined,
       quantity,
       unitPrice: kind === 'gift' ? Number(form.giftUnitPrice) : 0,
       guardLevel: kind === 'guard' ? Number(form.guardLevel) : 0,
@@ -4319,6 +4356,15 @@ function SimulatorPage({
                 />
                 <small>写入事件契约中的 `unitPrice`。</small>
               </label>
+              <label className="field">
+                <span>盲盒名称（可选）</span>
+                <input
+                  value={form.blindGiftName}
+                  onChange={(event) => update('blindGiftName', event.target.value)}
+                  placeholder="例如 心动盲盒"
+                />
+                <small>模拟盲盒爆出礼物时写入 `blindGiftName`。</small>
+              </label>
             </div>
           )}
           {kind === 'guard' && (
@@ -4396,6 +4442,14 @@ function SimulatorPage({
               <input
                 value={form.uname}
                 onChange={(event) => update('uname', event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>头像 URL（可选）</span>
+              <input
+                value={form.face}
+                onChange={(event) => update('face', event.target.value)}
+                placeholder="https://i0.hdslb.com/..."
               />
             </label>
           </div>

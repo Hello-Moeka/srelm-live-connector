@@ -1,5 +1,31 @@
 # Changelog
 
+## v1.4.2 - 2026-12-20
+
+全量代码审计与安全/并发/稳定性加固版本（闭环 8 项 High、16 项 Medium、14 项 Low 与 4 项 Info）：
+
+- **底座核心与桌面宿主 `v1.4.2`**：
+  - 修复更新器 `stallTimeoutReader.Read` 取消/超时后后台协程仍并发写切片的数据竞争，改为单 watchdog + `context.WithCancel`；禁止 `https -> http` 重定向降级；补充签名清单时间下界基线与损坏时间戳失败关闭校验；
+  - 强化 Windows NTFS 重解析点/Junction 祖先链防护、`.plugin-import-*` 事务清理、插件导入包运行时脏文件拦截与 IPC 行边界 `\r\n` 容差及 UTF-8 安全 `stderr` 截断；
+  - 修复损坏 `config.json` 在桌面端 UI 无法覆盖保存的自愈死锁（自动隔离备份 `.corrupt-*.bak`）；
+  - `runPluginAction` 对齐协议契约同步等待 8s 响应，并将 `"error"` 返回前端而不污染 `states`；
+  - 完善 `RestartAsAdmin` 与 `updateMgr.opMu` 互斥及 UAC 通过后的运行插件重采样；修复 `Supervisor.Stop()` 状态回写竞态、前端详情页切页竞态、`OnboardingTour` CSS 选择器转义与托盘线程 `WM_QUIT` 排空；
+  - `InstallPluginOnline` 增加包内清单 `Name`/`Version` 强一致性复核；模拟器页面补齐 `face` 与 `blindGiftName` 输入项；`updater:resumed` 避免早于前端就绪发射丢 Toast；
+  - 重构 `plugins/_echo-go` 为独立 `go.mod` 零底座依赖示例，并修复 `minimal-plugin` 并发写锁、快速通道 `pong` 与损坏配置隔离；
+  - `srelm-setup.iss` 改为严格按 `{app}\` 可执行路径前缀检测/关闭进程（不误伤其他便携版实例）、清理 `.exe.old` 并移除仓库残留的危险 NSIS 模板；发布脚本源站地址脱敏改由 `$env:SRELM_DEPLOY_SERVER` 提供；
+  - 补全 `srelm-leaf` 的 `VersionInfo` 注入校验，并排除 `docs/` 内临时编译产物进入发布包；
+  - 二轮零信任复审闭环：底座自更新启动失败自动回滚并按原启用状态恢复运行中插件（`restorePluginsAfterFailedBaseUpdate`）；`EditableFile` 清单反序列化补齐 `DisallowUnknownFields()` 严格校验。
+- **把你电脑锁起来 `v1.1.16`**：
+  - 拆分急停专用单槽位信号通道 `hookEmergencyCh`，杜绝高频减数积压丢包导致覆盖层卡死；
+  - Windows 端口顺延同时捕获 `WSAEADDRINUSE` 与 `WSAEACCES`（兼容 WSL2/Hyper-V 保留端口）；
+  - 合法非重复事件立即记入去重窗口；放宽 `e.Source` 与 `rules.Load` 实现 Tolerant Reader 前向兼容；`runtime-state.json` 损坏改为重命名隔离；
+  - `stdin` 读取快速直回 `pong` 与单业务 worker 分离；`waitNativeReady` 缩至 3s；OBS Cookie 按端口隔离并采用 HMAC-SHA256 派生值、`/assets/` 校验鉴权并支持纯 Cookie `EventSource`；修复 `reload-config` 缺失 `overlayToken` 未回写与高 DPI 辅助小字缩放。
+- **我爱捡叶子 `v1.0.10`**：
+  - 引入单写主控交互租约（`30s` TTL）与 `SaveDataV3.seenEventIds` 持久化去重水位，防止双端同开脑裂覆盖与重连重复计分；
+  - Cookie 按端口隔离并仅存放 HMAC-SHA256 派生只读值，写接口拒收 Cookie，`/api/*` 拦截跨端口 `same-site` 与端口不符 `Origin`，并放行外部链接携带 `?token=` 的顶层导航；
+  - SSE `id` 加入进程 `bootID` 前缀并按实际投递成功判定 `delivered`；`OnClientsChange` 串行有序上报并在 `Close` 后静默；
+  - `config.json` 损坏重命名隔离自愈；收敛自定义掉落物图片校验白名单拒绝 `image/x-icon`；修复教程叶跳过导致 `onScreen` 下溢、异步贴图恢复抹脏标记与缩略图 `ObjectURL` 泄漏；独立运行补齐本地数据目录回退与高价值状态 500ms 防抖落盘。
+
 ## v1.4.1 - 2026-12-20
 
 - **底座新增按需一键「以管理员身份重启」（解决 Windows UIPI 隔离）**：

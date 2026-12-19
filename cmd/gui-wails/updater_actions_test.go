@@ -31,8 +31,8 @@ func buildEchoPluginBytes(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	outPath := filepath.Join(t.TempDir(), "echo-plugin.exe")
-	cmd := exec.Command("go", "build", "-trimpath", "-o", outPath, "./plugins/_echo-go")
-	cmd.Dir = root
+	cmd := exec.Command("go", "build", "-trimpath", "-o", outPath, ".")
+	cmd.Dir = filepath.Join(root, "plugins", "_echo-go")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build echo plugin failed: %v\n%s", err, out)
 	}

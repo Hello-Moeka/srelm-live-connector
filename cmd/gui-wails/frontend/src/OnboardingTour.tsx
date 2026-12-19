@@ -36,6 +36,23 @@ export function pluginOnboardingStorageKey(pluginName: string): string {
   return `srelm-plugin-onboarding-v1:${pluginName}`
 }
 
+export function escapeTourTargetSelector(targetId: string): string {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return `[data-tour-id="${CSS.escape(targetId)}"]`
+  }
+  const escaped = targetId.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+  return `[data-tour-id="${escaped}"]`
+}
+
+export function findTourTarget(targetId: string): HTMLElement | null {
+  if (!targetId || typeof document === 'undefined') return null
+  try {
+    return document.querySelector<HTMLElement>(escapeTourTargetSelector(targetId))
+  } catch {
+    return null
+  }
+}
+
 export const BASE_ONBOARDING_STEPS: TourStep[] = [
   {
     id: 'base-nav',
@@ -232,7 +249,7 @@ export function OnboardingTour({
       setTargetRect(null)
       return
     }
-    const el = document.querySelector<HTMLElement>(`[data-tour-id="${stepTargetId}"]`)
+    const el = findTourTarget(stepTargetId)
     if (!el) {
       setTargetRect(null)
       return
@@ -263,7 +280,7 @@ export function OnboardingTour({
 
     let scrolled = false
     const scrollAndMeasure = () => {
-      const el = document.querySelector<HTMLElement>(`[data-tour-id="${stepTargetId}"]`)
+      const el = findTourTarget(stepTargetId)
       if (el && !scrolled) {
         scrolled = true
         el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' })
@@ -289,7 +306,7 @@ export function OnboardingTour({
     window.addEventListener('scroll', onReflow, true)
     let observer: ResizeObserver | null = null
     const el = stepTargetId
-      ? document.querySelector<HTMLElement>(`[data-tour-id="${stepTargetId}"]`)
+      ? findTourTarget(stepTargetId)
       : null
     if (el && typeof ResizeObserver !== 'undefined') {
       observer = new ResizeObserver(onReflow)

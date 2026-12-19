@@ -309,3 +309,30 @@ func TestLoadManifestLicenseValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestManifestRejectsInvalidSubscribeAndDuplicateActionsAndWhitespace(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "plugin.json")
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{"invalid subscribe kind", `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]},"subscribe":["superChat"]}`},
+		{"duplicate subscribe kind", `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]},"subscribe":["gift","gift"]}`},
+		{"duplicate action id", `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]},"subscribe":[],"actions":[{"id":"a1","label":"One"},{"id":"a1","label":"Two"}]}`},
+		{"whitespace version", `{"name":"demo","version":"   ","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]},"subscribe":[]}`},
+		{"whitespace command", `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["   "]},"subscribe":[]}`},
+		{"whitespace action label", `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]},"subscribe":[],"actions":[{"id":"a1","label":"  "}]}`},
+		{"duplicate editable path", `{"name":"demo","version":"1.0.0","pluginApiVersion":1,"eventSchemaVersion":1,"entry":{"command":["run.exe"]},"subscribe":[],"editableFiles":[{"path":"a.json","label":"A"},{"path":"./a.json","label":"B"}]}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(p, []byte(tc.raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadManifest(p); err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+		})
+	}
+}

@@ -52,7 +52,7 @@ func EvaluateRule(rule Rule, event events.Event, current int64) TestResult {
 		name := stringValue(event.Data["giftName"])
 		blindName := stringValue(event.Data["blindGiftName"])
 		quantity := int64Value(event.Data["quantity"])
-		add("礼物名称", name == rule.Match.GiftName || blindName == rule.Match.GiftName,
+		add("礼物名称", giftNameMatches(name, rule.Match.GiftName) || giftNameMatches(blindName, rule.Match.GiftName),
 			fmt.Sprintf("需要 %s，收到礼物 %s / 盲盒 %s", rule.Match.GiftName, name, blindName))
 		minQuantity := effectiveMinQuantity(rule.Match.MinQuantity)
 		add("最低数量", quantity >= minQuantity,
@@ -213,6 +213,12 @@ func containsUID(uids []int64, uid int64) bool {
 		}
 	}
 	return false
+}
+
+func giftNameMatches(actual, expected string) bool {
+	a := strings.TrimSpace(actual)
+	e := strings.TrimSpace(expected)
+	return a != "" && e != "" && strings.EqualFold(a, e)
 }
 
 func effectiveMinQuantity(value int64) int64 {

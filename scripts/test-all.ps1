@@ -74,6 +74,19 @@ Invoke-Step -Name "最小示例插件 Go 静态检查 (go vet)" -WorkDir $minima
     go vet ./...
 }
 
+$echoGoDir = Join-Path $root "plugins\_echo-go"
+Invoke-Step -Name "联调示例插件 _echo-go Go 静态检查与构建" -WorkDir $echoGoDir -Action {
+    go vet ./...
+    if ($LASTEXITCODE -ne 0) { return }
+    $tmpExe = Join-Path ([System.IO.Path]::GetTempPath()) ("srelm-echo-go-" + [guid]::NewGuid().ToString("N") + ".exe")
+    try {
+        go build -trimpath -o $tmpExe .
+    }
+    finally {
+        Remove-Item -LiteralPath $tmpExe -Force -ErrorAction SilentlyContinue
+    }
+}
+
 $leafDir = Join-Path $root "plugins\srelm-leaf"
 $leafEmbedDir = Join-Path $leafDir "internal\server\dist"
 $createdLeafPlaceholder = $false

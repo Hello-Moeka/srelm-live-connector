@@ -1076,4 +1076,42 @@ describe('Leaf game formulas and Srelm bridge', () => {
     expect(idbData.has('stale-id')).toBe(false);
     expect(idbData.has('remote-new')).toBe(true);
   });
+
+  it('persists seenEventIds in save payload and suppresses SSE replay double-counting', () => {
+    const evId = 'persist-dedup-event-1';
+    const beforeLeaves = leafQueue.state.shiftLeaves;
+    expect(
+      processIncomingLeafEvent({
+        id: evId,
+        kind: 'gift',
+        price: 10,
+        giftName: '小花花',
+        userName: '测试观众',
+      })
+    ).toBe(true);
+    const afterFirst = leafQueue.state.shiftLeaves;
+    expect(afterFirst).toBeGreaterThan(beforeLeaves);
+
+    const saved = buildSavePayload();
+    expect(saved.seenEventIds).toContain(evId);
+
+    // 模拟新标签页载入同一存档后再次收到 SSE 补发帧
+    const freshId = 'persist-dedup-event-2';
+    const rehydrated = parseSavePayload(
+      JSON.stringify({ ...saved, seenEventIds: [freshId] })
+    );
+    expect(rehydrated).not.toBeNull();
+    applySavePayload(rehydrated!);
+    const countBeforeReplay = leafQueue.state.shiftLeaves;
+    expect(
+      processIncomingLeafEvent({
+        id: freshId,
+        kind: 'gift',
+        price: 10,
+        giftName: '小花花',
+        userName: '测试观众',
+      })
+    ).toBe(false);
+    expect(leafQueue.state.shiftLeaves).toBe(countBeforeReplay);
+  });
 });

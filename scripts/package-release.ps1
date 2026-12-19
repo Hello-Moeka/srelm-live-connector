@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = "1.4.1",
+    [string]$Version = "1.4.2",
     [string]$LeafPluginDir = "",
     [switch]$SkipInstaller
 )
@@ -94,6 +94,11 @@ if ([string]::IsNullOrWhiteSpace($pluginVersionInfo.FileVersion) -or
     $pluginVersionInfo.FileVersion -notlike "$pluginVersion*") {
     throw "插件版本 $($pluginVersionInfo.FileVersion) 与清单版本 $pluginVersion 不一致"
 }
+$leafVersionInfo = (Get-Item -LiteralPath $leafExe).VersionInfo
+if ([string]::IsNullOrWhiteSpace($leafVersionInfo.FileVersion) -or
+    $leafVersionInfo.FileVersion -notlike "$leafVersion*") {
+    throw "插件 $leafPluginName 版本 $($leafVersionInfo.FileVersion) 与清单版本 $leafVersion 不一致"
+}
 $guiVersionInfo = (Get-Item -LiteralPath $guiExe).VersionInfo
 if ([string]::IsNullOrWhiteSpace($guiVersionInfo.FileVersion) -or
     [string]::IsNullOrWhiteSpace($guiVersionInfo.ProductVersion)) {
@@ -180,10 +185,26 @@ function Write-AppConfig {
 function Copy-DirectoryContents {
     param(
         [Parameter(Mandatory = $true)][string]$Source,
-        [Parameter(Mandatory = $true)][string]$Destination
+        [Parameter(Mandatory = $true)][string]$Destination,
+        [switch]$ExcludeBuildArtifacts
     )
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
-    Get-ChildItem -LiteralPath $Source -Force | Copy-Item -Destination $Destination -Recurse -Force
+    foreach ($item in Get-ChildItem -LiteralPath $Source -Force) {
+        if ($ExcludeBuildArtifacts) {
+            if ($item.PSIsContainer -and ($item.Name -eq "node_modules" -or $item.Name -eq "dist")) {
+                continue
+            }
+            if (-not $item.PSIsContainer -and ($item.Extension -eq ".exe" -or $item.Extension -eq ".test" -or $item.Extension -eq ".syso")) {
+                continue
+            }
+        }
+        $target = Join-Path $Destination $item.Name
+        if ($item.PSIsContainer) {
+            Copy-DirectoryContents -Source $item.FullName -Destination $target -ExcludeBuildArtifacts:$ExcludeBuildArtifacts
+        } else {
+            Copy-Item -LiteralPath $item.FullName -Destination $target -Force
+        }
+    }
 }
 
 function Copy-ReleaseDocs {
@@ -194,7 +215,7 @@ function Copy-ReleaseDocs {
     Copy-Item -LiteralPath $licensePath -Destination $Destination
     Copy-Item -LiteralPath $fontLicensePath -Destination (Join-Path $Destination "OFL.txt")
     Copy-DirectoryContents -Source (Join-Path $root "contracts") -Destination (Join-Path $Destination "contracts")
-    Copy-DirectoryContents -Source (Join-Path $root "docs") -Destination (Join-Path $Destination "docs")
+    Copy-DirectoryContents -Source (Join-Path $root "docs") -Destination (Join-Path $Destination "docs") -ExcludeBuildArtifacts
     Copy-DirectoryContents -Source $readmeAssetsDir -Destination (Join-Path $Destination "assets\readme")
 }
 

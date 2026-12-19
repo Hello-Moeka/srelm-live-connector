@@ -12,7 +12,7 @@ import (
 
 const (
 	defaultAvatarEndpoint   = "https://api.bilibili.com/x/web-interface/card"
-	defaultAvatarTimeout    = 900 * time.Millisecond
+	defaultAvatarTimeout    = 800 * time.Millisecond
 	defaultAvatarMaxEntries = 2048
 	defaultAvatarSuccessTTL = 6 * time.Hour
 	defaultAvatarFailTTL    = 60 * time.Second
@@ -53,9 +53,13 @@ type AvatarResolver struct {
 }
 
 func NewAvatarResolver(options AvatarResolverOptions) *AvatarResolver {
-	client := options.HTTPClient
-	if client == nil {
+	var client *http.Client
+	if options.HTTPClient == nil {
 		client = &http.Client{Timeout: defaultAvatarTimeout}
+	} else {
+		clientCopy := *options.HTTPClient
+		clientCopy.Jar = nil
+		client = &clientCopy
 	}
 	endpoint := strings.TrimSpace(options.Endpoint)
 	if endpoint == "" {

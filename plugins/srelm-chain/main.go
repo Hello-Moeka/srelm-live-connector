@@ -3,8 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -195,50 +198,56 @@ func protocolLog(level, msg string) {
 }
 
 const (
-	chainTokenCookieName   = "srelm_chain_token"
+	pluginVersion          = "1.1.16"
+	chainTokenCookiePrefix = "srelm_chain_session_"
 	chainTokenCookieMaxAge = 30 * 24 * 3600
 )
 
+func chainSessionCookieName(port string) string {
+	p := strings.TrimSpace(port)
+	if p == "" {
+		p = "17880"
+	}
+	return chainTokenCookiePrefix + p
+}
+
+func deriveChainCookieToken(overlayToken, port string) string {
+	mac := hmac.New(sha256.New, []byte(overlayToken))
+	mac.Write([]byte("chain-cookie-ro:"))
+	mac.Write([]byte(strings.TrimSpace(port)))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 func authorizeRequest(r *http.Request) (ok bool, explicit bool, tok string) {
-	want := configSnapshot().OverlayToken
+	c := configSnapshot()
+	want := c.OverlayToken
 	if want == "" {
 		return false, false, ""
 	}
-	cands := make([]struct {
-		value    string
-		explicit bool
-	}, 0, 4)
+	explicitCands := make([]string, 0, 3)
 	if v := strings.TrimSpace(r.Header.Get("X-Srelm-Token")); v != "" {
-		cands = append(cands, struct {
-			value    string
-			explicit bool
-		}{value: v, explicit: true})
+		explicitCands = append(explicitCands, v)
 	}
 	if auth := strings.TrimSpace(r.Header.Get("Authorization")); len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
 		if v := strings.TrimSpace(auth[7:]); v != "" {
-			cands = append(cands, struct {
-				value    string
-				explicit bool
-			}{value: v, explicit: true})
+			explicitCands = append(explicitCands, v)
 		}
 	}
 	if v := strings.TrimSpace(r.URL.Query().Get("token")); v != "" {
-		cands = append(cands, struct {
-			value    string
-			explicit bool
-		}{value: v, explicit: true})
+		explicitCands = append(explicitCands, v)
 	}
-	if c, err := r.Cookie(chainTokenCookieName); err == nil {
-		if v := strings.TrimSpace(c.Value); v != "" {
-			cands = append(cands, struct {
-				value    string
-				explicit bool
-			}{value: v, explicit: false})
+	for _, cand := range explicitCands {
+		if len(cand) == len(want) && subtle.ConstantTimeCompare([]byte(cand), []byte(want)) == 1 {
+			return true, true, cand
 		}
 	}
-	for _, cand := range cands {
-		if len(cand.value) == len(want) && subtle.ConstantTimeCompare([]byte(cand.value), []byte(want)) == 1 {
-			return true, cand.explicit, cand.value
+	cookieName := chainSessionCookieName(c.OverlayPort)
+	if ck, err := r.Cookie(cookieName); err == nil {
+		if v := strings.TrimSpace(ck.Value); v != "" {
+			wantCookie := deriveChainCookieToken(want, c.OverlayPort)
+			if len(v) == len(wantCookie) && subtle.ConstantTimeCompare([]byte(v), []byte(wantCookie)) == 1 {
+				return true, false, ""
+			}
 		}
 	}
 	return false, false, ""
@@ -250,9 +259,10 @@ func authorized(r *http.Request) bool {
 }
 
 func setChainTokenCookie(w http.ResponseWriter, tok string) {
+	port := configSnapshot().OverlayPort
 	http.SetCookie(w, &http.Cookie{
-		Name:     chainTokenCookieName,
-		Value:    tok,
+		Name:     chainSessionCookieName(port),
+		Value:    deriveChainCookieToken(tok, port),
 		Path:     "/",
 		MaxAge:   chainTokenCookieMaxAge,
 		HttpOnly: true,
@@ -278,9 +288,25 @@ func localOverlayMiddleware(next http.Handler) http.Handler {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
-		if site := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); site == "cross-site" {
-			http.Error(w, "forbidden cross-site request", http.StatusForbidden)
-			return
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+			u, err := url.Parse(origin)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !strings.EqualFold(u.Host, r.Host) {
+				http.Error(w, "forbidden cross-origin request", http.StatusForbidden)
+				return
+			}
+		}
+		site := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+		mode := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Mode")))
+		if site != "" && site != "same-origin" && site != "none" {
+			// Allow opening /overlay from external links when explicitly carrying ?token=
+			isOverlayNav := r.URL.Path == "/overlay" &&
+				(r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+				mode == "navigate" &&
+				strings.TrimSpace(r.URL.Query().Get("token")) != ""
+			if !isOverlayNav {
+				http.Error(w, "forbidden cross-site request", http.StatusForbidden)
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -304,7 +330,7 @@ func listenOverlay(startPort int) (net.Listener, int, error) {
 		if err == nil {
 			return listener, port, nil
 		}
-		if !errors.Is(err, windows.WSAEADDRINUSE) {
+		if !errors.Is(err, windows.WSAEADDRINUSE) && !errors.Is(err, windows.WSAEACCES) {
 			return nil, 0, err
 		}
 	}
@@ -335,6 +361,11 @@ func overlayHandler(w http.ResponseWriter, r *http.Request) {
 func overlayAssetHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !authorized(r) {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	var name string
@@ -886,7 +917,8 @@ function enqueueState(state) {
 
 async function pollState() {
   try {
-    const response = await fetch("/state?token=" + encodeURIComponent(token), {cache: "no-store"});
+    const query = token ? "?token=" + encodeURIComponent(token) : "";
+    const response = await fetch("/state" + query, {cache: "no-store", credentials: "same-origin"});
     if (!response.ok) throw new Error("state unavailable");
     enqueueState(await response.json());
   } catch (_) {
@@ -907,11 +939,12 @@ function startPolling() {
 }
 
 function startStateStream() {
-  if (!window.EventSource || !token) {
+  if (!window.EventSource) {
     startPolling();
     return;
   }
-  eventSource = new EventSource("/events?token=" + encodeURIComponent(token));
+  const query = token ? "?token=" + encodeURIComponent(token) : "";
+  eventSource = new EventSource("/events" + query);
   eventSource.addEventListener("state", (event) => {
     try {
       enqueueState(JSON.parse(event.data));
@@ -1084,7 +1117,7 @@ func main() {
 
 	if os.Getenv("CHAIN_NATIVE") != "0" {
 		startController()
-		if err := waitNativeReady(5 * time.Second); err != nil {
+		if err := waitNativeReady(3 * time.Second); err != nil {
 			fmt.Fprintln(os.Stderr, "native init failed:", err)
 			protocolLog("error", "把你电脑锁起来原生层初始化失败，插件退出："+err.Error())
 			os.Exit(4)
@@ -1098,209 +1131,354 @@ func main() {
 	_ = emit(ipc.Message{
 		Type:    "ready",
 		ID:      "r1",
-		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.15"}),
+		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": pluginVersion}),
 	})
+	_ = emitState("state-init")
 	go emitStateChanges()
 
-	_ = ipc.ScanLinesRecovering(os.Stdin, func(m ipc.Message) error {
-		switch m.Type {
-		case "event":
-			var e events.Event
-			if err := json.Unmarshal(m.Payload, &e); err != nil {
-				protocolLog("warn", "收到无法解析的事件已忽略："+err.Error())
-				return nil
-			}
-			if err := validateIncomingEvent(e); err != nil {
-				protocolLog("warn", "收到不合法事件已忽略："+err.Error())
-				return nil
-			}
-			if isSeenEventID(e.ID) {
-				protocolLog("debug", "重复事件已忽略："+e.ID)
-				return nil
-			}
-			changed := false
-			nextCount := 0
-			st.UpdateCount(func(current int) int {
-				next := eventrules.ApplyRules(rs, e, int64(current))
-				if next > math.MaxInt32 {
-					next = math.MaxInt32
-				} else if next < math.MinInt32 {
-					next = math.MinInt32
+	// Fast-path ping handling: read loop answers pong directly so slow business
+	// commands or rule reloads can never stall base heartbeat probes. Commands
+	// and events use separate queues with command priority so event floods
+	// cannot drop host commands.
+	commandCh := make(chan ipc.Message, 64)
+	eventCh := make(chan ipc.Message, 256)
+	shutdownCh := make(chan struct{}, 1)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		handleMessage := func(m ipc.Message) error {
+			switch m.Type {
+			case "event":
+				var e events.Event
+				if err := json.Unmarshal(m.Payload, &e); err != nil {
+					protocolLog("warn", "收到无法解析的事件已忽略："+err.Error())
+					return nil
 				}
-				changed = next != int64(current)
-				nextCount = int(next)
-				return int(next)
-			})
-			if changed {
+				if err := validateIncomingEvent(e); err != nil {
+					protocolLog("warn", "收到不合法事件已忽略："+err.Error())
+					return nil
+				}
+				if isSeenEventID(e.ID) {
+					protocolLog("debug", "重复事件已忽略："+e.ID)
+					return nil
+				}
+				// Always record validated event IDs regardless of whether count changed,
+				// preventing replay of zero-delta events from affecting a later round.
 				recordSeenEventID(e.ID)
-				if nextCount <= 0 {
-					cancelResumeCountdown()
+				changed := false
+				nextCount := 0
+				st.UpdateCount(func(current int) int {
+					next := eventrules.ApplyRules(rs, e, int64(current))
+					if next > math.MaxInt32 {
+						next = math.MaxInt32
+					} else if next < math.MinInt32 {
+						next = math.MinInt32
+					}
+					changed = next != int64(current)
+					nextCount = int(next)
+					return int(next)
+				})
+				if changed {
+					if nextCount <= 0 {
+						cancelResumeCountdown()
+					}
+					syncHooks()
+					return emitState(m.ID)
 				}
-				syncHooks()
+				return nil
+			case "command":
+				var command pluginCommand
+				if err := json.Unmarshal(m.Payload, &command); err != nil {
+					msg := "无法解析命令：" + err.Error()
+					protocolLog("warn", "收到无法解析的命令已忽略："+err.Error())
+					return emit(ipc.Message{
+						Type:    "action",
+						ID:      m.ID,
+						Payload: ipc.MustPayload(map[string]any{"error": msg}),
+					})
+				}
+				switch command.Cmd {
+				case "resume":
+					startResumeCountdown()
+				case "end":
+					cancelResumeCountdown()
+					st.EndRound()
+					scheduleRuntimeStateSave()
+					syncHooks()
+					wakeOverlay()
+				case "set-count":
+					value, err := setCountValue(command)
+					if err != nil {
+						message := "设置数量失败：value 必须是非负整数"
+						protocolLog("warn", message)
+						return emit(ipc.Message{
+							Type: "action",
+							ID:   m.ID,
+							Payload: ipc.MustPayload(map[string]any{
+								"error": message,
+							}),
+						})
+					}
+					if value <= 0 {
+						cancelResumeCountdown()
+					}
+					st.SetCount(value)
+					scheduleRuntimeStateSave()
+					syncHooks()
+					wakeOverlay()
+					protocolLog("info", fmt.Sprintf("剩余次数已手动设置为 %d", value))
+				case "scan-windows":
+					titles := make([]string, 0, 32)
+					for _, item := range listWindows() {
+						titles = append(titles, item.Title)
+					}
+					return emit(ipc.Message{
+						Type: "action",
+						ID:   m.ID,
+						Payload: ipc.MustPayload(map[string]any{
+							"options": map[string]any{"targetTitle": titles},
+						}),
+					})
+				case "reload-rules":
+					loaded, err := rules.Load(rulesPath)
+					if err != nil {
+						protocolLog("error", "reload rules failed: "+err.Error())
+						return emit(ipc.Message{
+							Type: "action",
+							ID:   m.ID,
+							Payload: ipc.MustPayload(map[string]any{
+								"eventRules": map[string]any{"ok": false, "error": err.Error()},
+							}),
+						})
+					}
+					rs = loaded
+					protocolLog("info", "rules reloaded")
+					return emit(ipc.Message{
+						Type: "action",
+						ID:   m.ID,
+						Payload: ipc.MustPayload(map[string]any{
+							"eventRules": map[string]any{"ok": true},
+						}),
+					})
+				case "test-rules":
+					event := eventFromTestInput(command.Rule, command.Input)
+					result := eventrules.EvaluateRule(command.Rule, event, command.Input.Current)
+					return emit(ipc.Message{
+						Type: "action",
+						ID:   m.ID,
+						Payload: ipc.MustPayload(map[string]any{
+							"result": result,
+						}),
+					})
+				case "reload-config":
+					cfgPath := pluginDataPath("config.json")
+					next, hasDiskToken, err := readPluginConfigWithTokenFlag(cfgPath)
+					if err != nil {
+						msg := "配置校验失败：" + err.Error()
+						protocolLog("error", "reload config failed: "+err.Error())
+						return emit(ipc.Message{
+							Type: "action",
+							ID:   m.ID,
+							Payload: ipc.MustPayload(map[string]any{
+								"error": msg,
+							}),
+						})
+					}
+					current := configSnapshot()
+					if !hasDiskToken {
+						if strings.TrimSpace(current.OverlayToken) != "" && current.OverlayToken != "srelm-chain" {
+							next.OverlayToken = current.OverlayToken
+						}
+						if saveErr := savePluginConfigDirect(cfgPath, next); saveErr != nil {
+							protocolLog("warn", "回写缺失的 overlayToken 失败："+saveErr.Error())
+						}
+					}
+					restartRequired := next.OverlayPort != current.OverlayPort
+					if restartRequired {
+						next.OverlayPort = current.OverlayPort
+						protocolLog("warn", "浏览器源端口变更需重启插件生效，已继续使用旧端口")
+					}
+					applyPluginConfig(next)
+					syncHooks()
+					protocolLog("info", "把你电脑锁起来配置已重载")
+					if restartRequired {
+						publishLiveState()
+						state := currentBrowserState()
+						return emit(ipc.Message{
+							Type: "action",
+							ID:   m.ID,
+							Payload: ipc.MustPayload(map[string]any{
+								"restartRequired":  true,
+								"reason":           "overlayPort",
+								"mode":             state.Mode,
+								"browserSourceUrl": browserSourceURL(),
+							}),
+						})
+					}
+				}
 				return emitState(m.ID)
 			}
 			return nil
-		case "ping":
-			return emit(ipc.Message{Type: "pong", ID: m.ID})
-		case "command":
-			var command pluginCommand
-			if err := json.Unmarshal(m.Payload, &command); err != nil {
-				protocolLog("warn", "收到无法解析的命令已忽略："+err.Error())
-				return nil
+		}
+
+		drainPending := func() {
+			dqCmd := commandCh
+			dqEv := eventCh
+			for {
+				if dqCmd != nil {
+					select {
+					case m, ok := <-dqCmd:
+						if ok {
+							_ = handleMessage(m)
+						} else {
+							dqCmd = nil
+						}
+						continue
+					default:
+					}
+				}
+				if dqEv != nil {
+					select {
+					case m, ok := <-dqEv:
+						if ok {
+							_ = handleMessage(m)
+						} else {
+							dqEv = nil
+						}
+						continue
+					default:
+					}
+				}
+				return
 			}
-			switch command.Cmd {
-			case "resume":
-				startResumeCountdown()
-			case "end":
-				cancelResumeCountdown()
-				st.EndRound()
-				scheduleRuntimeStateSave()
-				syncHooks()
-				wakeOverlay()
-			case "set-count":
-				value, err := setCountValue(command)
-				if err != nil {
-					message := "设置数量失败：value 必须是非负整数"
-					protocolLog("warn", message)
-					return emit(ipc.Message{
-						Type: "action",
-						ID:   m.ID,
-						Payload: ipc.MustPayload(map[string]any{
-							"error": message,
-						}),
-					})
-				}
-				if value <= 0 {
-					cancelResumeCountdown()
-				}
-				st.SetCount(value)
-				scheduleRuntimeStateSave()
-				syncHooks()
-				wakeOverlay()
-				protocolLog("info", fmt.Sprintf("剩余次数已手动设置为 %d", value))
-			case "scan-windows":
-				titles := make([]string, 0, 32)
-				for _, item := range listWindows() {
-					titles = append(titles, item.Title)
-				}
-				return emit(ipc.Message{
-					Type: "action",
-					ID:   m.ID,
-					Payload: ipc.MustPayload(map[string]any{
-						"options": map[string]any{"targetTitle": titles},
-					}),
-				})
-			case "reload-rules":
-				loaded, err := rules.Load(rulesPath)
-				if err != nil {
-					protocolLog("error", "reload rules failed: "+err.Error())
-					return emit(ipc.Message{
-						Type: "action",
-						ID:   m.ID,
-						Payload: ipc.MustPayload(map[string]any{
-							"eventRules": map[string]any{"ok": false, "error": err.Error()},
-						}),
-					})
-				}
-				rs = loaded
-				protocolLog("info", "rules reloaded")
-				return emit(ipc.Message{
-					Type: "action",
-					ID:   m.ID,
-					Payload: ipc.MustPayload(map[string]any{
-						"eventRules": map[string]any{"ok": true},
-					}),
-				})
-			case "test-rules":
-				event := eventFromTestInput(command.Rule, command.Input)
-				result := eventrules.EvaluateRule(command.Rule, event, command.Input.Current)
-				return emit(ipc.Message{
-					Type: "action",
-					ID:   m.ID,
-					Payload: ipc.MustPayload(map[string]any{
-						"result": result,
-					}),
-				})
-			case "reload-config":
-				next, err := readPluginConfig(pluginDataPath("config.json"))
-				if err != nil {
-					msg := "配置校验失败：" + err.Error()
-					protocolLog("error", "reload config failed: "+err.Error())
-					return emit(ipc.Message{
-						Type: "action",
-						ID:   m.ID,
-						Payload: ipc.MustPayload(map[string]any{
-							"error": msg,
-						}),
-					})
-				}
-				current := configSnapshot()
-				restartRequired := next.OverlayPort != current.OverlayPort
-				if restartRequired {
-					next.OverlayPort = current.OverlayPort
-					protocolLog("warn", "浏览器源端口变更需重启插件生效，已继续使用旧端口")
-				}
-				applyPluginConfig(next)
-				syncHooks()
-				protocolLog("info", "把你电脑锁起来配置已重载")
-				if restartRequired {
-					return emit(ipc.Message{
-						Type: "action",
-						ID:   m.ID,
-						Payload: ipc.MustPayload(map[string]any{
-							"restartRequired": true,
-							"reason":          "overlayPort",
-						}),
-					})
+		}
+
+		cmdQ := commandCh
+		evQ := eventCh
+		for cmdQ != nil || evQ != nil {
+			if cmdQ != nil {
+				select {
+				case <-shutdownCh:
+					drainPending()
+					return
+				case m, ok := <-cmdQ:
+					if !ok {
+						cmdQ = nil
+						continue
+					}
+					_ = handleMessage(m)
+					continue
+				default:
 				}
 			}
-			return emitState(m.ID)
-		case "shutdown":
-			hooksOn.Store(false)
-			cancelResumeCountdown()
-			liveStateEvents.close()
-			var wg sync.WaitGroup
+			select {
+			case <-shutdownCh:
+				drainPending()
+				return
+			case m, ok := <-cmdQ:
+				if !ok {
+					cmdQ = nil
+					continue
+				}
+				_ = handleMessage(m)
+			case m, ok := <-evQ:
+				if !ok {
+					evQ = nil
+					continue
+				}
+				_ = handleMessage(m)
+			}
+		}
+	}()
+
+	cleanup := func(waitWorker time.Duration) {
+		select {
+		case shutdownCh <- struct{}{}:
+		default:
+		}
+		select {
+		case <-workerDone:
+		case <-time.After(waitWorker):
+		}
+		hooksOn.Store(false)
+		cancelResumeCountdown()
+		liveStateEvents.close()
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), 350*time.Millisecond)
+			if err := srv.Shutdown(shutdownContext); err != nil {
+				protocolLog("warn", "浏览器源 HTTP 服务停止超时："+err.Error())
+			}
+			cancelShutdown()
+		}()
+		if os.Getenv("CHAIN_NATIVE") != "0" {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), 350*time.Millisecond)
-				if err := srv.Shutdown(shutdownContext); err != nil {
-					protocolLog("warn", "浏览器源 HTTP 服务停止超时："+err.Error())
+				if !stopHookThread(350 * time.Millisecond) {
+					protocolLog("warn", "键鼠钩子线程未在超时内退出")
 				}
-				cancelShutdown()
 			}()
-			if os.Getenv("CHAIN_NATIVE") != "0" {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					if !stopHookThread(350 * time.Millisecond) {
-						protocolLog("warn", "键鼠钩子线程未在超时内退出")
-					}
-				}()
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					if !requestOverlayShutdown(350 * time.Millisecond) {
-						protocolLog("warn", "覆盖层线程未在超时内退出")
-					}
-				}()
-			}
-			flushRuntimeState()
-			doneCh := make(chan struct{})
+			wg.Add(1)
 			go func() {
-				wg.Wait()
-				close(doneCh)
+				defer wg.Done()
+				if !requestOverlayShutdown(350 * time.Millisecond) {
+					protocolLog("warn", "覆盖层线程未在超时内退出")
+				}
 			}()
-			select {
-			case <-doneCh:
-			case <-time.After(450 * time.Millisecond):
-			}
+		}
+		flushRuntimeState()
+		doneCh := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(doneCh)
+		}()
+		select {
+		case <-doneCh:
+		case <-time.After(450 * time.Millisecond):
+		}
+	}
+
+	_ = ipc.ScanLinesRecovering(os.Stdin, func(m ipc.Message) error {
+		switch m.Type {
+		case "ping":
+			return emit(ipc.Message{Type: "pong", ID: m.ID})
+		case "shutdown":
+			cleanup(1200 * time.Millisecond)
 			os.Exit(0)
+		case "command":
+			select {
+			case commandCh <- m:
+			default:
+				protocolLog("warn", "命令队列已满，已丢弃命令："+m.ID)
+				_ = emit(ipc.Message{
+					Type:    "action",
+					ID:      m.ID,
+					Payload: ipc.MustPayload(map[string]any{"error": "命令队列已满"}),
+				})
+			}
+		case "event":
+			select {
+			case eventCh <- m:
+			default:
+				protocolLog("warn", "事件队列已满，已丢弃事件："+m.ID)
+			}
+		default:
+			select {
+			case commandCh <- m:
+			default:
+				protocolLog("warn", "消息队列已满，已丢弃消息："+m.Type)
+			}
 		}
 		return nil
 	}, func(line []byte, err error) {
 		protocolLog("warn", "收到异常 IPC 行已跳过："+err.Error())
 	})
+	close(commandCh)
+	close(eventCh)
+	cleanup(250 * time.Millisecond)
 }
 
 func validateIncomingEvent(e events.Event) error {
@@ -1311,10 +1489,11 @@ func validateIncomingEvent(e events.Event) error {
 		return fmt.Errorf("missing id")
 	}
 	if !events.ValidKind(e.Kind) {
-		return fmt.Errorf("bad kind: %s", e.Kind)
+		// Tolerant Reader: silently ignore unknown future event kinds instead of erroring.
+		return fmt.Errorf("ignored unknown kind: %s", e.Kind)
 	}
-	if e.Source != "sim" && e.Source != "bilibili" {
-		return fmt.Errorf("bad source: %s", e.Source)
+	if strings.TrimSpace(e.Source) == "" {
+		return fmt.Errorf("missing source")
 	}
 	if _, err := time.Parse(time.RFC3339, e.TS); err != nil {
 		return fmt.Errorf("bad ts: %w", err)
@@ -1337,9 +1516,9 @@ func validateIncomingEvent(e events.Event) error {
 		if err := requireEventText(e.Data, "giftName"); err != nil {
 			return err
 		}
-		if _, exists := e.Data["blindGiftName"]; exists {
-			if err := requireEventText(e.Data, "blindGiftName"); err != nil {
-				return err
+		if val, exists := e.Data["blindGiftName"]; exists && val != nil {
+			if _, ok := val.(string); !ok {
+				return fmt.Errorf("data.blindGiftName must be a string")
 			}
 		}
 		if err := requireEventIntRange(e.Data, "quantity", 1, math.MaxInt32); err != nil {

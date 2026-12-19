@@ -25,7 +25,7 @@ const (
 	maxLogRows       = 500
 )
 
-var appVersion = "1.4.1"
+var appVersion = "1.4.2"
 
 type App struct {
 	ctxMu sync.RWMutex
@@ -55,7 +55,8 @@ type App struct {
 
 	lifecycleMu       sync.Mutex
 	configMu          sync.Mutex
-	pluginDataMu      sync.Mutex
+	pluginDataLocksMu sync.Mutex
+	pluginDataLocks   map[string]*sync.Mutex
 	pluginInstanceSeq uint64
 	pluginInstances   map[string]uint64
 	closing           atomic.Bool
@@ -93,6 +94,22 @@ type App struct {
 	updateMgr            *updateManager
 	startupPromptMu      sync.Mutex
 	pendingStartupPrompt *UpdateStateView
+	pendingResumedNotice *UpdateResumedNotice
+}
+
+func (a *App) lockPluginData(name string) func() {
+	a.pluginDataLocksMu.Lock()
+	if a.pluginDataLocks == nil {
+		a.pluginDataLocks = map[string]*sync.Mutex{}
+	}
+	mu := a.pluginDataLocks[name]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		a.pluginDataLocks[name] = mu
+	}
+	a.pluginDataLocksMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
 }
 
 type pendingRequest struct {
@@ -466,7 +483,17 @@ func (a *App) GetSnapshot() (Snapshot, error) {
 	a.frontendReady.Store(true)
 	pendingPrompt := a.pendingStartupPrompt
 	a.pendingStartupPrompt = nil
+	pendingResumed := a.pendingResumedNotice
+	a.pendingResumedNotice = nil
 	a.startupPromptMu.Unlock()
+	if pendingResumed != nil && !a.closing.Load() {
+		go func(notice UpdateResumedNotice) {
+			time.Sleep(100 * time.Millisecond)
+			if !a.closing.Load() {
+				a.emit("updater:resumed", notice)
+			}
+		}(*pendingResumed)
+	}
 	if pendingPrompt != nil && !a.closing.Load() {
 		go func(view UpdateStateView) {
 			time.Sleep(100 * time.Millisecond)

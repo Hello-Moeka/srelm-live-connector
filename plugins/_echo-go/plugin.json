@@ -4,7 +4,7 @@
   "pluginApiVersion": 1,
   "eventSchemaVersion": 1,
   "entry": {"command": ["echo-go.exe"]},
-  "subscribe": ["danmu", "gift", "guard", "superchat", "interact", "system"],
+  "subscribe": ["danmu", "gift", "guard", "superchat", "interact"],
   "permissions": {},
   "lifecycle": {"uninstallCleanup": []}
 }

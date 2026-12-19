@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -77,17 +78,33 @@ func TestSaveBrowserPortPreservesFieldsAndGuardsCorrupt(t *testing.T) {
 		t.Fatalf("unexpected preserved fields: %+v", decoded)
 	}
 
-	// Refuses to overwrite corrupt config.json
+	// Quarantines corrupt config.json to .corrupt-*.bak and self-heals on SaveBrowserPort
 	corruptRaw := []byte(`{"browserPort":`)
 	if err := os.WriteFile(filepath.Join(dir, FileName), corruptRaw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveBrowserPort(dir, 17902); err == nil {
-		t.Fatal("expected SaveBrowserPort to refuse overwriting corrupt config")
+	if err := SaveBrowserPort(dir, 17902); err != nil {
+		t.Fatalf("expected SaveBrowserPort to quarantine corrupt config and heal, got %v", err)
 	}
-	afterCorrupt, _ := os.ReadFile(filepath.Join(dir, FileName))
-	if string(afterCorrupt) != string(corruptRaw) {
-		t.Fatalf("corrupt config was overwritten: %q", string(afterCorrupt))
+	recoveredCfg, err := Load(dir)
+	if err != nil || recoveredCfg.BrowserPort != 17902 {
+		t.Fatalf("expected healed browserPort 17902, got cfg=%+v err=%v", recoveredCfg, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foundBak bool
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), FileName+".corrupt-") && strings.HasSuffix(entry.Name(), ".bak") {
+			rawBak, _ := os.ReadFile(filepath.Join(dir, entry.Name()))
+			if string(rawBak) == string(corruptRaw) {
+				foundBak = true
+			}
+		}
+	}
+	if !foundBak {
+		t.Fatalf("expected corrupt config backup file preserving %q", string(corruptRaw))
 	}
 }
 

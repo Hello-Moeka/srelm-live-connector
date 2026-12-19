@@ -3,6 +3,18 @@ import { Decimal } from './decimal';
 import { LeafKind, progressState, SKILLS } from './skills';
 import { leafQueue, MAX_ON_SCREEN, PendingSegment } from './state';
 
+const MAX_SEEN_EVENT_IDS_IN_SAVE = 256;
+let seenEventIdsProvider: (() => string[]) | null = null;
+let seenEventIdsHydrator: ((ids: string[]) => void) | null = null;
+
+export function setSeenEventIdsHooks(
+  provider: (() => string[]) | null,
+  hydrator: ((ids: string[]) => void) | null
+): void {
+  seenEventIdsProvider = provider;
+  seenEventIdsHydrator = hydrator;
+}
+
 export const SAVE_STORAGE_KEY = 'srelm-leaf2-save-v1';
 export const SAVE_VERSION = 3;
 export const AUTOSAVE_INTERVAL_MS = 5000;
@@ -28,6 +40,7 @@ let boardSnapshotProvider: (() => SavedBoardState | null) | null = null;
 let bagSnapshotProvider: (() => SavedBagState | null) | null = null;
 let liveSaveSyncHandler: ((cleared: boolean) => void) | null = null;
 let saveDirty = false;
+let dirtyEpoch = 0;
 let lastSavedFingerprint = '';
 let autoSaveTimer: ReturnType<typeof setInterval> | null = null;
 let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -59,6 +72,7 @@ export interface SaveDataV3 {
   board?: SavedBoardState;
   bagCount?: number;
   thrownBags?: number[];
+  seenEventIds?: string[];
 }
 
 export function sanitizeBoardState(raw: unknown): SavedBoardState | null {
@@ -221,6 +235,11 @@ export function peekPendingBoardRestore(): SavedBoardState | null {
 
 export function markSaveDirty(): void {
   saveDirty = true;
+  dirtyEpoch++;
+}
+
+export function getDirtyEpoch(): number {
+  return dirtyEpoch;
 }
 
 export function syncSavedFingerprint(): void {
@@ -276,6 +295,10 @@ export function buildSavePayload(): SaveDataV3 {
   if (bagSnap) {
     if (bagSnap.bagCount > 0) payload.bagCount = Math.max(0, Math.floor(bagSnap.bagCount));
     if (bagSnap.thrownBags.length > 0) payload.thrownBags = bagSnap.thrownBags.slice();
+  }
+  const seenIds = seenEventIdsProvider?.();
+  if (seenIds && seenIds.length > 0) {
+    payload.seenEventIds = seenIds.slice(-MAX_SEEN_EVENT_IDS_IN_SAVE);
   }
   return payload;
 }
@@ -353,6 +376,12 @@ export function applySavePayload(data: SaveDataV3): void {
   }
 
   tutorialDoneFlag = data.tutorialDone === true;
+  if (Array.isArray(data.seenEventIds)) {
+    const validSeen = data.seenEventIds.filter((id): id is string => typeof id === 'string' && id.length > 0);
+    if (validSeen.length > 0) {
+      seenEventIdsHydrator?.(validSeen.slice(-MAX_SEEN_EVENT_IDS_IN_SAVE));
+    }
+  }
   pendingBoardRestore = sanitizeBoardState(data.board);
   const bagCount = safeNonNegInt(data.bagCount);
   const thrownBags = Array.isArray(data.thrownBags)

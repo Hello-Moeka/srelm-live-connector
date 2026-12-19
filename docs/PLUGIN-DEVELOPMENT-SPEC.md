@@ -8,7 +8,7 @@
 - **应**：除非有可审查的工程理由，否则必须遵守。
 - **可以**：允许的可选能力。
 
-当前基线：底座 `1.3.1` · `pluginApiVersion=1` · `eventSchemaVersion=1` · `protocol=1` · Windows 10/11 x64 · Go `1.26.5`。发生冲突时，以 `contracts/` 与宿主源码/测试为准。
+当前基线：底座 `1.4.2` · `pluginApiVersion=1` · `eventSchemaVersion=1` · `protocol=1` · Windows 10/11 x64 · Go `1.26.5`。发生冲突时，以 `contracts/` 与宿主源码/测试为准。
 
 ---
 
@@ -120,7 +120,7 @@
 ### 4.2 双向消息类型
 
 - **宿主 → 插件**：
-  - `hello`：`{"base":"1.3.1","protocol":1}`（仅作诊断参考，不得用于硬编码拒绝高版本底座）
+  - `hello`：`{"base":"1.4.2","protocol":1}`（仅作诊断参考，不得用于硬编码拒绝高版本底座）
   - `event`：归一化直播事件
   - `command`：操作按钮（无参 `id==cmd`，带参 `action:<插件>:<动作>:<UnixNano>` 含 `value`）、`configReloadCommand`、`editableFiles[].reloadCommand`、动态扫描 `x-optionsCommand`、规则 `reloadCommand` / `testCommand`
   - `ping`：每 `10s` 一次心跳探测

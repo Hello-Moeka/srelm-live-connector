@@ -51,6 +51,14 @@ func TestEventRulesRoundTripThroughChainPlugin(t *testing.T) {
 	}
 	manifest.Dir = installDir
 	manifest.Entry = plugin.Entry{Command: []string{binaryName}}
+	app := &App{
+		dataDir:   dataRoot,
+		manifests: map[string]plugin.Manifest{manifest.Name: manifest},
+		runnings:  map[string]*plugin.Running{},
+		lastError: map[string]string{},
+		states:    map[string]map[string]any{},
+		pending:   map[string]pendingRequest{},
+	}
 	running, err := plugin.StartWithOptions(
 		manifest,
 		plugin.Options{
@@ -61,24 +69,16 @@ func TestEventRulesRoundTripThroughChainPlugin(t *testing.T) {
 				"CHAIN_NATIVE":          "0",
 			},
 		},
-		nil,
-		nil,
+		app.onPluginAction,
+		app.onPluginLog,
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer running.Stop()
-
-	app := &App{
-		dataDir:   dataRoot,
-		manifests: map[string]plugin.Manifest{manifest.Name: manifest},
-		runnings:  map[string]*plugin.Running{manifest.Name: running},
-		lastError: map[string]string{},
-		states:    map[string]map[string]any{},
-		pending:   map[string]pendingRequest{},
-	}
-	running.OnAction = app.onPluginAction
-	running.OnLog = app.onPluginLog
+	app.mu.Lock()
+	app.runnings[manifest.Name] = running
+	app.mu.Unlock()
 	view, err := app.GetEventRuleEditor(manifest.Name)
 	if err != nil {
 		t.Fatal(err)
