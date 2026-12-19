@@ -1,7 +1,7 @@
 {
   "name": "Srelm锁链整蛊",
   "displayName": "把你电脑锁起来",
-  "version": "1.1.14",
+  "version": "1.1.15",
   "pluginApiVersion": 1,
   "eventSchemaVersion": 1,
   "entry": {"command": ["Srelm锁链整蛊.exe"]},
@@ -114,7 +114,9 @@
       {"key": "locked", "label": "输入状态", "values": {"true": "锁定", "false": "放行"}},
       {"key": "hidden", "label": "覆盖层", "values": {"true": "隐藏", "false": "显示"}},
       {"key": "resumeCountdown", "label": "继续倒计时", "values": {"true": "进行中", "false": "未启动"}},
-      {"key": "resumeSeconds", "label": "倒计时秒数"}
+      {"key": "resumeSeconds", "label": "倒计时秒数"},
+      {"key": "elevated", "label": "运行权限", "values": {"true": "管理员（完整拦截）", "false": "普通权限（管理员窗口受限）"}},
+      {"key": "uipiBlocked", "label": "前台权限隔离", "values": {"true": "已受限（请以管理员重启底座）", "false": "正常"}}
     ]
   },
   "lifecycle": {"uninstallCleanup": []}

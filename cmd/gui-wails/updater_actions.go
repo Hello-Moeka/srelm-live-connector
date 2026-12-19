@@ -93,8 +93,9 @@ type InstallablePluginView struct {
 	PurchaseURL        string `json:"purchaseUrl"`
 }
 
-// UpdateResumedNotice 在底座热重启恢复完成后推给前端展示提示。
+// UpdateResumedNotice 在底座热重启或管理员重启恢复完成后推给前端展示提示。
 type UpdateResumedNotice struct {
+	Reason         string   `json:"reason,omitempty"`
 	FromVersion    string   `json:"fromVersion"`
 	ToVersion      string   `json:"toVersion"`
 	Rollback       bool     `json:"rollback"`
@@ -972,7 +973,9 @@ func (a *App) handlePostUpdateStartup() {
 		a.lifecycleMu.Unlock()
 	}
 
-	if state.ToVersion != "" {
+	if state.Reason == "elevation" {
+		a.appendLog(fmt.Sprintf("底座已切换为管理员身份运行（自动恢复 %d 个运行中插件）", len(restored)))
+	} else if state.ToVersion != "" {
 		if state.Rollback {
 			a.appendLog(fmt.Sprintf(
 				"底座已从已撤回版本 v%s 安全回退至稳定版 v%s（配置与插件数据已完整保留，自动恢复 %d 个运行中插件）",
@@ -991,6 +994,7 @@ func (a *App) handlePostUpdateStartup() {
 	}
 	a.emitSnapshot()
 	a.emit("updater:resumed", UpdateResumedNotice{
+		Reason:         state.Reason,
 		FromVersion:    state.FromVersion,
 		ToVersion:      state.ToVersion,
 		Rollback:       state.Rollback,

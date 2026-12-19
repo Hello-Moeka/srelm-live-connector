@@ -251,6 +251,7 @@ export namespace main {
 	export class AppInfo {
 	    name: string;
 	    version: string;
+	    isElevated: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new AppInfo(source);
@@ -260,6 +261,7 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
 	        this.version = source["version"];
+	        this.isElevated = source["isElevated"];
 	    }
 	}
 	export class BaseUpdateView {

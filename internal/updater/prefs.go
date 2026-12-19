@@ -158,8 +158,9 @@ func SavePrefs(path string, prefs Prefs) error {
 	return fsutil.WriteFileAtomic(path, b, 0644)
 }
 
-// ResumeState 记录底座原地热重启前的插件运行现场。
+// ResumeState 记录底座原地热重启或权限切换重启前的插件运行现场。
 type ResumeState struct {
+	Reason         string   `json:"reason,omitempty"`
 	FromVersion    string   `json:"fromVersion"`
 	ToVersion      string   `json:"toVersion"`
 	RunningPlugins []string `json:"runningPlugins"`

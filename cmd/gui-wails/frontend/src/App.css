@@ -3336,3 +3336,97 @@ tr:focus-visible {
   background: var(--amber-soft);
   color: #80521b;
 }
+
+.elevation-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.elevation-state.ok {
+  border-color: #bfded7;
+  color: #11695f;
+}
+
+.elevation-state.warn {
+  border-color: #e7c996;
+  background: #fff8ec;
+  color: #8d5818;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.elevation-state.warn:hover:not(:disabled) {
+  background: #ffefd6;
+  border-color: #d9aa5f;
+}
+
+.elevation-state.warn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.elevation-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 12px 14px;
+  border: 1px solid #ead0a0;
+  border-radius: 8px;
+  background: #fff9ee;
+}
+
+.elevation-banner-copy {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.elevation-banner-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #8a5314;
+  font-size: 13px;
+}
+
+.elevation-banner-copy p {
+  margin: 4px 0 0;
+  color: #7c5829;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.elevation-banner-btn {
+  flex: 0 0 auto;
+  border-color: #e2be82;
+  color: #804d12;
+  background: #ffffff;
+}
+
+.elevation-banner-btn:hover:not(:disabled) {
+  background: #fff1db;
+  border-color: #d3a04f;
+}
+
+@media (max-width: 1020px) {
+  .elevation-state span {
+    display: none;
+  }
+
+  .elevation-state {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+}

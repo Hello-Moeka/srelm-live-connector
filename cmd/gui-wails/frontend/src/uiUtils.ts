@@ -84,3 +84,24 @@ export function reconcileLogEntries(
   }
   return [...kept, ...appended]
 }
+
+export function shouldShowElevationAction(
+  isElevated: boolean | undefined,
+  plugins: ReadonlyArray<{ enabled?: boolean; permissions?: Record<string, boolean> }> | undefined,
+): boolean {
+  if (isElevated || !Array.isArray(plugins)) return false
+  return plugins.some((plugin) => Boolean(plugin?.enabled && plugin?.permissions?.keyboardMouse))
+}
+
+export function needsPluginElevationNotice(
+  isElevated: boolean | undefined,
+  plugin: { permissions?: Record<string, boolean> } | null | undefined,
+): boolean {
+  if (isElevated || !plugin) return false
+  return Boolean(plugin.permissions?.keyboardMouse)
+}
+
+export function isElevationCancelledError(error: unknown): boolean {
+  const message = formatError(error).toLowerCase()
+  return message.includes('已取消管理员权限授权') || message.includes('elevation cancelled')
+}

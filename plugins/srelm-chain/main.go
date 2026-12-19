@@ -53,6 +53,8 @@ type browserStateSnapshot struct {
 	ResumeSeconds     int    `json:"resumeSeconds"`
 	Mode              string `json:"mode"`
 	Target            string `json:"target"`
+	Elevated          bool   `json:"elevated"`
+	UIPIBlocked       bool   `json:"uipiBlocked"`
 	OverlayDiagnostic string `json:"overlay"`
 	InputDiagnostic   string `json:"input"`
 }
@@ -146,6 +148,8 @@ func currentBrowserState() browserStateSnapshot {
 		ResumeSeconds:     resumeSeconds,
 		Mode:              current.Mode,
 		Target:            current.TargetTitle,
+		Elevated:          isProcessElevated(),
+		UIPIBlocked:       foregroundUIPIBlocked.Load(),
 		OverlayDiagnostic: overlayDiag(),
 		InputDiagnostic:   inputDiagText(),
 	}
@@ -943,6 +947,8 @@ func emitState(id string) error {
 			"resumeCountdown":  state.ResumeCountdown,
 			"resumeSeconds":    state.ResumeSeconds,
 			"mode":             state.Mode,
+			"elevated":         state.Elevated,
+			"uipiBlocked":      state.UIPIBlocked,
 			"browserSourceUrl": browserSourceURL(),
 			"overlay":          state.OverlayDiagnostic,
 			"input":            state.InputDiagnostic,
@@ -988,7 +994,7 @@ func emitStateChanges() {
 	for range ticker.C {
 		state := currentBrowserState()
 		next := fmt.Sprintf(
-			"%d/%d/%t/%t/%t/%d/%s/%s/%s/%s/%s",
+			"%d/%d/%t/%t/%t/%d/%s/%s/%t/%t/%s/%s/%s",
 			state.Revision,
 			state.Count,
 			state.Locked,
@@ -997,6 +1003,8 @@ func emitStateChanges() {
 			state.ResumeSeconds,
 			state.Mode,
 			browserSourceURL(),
+			state.Elevated,
+			state.UIPIBlocked,
 			state.Target,
 			state.OverlayDiagnostic,
 			state.InputDiagnostic,
@@ -1082,10 +1090,15 @@ func main() {
 			os.Exit(4)
 		}
 	}
+	if isProcessElevated() {
+		protocolLog("info", "把你电脑锁起来当前以管理员权限运行，可完整拦截管理员权限窗口键鼠")
+	} else {
+		protocolLog("info", "把你电脑锁起来当前以普通权限运行；若目标程序以管理员权限运行，请在底座点击「以管理员重启」")
+	}
 	_ = emit(ipc.Message{
 		Type:    "ready",
 		ID:      "r1",
-		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.14"}),
+		Payload: ipc.MustPayload(map[string]any{"plugin": "Srelm锁链整蛊", "version": "1.1.15"}),
 	})
 	go emitStateChanges()
 

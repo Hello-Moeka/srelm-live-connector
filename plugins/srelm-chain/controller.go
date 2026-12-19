@@ -304,12 +304,11 @@ func sanitizeFallbackConfig(raw pluginConfig, decoded bool, corrupt []byte) plug
 
 func syncHooks() {
 	_, locked, hidden, revision := st.SnapshotWithRevision()
-	if hookEmergencyPending.Load() {
-		hooksOn.Store(false)
-	} else {
-		hooksOn.Store(hooksActiveForRound(locked, hidden))
-	}
-	hookFullscreen.Store(captureInputForMode(configSnapshot().Mode))
+	mode := configSnapshot().Mode
+	activeLock := !hookEmergencyPending.Load() && hooksActiveForRound(locked, hidden)
+	hooksOn.Store(activeLock)
+	hookFullscreen.Store(captureInputForMode(mode))
+	updateUIPIBlockState(activeLock, mode)
 	if overlayWakeRevision.Swap(revision) != revision {
 		wakeOverlay()
 	}

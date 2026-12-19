@@ -31,7 +31,7 @@ var (
 )
 
 // BaseVersion 是握手 hello 中声明的底座版本，可通过 -ldflags 注入。
-var BaseVersion = "1.4.0"
+var BaseVersion = "1.4.1"
 
 // 默认写入队列与健康检查参数。
 const (
@@ -803,7 +803,7 @@ func (r *Running) readProtocol(stdout io.Reader, ready chan<- error) {
 	// 因此 hello 一定排在所有队列消息之前。
 	baseVer := strings.TrimSpace(BaseVersion)
 	if baseVer == "" {
-		baseVer = "1.4.0"
+		baseVer = "1.4.1"
 	}
 	hello := ipc.Message{
 		Type:    "hello",

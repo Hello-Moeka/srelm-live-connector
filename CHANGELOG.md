@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.4.1 - 2026-12-20
+
+- **底座新增按需一键「以管理员身份重启」（解决 Windows UIPI 隔离）**：
+  - `Snapshot.app.isElevated` 实时上报当前进程权限状态；仅当未提权且存在声明 `permissions.keyboardMouse: true` 的插件时（严格基于清单声明，零插件名硬编码），顶栏显示「以管理员重启」入口，插件详情页展示 UIPI 权限隔离提示横幅；已提权时顶栏显示「管理员模式」徽章。
+  - `RestartAsAdmin` 先通过 `ShellExecute("runas", exe, "--wait-pid <pid>")` 请求系统 UAC 授权；若用户取消授权或启动失败，自动清理临时恢复清单，不中断当前直播连接与运行中插件；授权成功后复用 `updater.ResumeState`（新增 `reason: "elevation"`）平滑交接，新管理员实例等待旧 PID 退出（放宽至 `20s`）后自动恢复重启前运行中的插件。
+- **把你电脑锁起来 `v1.1.15`**：
+  - 新增运行权限（`elevated`）与前台窗口 UIPI 隔离（`uipiBlocked`）实时检测与状态字段上报（检测逻辑位于 `syncHooks()` 周期路径，不阻塞低级键鼠钩子回调）；
+  - 启动时记录当前运行权限，锁定期间切入高权限前台窗口时按 PID 去重输出告警日志，引导用户点击底座「以管理员重启」。
+
 ## v1.4.0 - 2026-12-19
 
 - **独立版本状态表（一次打包晋级）**：配合上海阿里云在线更新服务引入独立分区版本状态表 `state/srelm-releases.json`（分 `base` 与 `plugins` 两区），按 `(组件, 版本号)` 管理 `stable`、`beta`、`yanked` 三态并自动派生双通道 Ed25519 签名清单；测试通过后通过 `srelm-release set-status` / `scripts/set-release-status.ps1` 即可将同号包从 `beta` 晋级为 `stable`，无需改动插件或重新打包。

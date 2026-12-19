@@ -71,6 +71,7 @@ import {
   PollQrLogin,
   RefreshPlugins,
   ResolveCloseAction,
+  RestartAsAdmin,
   RestoreBilibiliSession,
   RunPluginAction,
   RunPluginActionWithValue,
@@ -123,10 +124,13 @@ import {
 } from './OnboardingTour'
 import {
   formatError,
+  isElevationCancelledError,
   type LogEntry,
+  needsPluginElevationNotice,
   reconcileLogEntries,
   sanitizeBrowserSourceUrl,
   shouldFollowLogs,
+  shouldShowElevationAction,
 } from './uiUtils'
 import './App.css'
 
@@ -160,6 +164,7 @@ type UpdateProgress = {
   percent: number
 }
 type UpdateResumedNotice = {
+  reason?: string
   fromVersion: string
   toVersion: string
   rollback?: boolean
@@ -368,7 +373,12 @@ export default function App() {
       const next = eventPayload<UpdateResumedNotice>(data)
       if (!next) return
       const restored = next.restoredCount > 0 ? `，已恢复 ${next.restoredCount} 个插件` : ''
-      if (next.rollback) {
+      if (next.reason === 'elevation') {
+        const failedHint = next.failedMessages?.length
+          ? `（${next.failedMessages.length} 个插件恢复失败，请查看运行日志）`
+          : ''
+        showNotice(`底座已切换为管理员身份运行${restored}${failedHint}`, next.failedMessages?.length ? 'info' : 'success')
+      } else if (next.rollback) {
         showNotice(`底座已从已撤回版本 v${next.fromVersion} 安全回退至稳定版 v${next.toVersion}（配置与插件数据已保留${restored}）`, 'success')
       } else {
         showNotice(`底座已在线更新至 v${next.toVersion}${restored}`)
@@ -746,6 +756,41 @@ export default function App() {
     } catch {
       // 忽略本地存储不可用情况
     }
+  }
+
+  const requestRestartAsAdmin = () => {
+    setConfirmRequest({
+      title: '以管理员身份重启底座',
+      message:
+        '重启时将弹出系统 UAC 授权提示；重启后会自动恢复当前运行中的插件，B 站登录态与插件配置均完整保留。若取消授权，当前进程不会受到影响。',
+      confirmLabel: '立即以管理员重启',
+      tone: 'primary',
+      action: async () => {
+        setBusyCounts((current) => ({
+          ...current,
+          'restart-admin': (current['restart-admin'] ?? 0) + 1,
+        }))
+        try {
+          await RestartAsAdmin()
+        } catch (error) {
+          if (isElevationCancelledError(error)) {
+            showNotice(formatError(error), 'info')
+          } else {
+            showNotice(formatError(error), 'error')
+          }
+        } finally {
+          setBusyCounts((current) => {
+            const nextCount = (current['restart-admin'] ?? 0) - 1
+            if (nextCount > 0) {
+              return { ...current, 'restart-admin': nextCount }
+            }
+            const next = { ...current }
+            delete next['restart-admin']
+            return next
+          })
+        }
+      },
+    })
   }
 
   const openBaseTour = () => {
@@ -1428,6 +1473,28 @@ export default function App() {
               <HelpCircle size={15} />
               <span>使用引导</span>
             </button>
+            {snapshot.app.isElevated ? (
+              <div
+                className="elevation-state ok"
+                title="当前以管理员身份运行，键鼠接管类插件可正常作用于管理员权限程序与游戏"
+              >
+                <ShieldCheck size={15} />
+                <span>管理员模式</span>
+              </div>
+            ) : (
+              shouldShowElevationAction(snapshot.app.isElevated, snapshot.plugins) && (
+                <button
+                  className="elevation-state warn"
+                  disabled={anyBusy}
+                  onClick={requestRestartAsAdmin}
+                  title="当前为普通权限，若目标游戏或软件以管理员身份运行会导致键鼠接管失效；点击以管理员身份重启底座"
+                  type="button"
+                >
+                  <ShieldAlert size={15} />
+                  <span>以管理员重启</span>
+                </button>
+              )
+            )}
             <div className={`credential-state ${snapshot.live.credentialConfigured ? 'ok' : 'warn'}`}>
               {snapshot.live.credentialConfigured ? (
                 <ShieldCheck size={16} />
@@ -1874,6 +1941,7 @@ export default function App() {
             <PluginDetailPage
               detail={detail}
               tab={pluginTab}
+              isElevated={Boolean(snapshot.app.isElevated)}
               anyBusy={anyBusy}
               isBusyKey={isBusyKey}
               configDraft={configDraft}
@@ -1882,6 +1950,7 @@ export default function App() {
               onTab={setPluginTab}
               onRefreshDetail={() => void refreshPluginDetail(detail.plugin.name)}
               onOpenGuide={() => setPluginTourOpen(true)}
+              onRestartAsAdmin={requestRestartAsAdmin}
               onNotice={showNotice}
               onRefreshLicense={async () => {
                 let next!: main.PluginLicenseStatus
@@ -3231,6 +3300,7 @@ function PluginsPage({
 function PluginDetailPage({
   detail,
   tab,
+  isElevated,
   anyBusy,
   isBusyKey,
   configDraft,
@@ -3239,6 +3309,7 @@ function PluginDetailPage({
   onTab,
   onRefreshDetail,
   onOpenGuide,
+  onRestartAsAdmin,
   onNotice,
   onRefreshLicense,
   onActivateLicense,
@@ -3252,6 +3323,7 @@ function PluginDetailPage({
 }: {
   detail: main.PluginDetail
   tab: PluginTab
+  isElevated: boolean
   anyBusy: boolean
   isBusyKey: (key: string) => boolean
   configDraft: Record<string, any>
@@ -3260,6 +3332,7 @@ function PluginDetailPage({
   onTab: (tab: PluginTab) => void
   onRefreshDetail: () => void
   onOpenGuide: () => void
+  onRestartAsAdmin: () => void
   onNotice: (text: string, tone?: 'success' | 'error' | 'info') => void
   onRefreshLicense: () => Promise<main.PluginLicenseStatus | void>
   onActivateLicense: (key: string) => Promise<main.PluginLicenseStatus | void>
@@ -3369,6 +3442,29 @@ function PluginDetailPage({
         onUnbind={onUnbindLicense}
         onLicenseEvent={onLicenseEvent}
       />
+
+      {needsPluginElevationNotice(isElevated, detail.plugin) && (
+        <div className="elevation-banner" role="status">
+          <div className="elevation-banner-copy">
+            <div className="elevation-banner-title">
+              <ShieldAlert size={16} />
+              <strong>当前为普通权限运行</strong>
+            </div>
+            <p>
+              此插件需要键鼠接管权限。当管理员权限运行的游戏或程序处于前台时，Windows 权限隔离（UIPI）会导致覆盖层可见但按键无响应、无法锁定键鼠。
+            </p>
+          </div>
+          <button
+            className="button secondary elevation-banner-btn"
+            disabled={anyBusy}
+            onClick={onRestartAsAdmin}
+            type="button"
+          >
+            <ShieldAlert size={14} />
+            <span>以管理员身份重启</span>
+          </button>
+        </div>
+      )}
 
       <div className="detail-tabs" role="tablist" data-tour-id="plugin-detail-tabs">
         <button

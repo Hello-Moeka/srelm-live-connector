@@ -25,7 +25,7 @@ const (
 	maxLogRows       = 500
 )
 
-var appVersion = "1.4.0"
+var appVersion = "1.4.1"
 
 type App struct {
 	ctxMu sync.RWMutex
@@ -86,6 +86,10 @@ type App struct {
 	dispatchActive atomic.Bool
 
 	afterUpdate          bool
+	restartingAdmin      atomic.Bool
+	isElevatedFn         func() bool
+	launchAdminFn        func(exePath string, args []string) error
+	adminExitFn          func(code int)
 	updateMgr            *updateManager
 	startupPromptMu      sync.Mutex
 	pendingStartupPrompt *UpdateStateView
@@ -97,8 +101,9 @@ type pendingRequest struct {
 }
 
 type AppInfo struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
+	Name       string `json:"name"`
+	Version    string `json:"version"`
+	IsElevated bool   `json:"isElevated"`
 }
 
 type LiveView struct {
@@ -279,6 +284,9 @@ func NewApp() *App {
 	if err := a.refreshPluginManifests(); err != nil {
 		a.appendLog("插件信息加载失败：" + err.Error())
 	}
+	a.isElevatedFn = isProcessElevated
+	a.launchAdminFn = launchElevatedSelf
+	a.adminExitFn = os.Exit
 	a.updateMgr = newUpdateManager(a)
 	return a
 }
@@ -287,7 +295,11 @@ func (a *App) startup(ctx context.Context) {
 	a.ctxMu.Lock()
 	a.ctx = ctx
 	a.ctxMu.Unlock()
-	a.appendLog(appName + " 已启动")
+	if a.isElevated() {
+		a.appendLog(appName + " 已启动（管理员权限）")
+	} else {
+		a.appendLog(appName + " 已启动（普通权限）")
+	}
 	a.startEventDispatcher()
 	if err := a.startTray(); err != nil {
 		a.appendLog("托盘初始化失败：" + err.Error())
@@ -636,7 +648,7 @@ func (a *App) snapshot() Snapshot {
 	liveView.Status = liveViewStatus(liveView)
 
 	return Snapshot{
-		App:        AppInfo{Name: appName, Version: appVersion},
+		App:        AppInfo{Name: appName, Version: appVersion, IsElevated: a.isElevated()},
 		PluginsDir: a.pluginsDirLabel(),
 		Auth:       authView,
 		Live:       liveView,

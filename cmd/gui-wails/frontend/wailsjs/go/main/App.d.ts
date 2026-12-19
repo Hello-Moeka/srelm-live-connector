@@ -54,6 +54,8 @@ export function RefreshPlugins():Promise<main.Snapshot>;
 
 export function ResolveCloseAction(arg1:string):Promise<void>;
 
+export function RestartAsAdmin():Promise<void>;
+
 export function RestoreBilibiliSession():Promise<live.AuthView>;
 
 export function RunPluginAction(arg1:string,arg2:string):Promise<main.Snapshot>;

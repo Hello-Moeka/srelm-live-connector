@@ -102,6 +102,10 @@ export function ResolveCloseAction(arg1) {
   return window['go']['main']['App']['ResolveCloseAction'](arg1);
 }
 
+export function RestartAsAdmin() {
+  return window['go']['main']['App']['RestartAsAdmin']();
+}
+
 export function RestoreBilibiliSession() {
   return window['go']['main']['App']['RestoreBilibiliSession']();
 }

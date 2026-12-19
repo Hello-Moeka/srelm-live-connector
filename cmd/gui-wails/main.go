@@ -23,7 +23,7 @@ var assets embed.FS
 func main() {
 	waitPID, afterUpdate := parseLaunchFlags(os.Args[1:])
 	if waitPID > 0 {
-		_ = updater.WaitForProcessExit(waitPID, 15*time.Second)
+		_ = updater.WaitForProcessExit(waitPID, 20*time.Second)
 	}
 
 	app := NewApp()
