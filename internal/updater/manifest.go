@@ -16,7 +16,27 @@ import (
 const (
 	CurrentSchemaVersion  = 1
 	AppTypeDesktopModular = "desktop-modular"
+
+	ChannelStable = "stable"
+	ChannelBeta   = "beta"
+
+	StabilityStable = "stable"
+	StabilityBeta   = "beta"
 )
+
+// NormalizeChannel 规范化并校验更新通道白名单（仅允许 stable 与 beta；空值归为 stable）。
+func NormalizeChannel(raw string) (string, error) {
+	ch := strings.ToLower(strings.TrimSpace(raw))
+	if ch == "" {
+		return ChannelStable, nil
+	}
+	switch ch {
+	case ChannelStable, ChannelBeta:
+		return ch, nil
+	default:
+		return "", fmt.Errorf("不支持的更新通道 %q（仅允许 stable 或 beta）", raw)
+	}
+}
 
 var (
 	appIDPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]?$`)
@@ -57,6 +77,29 @@ type BaseRelease struct {
 	Changelog          string          `json:"changelog,omitempty"`
 	FallbackURLs       []string        `json:"fallbackUrls,omitempty"`
 	Installer          *InstallerAsset `json:"installer,omitempty"`
+	Stability          string          `json:"stability,omitempty"`
+	YankedVersions     []string        `json:"yankedVersions,omitempty"`
+}
+
+// EffectiveStability 返回归一化后的稳定性标记（缺省为 stable）。
+func (b *BaseRelease) EffectiveStability() string {
+	if b != nil && strings.TrimSpace(b.Stability) == StabilityBeta {
+		return StabilityBeta
+	}
+	return StabilityStable
+}
+
+// IsBeta 判断当前底座条目是否标记为测试版。
+func (b *BaseRelease) IsBeta() bool {
+	return b != nil && b.EffectiveStability() == StabilityBeta
+}
+
+// IsVersionYanked 判断给定本地底座版本是否命中签名清单中的撤回列表。
+func (b *BaseRelease) IsVersionYanked(version string) bool {
+	if b == nil {
+		return false
+	}
+	return versionMatchesList(version, b.YankedVersions)
 }
 
 // InstallerAsset 描述门户页展示的桌面端安装程序（如 Setup.exe）。
@@ -83,6 +126,64 @@ type PluginRelease struct {
 	FallbackURLs       []string `json:"fallbackUrls,omitempty"`
 	LicenseRequired    bool     `json:"licenseRequired,omitempty"`
 	PurchaseURL        string   `json:"purchaseUrl,omitempty"`
+	Stability          string   `json:"stability,omitempty"`
+	YankedVersions     []string `json:"yankedVersions,omitempty"`
+}
+
+// EffectiveStability 返回归一化后的稳定性标记（缺省为 stable）。
+func (p PluginRelease) EffectiveStability() string {
+	if strings.TrimSpace(p.Stability) == StabilityBeta {
+		return StabilityBeta
+	}
+	return StabilityStable
+}
+
+// IsBeta 判断当前插件条目是否标记为测试版。
+func (p PluginRelease) IsBeta() bool {
+	return p.EffectiveStability() == StabilityBeta
+}
+
+// IsVersionYanked 判断给定本地插件版本是否命中签名清单中的撤回列表。
+func (p PluginRelease) IsVersionYanked(version string) bool {
+	return versionMatchesList(version, p.YankedVersions)
+}
+
+func versionMatchesList(version string, list []string) bool {
+	if len(list) == 0 || strings.TrimSpace(version) == "" {
+		return false
+	}
+	target, err := ParseSemVer(version, true)
+	if err != nil {
+		return false
+	}
+	for _, raw := range list {
+		yv, err := ParseSemVer(raw, true)
+		if err != nil {
+			continue
+		}
+		if target.Compare(yv) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func validateStability(fieldName, s string) error {
+	switch strings.TrimSpace(s) {
+	case "", StabilityStable, StabilityBeta:
+		return nil
+	default:
+		return fmt.Errorf("%s %q 无效（仅允许 stable 或 beta）", fieldName, s)
+	}
+}
+
+func validateYankedVersions(fieldName string, list []string) error {
+	for _, v := range list {
+		if _, err := ParseSemVer(v, false); err != nil {
+			return fmt.Errorf("%s 包含无效版本号 %q: %w", fieldName, v, err)
+		}
+	}
+	return nil
 }
 
 // AssetSpec 表示下载器统一消费的受保护资产信息。
@@ -254,6 +355,15 @@ func (p *ManifestPayload) ValidateForApp(expectedAppID string) error {
 		if _, err := ParseSemVer(p.Base.Version, false); err != nil {
 			return fmt.Errorf("base.version 无效: %w", err)
 		}
+		if err := validateStability("base.stability", p.Base.Stability); err != nil {
+			return err
+		}
+		if p.Channel == ChannelStable && strings.TrimSpace(p.Base.Stability) == StabilityBeta {
+			return fmt.Errorf("stable 频道清单禁止包含 beta 底座版本 %s", p.Base.Version)
+		}
+		if err := validateYankedVersions("base.yankedVersions", p.Base.YankedVersions); err != nil {
+			return err
+		}
 		if p.Base.PluginAPIVersion <= 0 {
 			return fmt.Errorf("base.pluginApiVersion 必须大于 0")
 		}
@@ -276,6 +386,15 @@ func (p *ManifestPayload) ValidateForApp(expectedAppID string) error {
 		}
 		if _, err := ParseSemVer(pl.Version, false); err != nil {
 			return fmt.Errorf("插件 %s 版本无效: %w", name, err)
+		}
+		if err := validateStability(fmt.Sprintf("插件 %s stability", name), pl.Stability); err != nil {
+			return err
+		}
+		if p.Channel == ChannelStable && strings.TrimSpace(pl.Stability) == StabilityBeta {
+			return fmt.Errorf("stable 频道清单禁止包含 beta 插件 %s v%s", name, pl.Version)
+		}
+		if err := validateYankedVersions(fmt.Sprintf("插件 %s yankedVersions", name), pl.YankedVersions); err != nil {
+			return err
 		}
 		if pl.PluginAPIVersion <= 0 {
 			return fmt.Errorf("插件 %s pluginApiVersion 必须大于 0", name)

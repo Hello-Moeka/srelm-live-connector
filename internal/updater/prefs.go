@@ -18,15 +18,23 @@ const (
 	ResumeFilename     = ".update-resume.json"
 )
 
+// ChannelSyncState 按通道隔离保存 ETag 与防回滚时间戳，防止跨通道切换触发误报。
+type ChannelSyncState struct {
+	ETag            string `json:"etag,omitempty"`
+	LastGeneratedAt string `json:"lastGeneratedAt,omitempty"`
+}
+
 // Prefs 存储独立的在线更新偏好与检查元数据（与 config.json 完全隔离）。
 type Prefs struct {
-	SchemaVersion       int    `json:"schemaVersion"`
-	AutoCheckOnStartup  bool   `json:"autoCheckOnStartup"`
-	AllowFallbackMirror bool   `json:"allowFallbackMirror"`
-	LastManifestETag    string `json:"lastManifestETag,omitempty"`
-	LastCheckedAt       string `json:"lastCheckedAt,omitempty"`
-	LastGeneratedAt     string `json:"lastGeneratedAt,omitempty"`
-	IgnoredBaseVersion  string `json:"ignoredBaseVersion,omitempty"`
+	SchemaVersion       int                         `json:"schemaVersion"`
+	AutoCheckOnStartup  bool                        `json:"autoCheckOnStartup"`
+	AllowFallbackMirror bool                        `json:"allowFallbackMirror"`
+	Channel             string                      `json:"channel,omitempty"`
+	ChannelStates       map[string]ChannelSyncState `json:"channelStates,omitempty"`
+	LastManifestETag    string                      `json:"lastManifestETag,omitempty"`
+	LastCheckedAt       string                      `json:"lastCheckedAt,omitempty"`
+	LastGeneratedAt     string                      `json:"lastGeneratedAt,omitempty"`
+	IgnoredBaseVersion  string                      `json:"ignoredBaseVersion,omitempty"`
 }
 
 // DefaultPrefs 返回默认更新偏好。
@@ -35,6 +43,56 @@ func DefaultPrefs() Prefs {
 		SchemaVersion:       PrefsSchemaVersion,
 		AutoCheckOnStartup:  true,
 		AllowFallbackMirror: true,
+		Channel:             ChannelStable,
+		ChannelStates:       map[string]ChannelSyncState{},
+	}
+}
+
+// EffectiveChannel 返回经过白名单归一化的更新通道（默认为 stable）。
+func (p Prefs) EffectiveChannel() string {
+	ch, err := NormalizeChannel(p.Channel)
+	if err != nil {
+		return ChannelStable
+	}
+	return ch
+}
+
+// GetChannelState 返回指定通道独立的 ETag 与防回滚时间戳。
+func (p Prefs) GetChannelState(channel string) ChannelSyncState {
+	ch, err := NormalizeChannel(channel)
+	if err != nil {
+		ch = ChannelStable
+	}
+	if p.ChannelStates != nil {
+		if st, ok := p.ChannelStates[ch]; ok {
+			return st
+		}
+	}
+	if ch == ChannelStable {
+		return ChannelSyncState{
+			ETag:            p.LastManifestETag,
+			LastGeneratedAt: p.LastGeneratedAt,
+		}
+	}
+	return ChannelSyncState{}
+}
+
+// SetChannelState 更新指定通道独立的同步元数据（stable 同时回写兼容旧字段）。
+func (p *Prefs) SetChannelState(channel, etag, generatedAt string) {
+	ch, err := NormalizeChannel(channel)
+	if err != nil {
+		ch = ChannelStable
+	}
+	if p.ChannelStates == nil {
+		p.ChannelStates = map[string]ChannelSyncState{}
+	}
+	p.ChannelStates[ch] = ChannelSyncState{
+		ETag:            strings.TrimSpace(etag),
+		LastGeneratedAt: strings.TrimSpace(generatedAt),
+	}
+	if ch == ChannelStable {
+		p.LastManifestETag = strings.TrimSpace(etag)
+		p.LastGeneratedAt = strings.TrimSpace(generatedAt)
 	}
 }
 
@@ -64,12 +122,34 @@ func LoadPrefs(path string) (Prefs, error) {
 	if p.SchemaVersion != PrefsSchemaVersion {
 		return def, fmt.Errorf("不支持的 updater.json schemaVersion=%d", p.SchemaVersion)
 	}
-	return p, nil
+	if p.ChannelStates == nil {
+		p.ChannelStates = map[string]ChannelSyncState{}
+	}
+	// 自动迁移旧版单字段同步状态至 stable 通道
+	if _, hasStable := p.ChannelStates[ChannelStable]; !hasStable && (strings.TrimSpace(p.LastManifestETag) != "" || strings.TrimSpace(p.LastGeneratedAt) != "") {
+		p.ChannelStates[ChannelStable] = ChannelSyncState{
+			ETag:            strings.TrimSpace(p.LastManifestETag),
+			LastGeneratedAt: strings.TrimSpace(p.LastGeneratedAt),
+		}
+	}
+	var channelErr error
+	normCh, err := NormalizeChannel(p.Channel)
+	if err != nil {
+		p.Channel = ChannelStable
+		channelErr = err
+	} else {
+		p.Channel = normCh
+	}
+	return p, channelErr
 }
 
 // SavePrefs 原子写入 updater.json。
 func SavePrefs(path string, prefs Prefs) error {
 	prefs.SchemaVersion = PrefsSchemaVersion
+	prefs.Channel = prefs.EffectiveChannel()
+	if prefs.ChannelStates == nil {
+		prefs.ChannelStates = map[string]ChannelSyncState{}
+	}
 	b, err := json.MarshalIndent(prefs, "", "  ")
 	if err != nil {
 		return err
@@ -84,6 +164,7 @@ type ResumeState struct {
 	ToVersion      string   `json:"toVersion"`
 	RunningPlugins []string `json:"runningPlugins"`
 	SavedAt        string   `json:"savedAt"`
+	Rollback       bool     `json:"rollback,omitempty"`
 }
 
 // SaveResumeState 原子写入重启恢复标记。

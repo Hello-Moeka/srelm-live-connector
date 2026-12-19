@@ -265,6 +265,11 @@ export namespace main {
 	export class BaseUpdateView {
 	    currentVersion: string;
 	    latestVersion: string;
+	    latestStability: string;
+	    currentIsBeta: boolean;
+	    currentYanked: boolean;
+	    rollbackRequired: boolean;
+	    rollbackTargetVersion: string;
 	    updateAvailable: boolean;
 	    ignored: boolean;
 	    writable: boolean;
@@ -283,6 +288,11 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.currentVersion = source["currentVersion"];
 	        this.latestVersion = source["latestVersion"];
+	        this.latestStability = source["latestStability"];
+	        this.currentIsBeta = source["currentIsBeta"];
+	        this.currentYanked = source["currentYanked"];
+	        this.rollbackRequired = source["rollbackRequired"];
+	        this.rollbackTargetVersion = source["rollbackTargetVersion"];
 	        this.updateAvailable = source["updateAvailable"];
 	        this.ignored = source["ignored"];
 	        this.writable = source["writable"];
@@ -364,6 +374,7 @@ export namespace main {
 	    name: string;
 	    displayName: string;
 	    version: string;
+	    stability: string;
 	    compatible: boolean;
 	    requiresBaseUpdate: boolean;
 	    minBaseVersion: string;
@@ -383,6 +394,7 @@ export namespace main {
 	        this.name = source["name"];
 	        this.displayName = source["displayName"];
 	        this.version = source["version"];
+	        this.stability = source["stability"];
 	        this.compatible = source["compatible"];
 	        this.requiresBaseUpdate = source["requiresBaseUpdate"];
 	        this.minBaseVersion = source["minBaseVersion"];
@@ -721,6 +733,11 @@ export namespace main {
 	    displayName: string;
 	    currentVersion: string;
 	    latestVersion: string;
+	    latestStability: string;
+	    currentIsBeta: boolean;
+	    currentYanked: boolean;
+	    rollbackRequired: boolean;
+	    rollbackTargetVersion: string;
 	    updateAvailable: boolean;
 	    compatible: boolean;
 	    requiresBaseUpdate: boolean;
@@ -742,6 +759,11 @@ export namespace main {
 	        this.displayName = source["displayName"];
 	        this.currentVersion = source["currentVersion"];
 	        this.latestVersion = source["latestVersion"];
+	        this.latestStability = source["latestStability"];
+	        this.currentIsBeta = source["currentIsBeta"];
+	        this.currentYanked = source["currentYanked"];
+	        this.rollbackRequired = source["rollbackRequired"];
+	        this.rollbackTargetVersion = source["rollbackTargetVersion"];
 	        this.updateAvailable = source["updateAvailable"];
 	        this.compatible = source["compatible"];
 	        this.requiresBaseUpdate = source["requiresBaseUpdate"];
@@ -871,6 +893,8 @@ export namespace main {
 	    keyConfigured: boolean;
 	    autoCheckOnStartup: boolean;
 	    allowFallbackMirror: boolean;
+	    channel: string;
+	    forceRollbackRequired: boolean;
 	    base: BaseUpdateView;
 	    plugins: Record<string, PluginUpdateView>;
 	    installablePlugins: InstallablePluginView[];
@@ -887,6 +911,8 @@ export namespace main {
 	        this.keyConfigured = source["keyConfigured"];
 	        this.autoCheckOnStartup = source["autoCheckOnStartup"];
 	        this.allowFallbackMirror = source["allowFallbackMirror"];
+	        this.channel = source["channel"];
+	        this.forceRollbackRequired = source["forceRollbackRequired"];
 	        this.base = this.convertValues(source["base"], BaseUpdateView);
 	        this.plugins = this.convertValues(source["plugins"], PluginUpdateView, true);
 	        this.installablePlugins = this.convertValues(source["installablePlugins"], InstallablePluginView);

@@ -78,6 +78,7 @@ export function InstallablePluginsSection({
                 <div className="installable-title">
                   <strong>{item.displayName || item.name}</strong>
                   <span className="mono-badge">v{item.version}</span>
+                  {item.stability === 'beta' && <span className="beta-badge">测试版</span>}
                   {item.size > 0 && <span className="update-size-pill">{formatBytes(item.size)}</span>}
                   {item.licenseRequired && <LicenseRequiredBadge />}
                 </div>

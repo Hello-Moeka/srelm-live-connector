@@ -74,6 +74,8 @@ export function SendSimulator(arg1:main.SimulatorRequest):Promise<main.Simulatio
 
 export function SetPluginEnabled(arg1:string,arg2:boolean):Promise<main.Snapshot>;
 
+export function SetUpdateChannel(arg1:string):Promise<main.UpdateStateView>;
+
 export function SetUpdatePrefs(arg1:boolean,arg2:boolean):Promise<main.UpdateStateView>;
 
 export function StartEnabledPlugins():Promise<main.Snapshot>;

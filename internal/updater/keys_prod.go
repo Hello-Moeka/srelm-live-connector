@@ -8,4 +8,8 @@ func resolveEnvBaseURL() string {
 	return ""
 }
 
+func resolveEnvChannel() string {
+	return ""
+}
+
 func appendEnvPublicKeys(_ map[string]string) {}

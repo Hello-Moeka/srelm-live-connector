@@ -2728,6 +2728,114 @@ tr:focus-visible {
   background: var(--teal-soft);
 }
 
+.base-update-banner.rollback {
+  border-color: #e5a9a9;
+  background: #fdf2f2;
+}
+
+.base-update-banner.rollback .base-update-heading {
+  color: var(--red);
+}
+
+.version-text-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.channel-segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #f3f5f6;
+}
+
+.channel-seg-btn {
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.channel-seg-btn:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.channel-seg-btn.active {
+  background: var(--surface);
+  color: var(--teal-dark);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.channel-seg-btn.active.beta {
+  background: #fff4e5;
+  color: #9a5700;
+}
+
+.beta-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid #f0cfa0;
+  border-radius: 4px;
+  background: #fff4e5;
+  color: #9a5700;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.yanked-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid #e5a9a9;
+  border-radius: 4px;
+  background: #fdf2f2;
+  color: var(--red);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.channel-beta-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid #f0cfa0;
+  border-radius: 4px;
+  background: #fff4e5;
+  color: #9a5700;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.channel-beta-pill:hover {
+  background: #ffe8c7;
+}
+
+.startup-update-item.rollback {
+  border-color: #e5a9a9;
+  background: #fdf6f6;
+}
+
 .base-update-main {
   display: flex;
   flex-wrap: wrap;
@@ -2857,6 +2965,12 @@ tr:focus-visible {
   border-color: #e5d3ad;
   background: var(--amber-soft);
   color: #80521b;
+}
+
+.plugin-update-pill.rollback {
+  border-color: #e5a9a9;
+  background: #fdf2f2;
+  color: var(--red);
 }
 
 .plugin-progress-strip {

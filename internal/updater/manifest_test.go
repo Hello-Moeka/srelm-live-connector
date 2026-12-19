@@ -211,3 +211,71 @@ func TestPluginReleaseLicenseFieldsAndTolerantReader(t *testing.T) {
 		}
 	}
 }
+
+func TestChannelNormalizationStabilityAndPrefsMigration(t *testing.T) {
+	ch, err := NormalizeChannel("")
+	if err != nil || ch != ChannelStable {
+		t.Fatalf("empty channel should normalize to stable, got=%q err=%v", ch, err)
+	}
+	if ch, err = NormalizeChannel(" BETA "); err != nil || ch != ChannelBeta {
+		t.Fatalf("BETA should normalize to beta, got=%q err=%v", ch, err)
+	}
+	if _, err := NormalizeChannel("canary"); err == nil {
+		t.Fatal("unknown channel must be rejected")
+	}
+
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	keys := map[string]ed25519.PublicKey{"k1": pub}
+
+	// stable 清单禁止包含 beta 底座或插件
+	badStableBase := validTestPayload()
+	badStableBase.Channel = ChannelStable
+	badStableBase.Base.Stability = StabilityBeta
+	if _, _, err := DecodeAndVerifyEnvelope(signTestManifest(t, "k1", priv, badStableBase), keys); err == nil {
+		t.Fatal("stable manifest with beta base must be rejected")
+	}
+
+	betaPayload := validTestPayload()
+	betaPayload.Channel = ChannelBeta
+	betaPayload.Base.Stability = StabilityBeta
+	betaPayload.Base.YankedVersions = []string{"1.2.10"}
+	_, decoded, err := DecodeAndVerifyEnvelope(signTestManifest(t, "k1", priv, betaPayload), keys)
+	if err != nil {
+		t.Fatalf("valid beta manifest should verify: %v", err)
+	}
+	if !decoded.Base.IsBeta() || !decoded.Base.IsVersionYanked("1.2.10") || !decoded.Base.IsVersionYanked("1.2.10") {
+		t.Fatalf("unexpected base stability/yanked state: %+v", decoded.Base)
+	}
+
+	// 测试旧版 updater.json 自动迁移至 ChannelStates["stable"] 并支持按通道隔离
+	prefsFile := t.TempDir() + "/updater.json"
+	legacy := Prefs{
+		SchemaVersion:       PrefsSchemaVersion,
+		AutoCheckOnStartup:  true,
+		AllowFallbackMirror: true,
+		LastManifestETag:    `"legacy-etag"`,
+		LastGeneratedAt:     "2026-12-18T12:00:00Z",
+	}
+	if err := SavePrefs(prefsFile, legacy); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadPrefs(prefsFile)
+	if err != nil {
+		t.Fatalf("LoadPrefs legacy failed: %v", err)
+	}
+	if loaded.EffectiveChannel() != ChannelStable {
+		t.Fatalf("expected default channel stable, got %q", loaded.EffectiveChannel())
+	}
+	stStable := loaded.GetChannelState(ChannelStable)
+	if stStable.ETag != `"legacy-etag"` || stStable.LastGeneratedAt != "2026-12-18T12:00:00Z" {
+		t.Fatalf("legacy stable state not migrated: %+v", stStable)
+	}
+	stBeta := loaded.GetChannelState(ChannelBeta)
+	if stBeta.ETag != "" || stBeta.LastGeneratedAt != "" {
+		t.Fatalf("beta state should be isolated and empty initially: %+v", stBeta)
+	}
+	loaded.SetChannelState(ChannelBeta, `"beta-etag"`, "2026-12-17T00:00:00Z")
+	if loaded.GetChannelState(ChannelStable).LastGeneratedAt != "2026-12-18T12:00:00Z" {
+		t.Fatal("updating beta state must not overwrite stable anti-rollback timestamp")
+	}
+}

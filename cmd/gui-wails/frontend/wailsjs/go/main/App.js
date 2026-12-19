@@ -142,6 +142,10 @@ export function SetPluginEnabled(arg1, arg2) {
   return window['go']['main']['App']['SetPluginEnabled'](arg1, arg2);
 }
 
+export function SetUpdateChannel(arg1) {
+  return window['go']['main']['App']['SetUpdateChannel'](arg1);
+}
+
 export function SetUpdatePrefs(arg1, arg2) {
   return window['go']['main']['App']['SetUpdatePrefs'](arg1, arg2);
 }

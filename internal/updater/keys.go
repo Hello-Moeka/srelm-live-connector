@@ -4,7 +4,6 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"fmt"
-	"os"
 	"strings"
 )
 
@@ -37,15 +36,17 @@ func ResolveBaseURL() string {
 	return base
 }
 
-// ResolveChannel 返回更新频道，优先读取环境变量 SRELM_UPDATE_CHANNEL。
+// ResolveChannel 返回更新频道；生产构建忽略环境变量覆盖（仅 -tags dev 允许覆盖），并强制校验白名单。
 func ResolveChannel() string {
-	if v := strings.TrimSpace(os.Getenv("SRELM_UPDATE_CHANNEL")); v != "" {
-		return v
+	if v := resolveEnvChannel(); v != "" {
+		if ch, err := NormalizeChannel(v); err == nil {
+			return ch
+		}
 	}
-	if v := strings.TrimSpace(DefaultChannel); v != "" {
-		return v
+	if ch, err := NormalizeChannel(DefaultChannel); err == nil {
+		return ch
 	}
-	return "stable"
+	return ChannelStable
 }
 
 // LoadTrustedPublicKeys 汇总内置公钥（及 dev 构建下的调试公钥）；Fail-Closed，无有效公钥时报错。

@@ -468,6 +468,12 @@ export function PluginBatchUpdatePanel({
                         v{fromVersion} → v{toVersion}
                       </span>
                     )}
+                    {entry?.update.latestStability === 'beta' && (
+                      <span className="beta-badge">测试版</span>
+                    )}
+                    {entry?.update.rollbackRequired && (
+                      <span className="yanked-badge">需回退至稳定版</span>
+                    )}
                     {entry && entry.update.size > 0 && (
                       <span className="update-size-pill">{formatBytes(entry.update.size)}</span>
                     )}
@@ -478,12 +484,14 @@ export function PluginBatchUpdatePanel({
                         {batchStatusLabel[runItem.status]}
                       </span>
                     ) : entry ? (
-                      <span className={`plugin-update-pill ${compatible ? '' : 'blocked'}`}>
-                        {compatible
-                          ? '可热更新'
-                          : entry.update.requiresBaseUpdate
-                            ? '需升级底座'
-                            : '暂不兼容'}
+                      <span className={`plugin-update-pill ${entry.update.rollbackRequired ? 'rollback' : compatible ? '' : 'blocked'}`}>
+                        {entry.update.rollbackRequired
+                          ? '强制回退'
+                          : compatible
+                            ? '可热更新'
+                            : entry.update.requiresBaseUpdate
+                              ? '需升级底座'
+                              : '暂不兼容'}
                       </span>
                     ) : null}
                   </div>

@@ -1,6 +1,6 @@
 # Srelm 直播底座架构、能力全景与更新运维规范
 
-本文档面向底座维护者、插件开发者及 AI Coding Agent，系统说明 `SrelmB站玩法连接器`（当前底座 **`v1.3.4`**）的架构边界、宿主能力全景、数据隔离与防幻觉清单、单向兼容策略、独立在线更新机制及工程代码地图。
+本文档面向底座维护者、插件开发者及 AI Coding Agent，系统说明 `SrelmB站玩法连接器`（当前底座 **`v1.4.0`**）的架构边界、宿主能力全景、数据隔离与防幻觉清单、单向兼容策略、独立在线更新机制及工程代码地图。
 
 ---
 
@@ -69,7 +69,9 @@
 
 - **Ed25519 签名在线更新（`internal/updater/` / `cmd/gui-wails/updater_actions.go`）**：
   - 对接统一更新服务（`https://update.srelm.cn`），内置 `srelm-ed25519-2026-01` 公钥 Fail-Closed 验签、SHA-256 完整性校验、PoW 防刷票据及 GitHub Releases 回退镜像。
-  - **生产环境防劫持（`!dev`）**：`internal/updater/keys_prod.go` 在正式生产构建中屏蔽 `SRELM_UPDATE_BASE_URL`、`SRELM_UPDATE_KEY_ID`、`SRELM_UPDATE_PUBKEY_B64` 环境变量覆盖，仅信任内置源与公钥（调试覆盖需显式传入 `-tags dev`）。
+  - **生产环境防劫持（`!dev`）**：`internal/updater/keys_prod.go` 在正式生产构建中屏蔽 `SRELM_UPDATE_BASE_URL`、`SRELM_UPDATE_CHANNEL`、`SRELM_UPDATE_KEY_ID`、`SRELM_UPDATE_PUBKEY_B64` 环境变量覆盖，仅信任内置源、内置公钥与白名单通道（调试覆盖需显式传入 `-tags dev`）。
+  - **稳定/测试双通道与版本状态表（一次打包晋级）**：发布端通过独立版本状态表（`state/srelm-releases.json`）按「底座 / 插件 + 版本号」标记 `stable`、`beta` 或 `yanked`，自动派生 `stable`（供普通用户与官网门户）与 `beta`（供手动切换测试通道的用户）双签名清单，无需改动 `plugin.json` 或重复打包；底座 `updater.json` 通过 `channelStates` 按通道独立保存 `ETag` 与 `lastGeneratedAt` 防回滚时间戳；**测试通道保持完全静默**（启动自动检查不弹常规更新提示，仍可手动更新测试版或稳定版）。
+  - **撤回版本（`yanked`）强制回退**：当签名清单的 `yankedVersions` 命中当前本地运行的底座或插件版本时（无论处于 `stable` 或 `beta` 通道），底座触发不可忽略的强制回退弹窗，特许回退至上一可用 `stable` 版本；回退过程仅替换二进制程序文件，严格保留用户登录态（`session.dat`）、配置文件（`config.json`）与插件数据（`plugin-data/`）。
   - **底座原地热重启**：下载校验并暂存后记录运行中插件，停止服务并以 `.exe.old` 替换与 `--wait-pid` 绕过单实例互斥完成秒级重启，新实例启动后自动恢复原运行中插件。
   - **插件不断播热更新 & 在线安装**：在保持 B 站 WSS 连接与其他插件正常运行的前提下，后台预检验并原子交换插件目录后按原运行状态拉起，支持插件页多选一键批量热更新（含进度追踪、停止剩余与失败项重试）；`base` 版用户也可在界面在线直接安装官方插件。
   - **官网自动同步机制**：官方门户（`https://app.srelm.cn`）直接通过 `/api/update/v1/catalog.json` 与 `/api/update/v1/apps/srelm/manifest.json` 实时拉取签名清单（Nginx 静态直出 `max-age=60`，前端 `cache: 'no-store'`）；后续发版只需发布至 `https://update.srelm.cn`，官网与底座客户端即自动同步最新底座及插件状态，无需改动或重新部署官网。

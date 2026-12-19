@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Version = "1.3.1",
+    [string]$Version = "1.4.0",
     [switch]$OnlyBase,
     [string]$OnlyPlugin = "",
     [string]$MinBaseVersion = "",
@@ -12,7 +12,8 @@
     [string]$KeyPath = "",
     [string]$PubKeyPath = "",
     [string]$PublicUrl = "https://update.srelm.cn",
-    [string]$Channel = "stable",
+    [ValidateSet("stable", "beta")][string]$Channel = "stable",
+    [ValidateSet("", "stable", "beta")][string]$Status = "",
     [string]$Server = "root@101.132.177.207",
     [string]$RemoteDataDir = "/www/wwwroot/update.srelm.cn/data",
     [string]$Owner = "www:www",
@@ -62,7 +63,16 @@ if (-not (Test-Path -LiteralPath $KeyPath -PathType Leaf)) {
     throw "未找到私钥文件: $KeyPath"
 }
 
-if ([string]::IsNullOrWhiteSpace($FallbackBase)) {
+$effectiveStatus = $Status
+if ([string]::IsNullOrWhiteSpace($effectiveStatus)) {
+    if ($Channel -eq "beta") {
+        $effectiveStatus = "beta"
+    } else {
+        $effectiveStatus = "stable"
+    }
+}
+
+if ([string]::IsNullOrWhiteSpace($FallbackBase) -and $effectiveStatus -eq "stable") {
     $FallbackBase = "https://github.com/Hello-Moeka/srelm-live-connector/releases/download/v$Version"
 }
 
@@ -72,10 +82,13 @@ $pubArgs = @(
     "--key", $KeyPath,
     "--public-url", $PublicUrl,
     "--channel", $Channel,
-    "--fallback-base", $FallbackBase,
+    "--status", $effectiveStatus,
     "--base-changelog", $BaseChangelog,
     "--plugin-changelog", $PluginChangelog
 )
+if (-not [string]::IsNullOrWhiteSpace($FallbackBase) -and $effectiveStatus -eq "stable") {
+    $pubArgs += @("--fallback-base", $FallbackBase)
+}
 if ($Force) {
     $pubArgs += "--force"
 }
@@ -173,14 +186,24 @@ if ($LASTEXITCODE -ne 0) {
     throw "publish-srelm 失败 (退出码: $LASTEXITCODE)"
 }
 
-Write-Host "2/3 正在校验 srelm 签名与资产 SHA-256..." -ForegroundColor Cyan
-$verifyArgs = @("verify", "--data-dir", $DataDir, "--app-id", "srelm", "--channel", $Channel)
-if (-not [string]::IsNullOrWhiteSpace($PubKeyPath)) {
-    $verifyArgs += @("--pubkey", $PubKeyPath)
-}
-& $ReleaseTool @verifyArgs
-if ($LASTEXITCODE -ne 0) {
-    throw "verify 失败 (退出码: $LASTEXITCODE)"
+Write-Host "2/3 正在校验 srelm 双通道签名与资产 SHA-256..." -ForegroundColor Cyan
+foreach ($ch in @("stable", "beta")) {
+    $manPath = if ($ch -eq "stable") {
+        Join-Path $DataDir "public\v1\apps\srelm\manifest.json"
+    } else {
+        Join-Path $DataDir "public\v1\apps\srelm\channels\$ch\manifest.json"
+    }
+    if (-not (Test-Path -LiteralPath $manPath -PathType Leaf)) {
+        continue
+    }
+    $verifyArgs = @("verify", "--data-dir", $DataDir, "--app-id", "srelm", "--channel", $ch)
+    if (-not [string]::IsNullOrWhiteSpace($PubKeyPath)) {
+        $verifyArgs += @("--pubkey", $PubKeyPath)
+    }
+    & $ReleaseTool @verifyArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "verify ($ch) 失败 (退出码: $LASTEXITCODE)"
+    }
 }
 
 if (-not $SkipDeploy) {

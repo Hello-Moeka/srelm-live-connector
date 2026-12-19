@@ -80,6 +80,7 @@ import {
   ScanPluginOptions,
   SendSimulator,
   SetPluginEnabled,
+  SetUpdateChannel,
   SetUpdatePrefs,
   StartQrLogin,
   StartEnabledPlugins,
@@ -161,6 +162,7 @@ type UpdateProgress = {
 type UpdateResumedNotice = {
   fromVersion: string
   toVersion: string
+  rollback?: boolean
   restoredCount: number
   restoredNames?: string[]
   failedMessages?: string[]
@@ -332,13 +334,19 @@ export default function App() {
     })
     const cancelUpdateState = EventsOn('updater:state', (...data: any[]) => {
       const next = eventPayload<main.UpdateStateView>(data)
-      if (next) setUpdateState(next)
+      if (next) {
+        setUpdateState(next)
+        if (next.forceRollbackRequired) {
+          setStartupChangelogOpen(false)
+          setStartupUpdateOpen(true)
+        }
+      }
     })
     const cancelStartupPrompt = EventsOn('updater:startup-prompt', (...data: any[]) => {
       const next = eventPayload<main.UpdateStateView>(data)
       if (!next) return
       setUpdateState(next)
-      if (!startupPromptShownRef.current) {
+      if (next.forceRollbackRequired || !startupPromptShownRef.current) {
         startupPromptShownRef.current = true
         setStartupChangelogOpen(false)
         setOneClickError('')
@@ -360,7 +368,11 @@ export default function App() {
       const next = eventPayload<UpdateResumedNotice>(data)
       if (!next) return
       const restored = next.restoredCount > 0 ? `，已恢复 ${next.restoredCount} 个插件` : ''
-      showNotice(`底座已在线更新至 v${next.toVersion}${restored}`)
+      if (next.rollback) {
+        showNotice(`底座已从已撤回版本 v${next.fromVersion} 安全回退至稳定版 v${next.toVersion}（配置与插件数据已保留${restored}）`, 'success')
+      } else {
+        showNotice(`底座已在线更新至 v${next.toVersion}${restored}`)
+      }
     })
     const cancelState = EventsOn('plugin:state', (...data: any[]) => {
       const payload = eventPayload<{ name: string; state: Record<string, any> }>(data)
@@ -874,11 +886,42 @@ export default function App() {
       if (!batchRunningRef.current) {
         setBatchUpdateRun(null)
       }
+      if (next.forceRollbackRequired) {
+        setStartupChangelogOpen(false)
+        setOneClickError('')
+        setOneClickStatus('')
+        setStartupUpdateOpen(true)
+        showNotice('检测到已撤回版本，必须回退至上一稳定版', 'error')
+        return
+      }
       const count =
         (next.base?.updateAvailable ? 1 : 0) +
         Object.values(next.plugins ?? {}).filter((item) => item.updateAvailable).length
       showNotice(count > 0 ? `发现 ${count} 项可用更新` : '当前底座和已安装插件均已是最新版本', 'info')
     })
+
+  const handleSetUpdateChannel = (nextChannel: 'stable' | 'beta') => {
+    if (!updateState || updateState.channel === nextChannel) return
+    void execute('update-channel', async () => {
+      const next = await SetUpdateChannel(nextChannel)
+      setUpdateState(next)
+      if (!batchRunningRef.current) {
+        setBatchUpdateRun(null)
+      }
+      if (next.forceRollbackRequired) {
+        setStartupChangelogOpen(false)
+        setOneClickError('')
+        setOneClickStatus('')
+        setStartupUpdateOpen(true)
+      }
+      showNotice(
+        nextChannel === 'beta'
+          ? '已切换至测试通道（Beta），将保持静默不弹自动更新提示'
+          : '已切换回稳定通道（Stable）',
+        'info',
+      )
+    })
+  }
 
   const handleDownloadBaseUpdate = () =>
     execute(
@@ -1191,10 +1234,14 @@ export default function App() {
       `已在线安装插件 ${displayName || name}`,
     )
 
+  const isForceRollback = Boolean(updateState?.forceRollbackRequired)
   const startupBasePending = Boolean(updateState?.base?.updateAvailable && !updateState.base.ignored)
-  const startupPluginList = Object.values(pluginUpdates).filter((item) => item.updateAvailable)
+  const startupPluginList = Object.values(pluginUpdates).filter((item) =>
+    isForceRollback ? item.rollbackRequired : item.updateAvailable,
+  )
+  const startupShowBase = isForceRollback ? Boolean(updateState?.base?.rollbackRequired) : startupBasePending
   const startupCompatiblePlugins = startupPluginList.filter((item) => item.compatible)
-  const canOneClickBase = Boolean(startupBasePending && updateState?.base?.writable)
+  const canOneClickBase = Boolean(startupShowBase && updateState?.base?.writable)
   const canOneClickUpdate = startupCompatiblePlugins.length > 0 || canOneClickBase
 
   const handleOneClickUpdate = async () => {
@@ -1236,9 +1283,8 @@ export default function App() {
         }
 
         const shouldUpgradeBase = Boolean(
-          latestState.base?.updateAvailable &&
-            !latestState.base.ignored &&
-            latestState.base.writable,
+          (isForceRollback ? latestState.base?.rollbackRequired : latestState.base?.updateAvailable && !latestState.base.ignored) &&
+            latestState.base?.writable,
         )
         if (shouldUpgradeBase) {
           try {
@@ -1317,7 +1363,29 @@ export default function App() {
             </span>
           </div>
           <div className="version-line">
-            <span>v{snapshot.app.version}</span>
+            <span className="version-text-group">
+              <span>v{snapshot.app.version}</span>
+              {updateState?.base?.currentYanked && (
+                <span className="yanked-badge" title="当前底座版本已被撤回，必须回退至稳定版">
+                  已撤回
+                </span>
+              )}
+              {!updateState?.base?.currentYanked && updateState?.base?.currentIsBeta && (
+                <span className="beta-badge" title="当前运行的是测试版底座">
+                  测试版
+                </span>
+              )}
+              {updateState?.channel === 'beta' && (
+                <button
+                  className="channel-beta-pill"
+                  onClick={() => setUpdatePrefsOpen(true)}
+                  title="当前处于测试通道（静默不弹窗），点击打开更新设置切回稳定通道"
+                  type="button"
+                >
+                  测试通道
+                </button>
+              )}
+            </span>
             <div className="sidebar-update-actions">
               <button
                 className="sidebar-update-btn"
@@ -1388,10 +1456,32 @@ export default function App() {
                   {updateState.checkedAt
                     ? `上次检查：${formatUpdateTime(updateState.checkedAt)}`
                     : '尚未检查过在线更新'}
+                  {updateState.channel === 'beta'
+                    ? ' · 测试通道保持静默，不弹自动更新提示，可手动更新测试版或稳定版'
+                    : ''}
                   {updateState.lastError ? ` · 异常：${updateState.lastError}` : ''}
                 </span>
               </div>
               <div className="update-prefs-controls">
+                <div className="channel-segmented" role="group" aria-label="更新通道">
+                  <button
+                    className={`channel-seg-btn ${updateState.channel !== 'beta' ? 'active' : ''}`}
+                    disabled={anyBusy}
+                    onClick={() => handleSetUpdateChannel('stable')}
+                    type="button"
+                  >
+                    稳定版
+                  </button>
+                  <button
+                    className={`channel-seg-btn ${updateState.channel === 'beta' ? 'active beta' : ''}`}
+                    disabled={anyBusy}
+                    onClick={() => handleSetUpdateChannel('beta')}
+                    title="测试通道不弹自动更新提示，仅手动更新；仍可正常更新稳定版"
+                    type="button"
+                  >
+                    测试版 (Beta)
+                  </button>
+                </div>
                 <label className="update-pref-check">
                   <input
                     checked={updateState.autoCheckOnStartup}
@@ -1434,20 +1524,37 @@ export default function App() {
           )}
 
           {showBaseUpdateBanner && updateState && (
-            <div className={`base-update-banner ${updateState.base.staged ? 'ready' : ''}`}>
+            <div
+              className={`base-update-banner ${updateState.base.rollbackRequired ? 'rollback' : updateState.base.staged ? 'ready' : ''}`}
+            >
               <div className="base-update-main">
                 <div className="base-update-copy">
                   <div className="base-update-heading">
-                    <ArrowUpCircle size={17} />
+                    {updateState.base.rollbackRequired ? <AlertCircle size={17} /> : <ArrowUpCircle size={17} />}
                     <strong>
-                      {updateState.base.staged
-                        ? `底座 v${updateState.base.stagedVersion} 已下载就绪，可重启生效`
-                        : `发现底座新版本 v${updateState.base.latestVersion}`}
+                      {updateState.base.rollbackRequired
+                        ? updateState.base.staged
+                          ? `稳定回退版 v${updateState.base.stagedVersion} 已就绪，请立即重启回退`
+                          : `当前底座 v${updateState.base.currentVersion} 已被撤回，需回退至稳定版 v${updateState.base.latestVersion}`
+                        : updateState.base.staged
+                          ? `底座 v${updateState.base.stagedVersion} 已下载就绪，可重启生效`
+                          : `发现底座新版本 v${updateState.base.latestVersion}`}
                     </strong>
+                    {updateState.base.rollbackRequired && (
+                      <span className="yanked-badge">已撤回</span>
+                    )}
+                    {!updateState.base.rollbackRequired && updateState.base.latestStability === 'beta' && (
+                      <span className="beta-badge">测试版</span>
+                    )}
                     {updateState.base.size > 0 && (
                       <span className="update-size-pill">{formatBytes(updateState.base.size)}</span>
                     )}
                   </div>
+                  {updateState.base.rollbackRequired && (
+                    <p className="base-update-warn">
+                      回退仅替换主程序文件，您的 B 站登录态、配置文件与插件数据将完整保留。
+                    </p>
+                  )}
                   {!updateState.base.writable && updateState.base.readOnlyReason && (
                     <p className="base-update-warn">{updateState.base.readOnlyReason}</p>
                   )}
@@ -1478,7 +1585,7 @@ export default function App() {
                       {baseChangelogOpen ? '收起说明' : '更新说明'}
                     </button>
                   )}
-                  {!updateState.base.staged && updateState.base.latestVersion && (
+                  {!updateState.base.rollbackRequired && !updateState.base.staged && updateState.base.latestVersion && (
                     <button
                       className="button subtle small-btn"
                       disabled={anyBusy}
@@ -1500,7 +1607,7 @@ export default function App() {
                       type="button"
                     >
                       <RotateCw size={14} />
-                      立即重启更新
+                      {updateState.base.rollbackRequired ? '立即重启回退' : '立即重启更新'}
                     </button>
                   ) : (
                     <button
@@ -1510,7 +1617,11 @@ export default function App() {
                       type="button"
                     >
                       <Download size={14} />
-                      {isBusyKey('download-base-update') ? '正在下载…' : '下载更新'}
+                      {isBusyKey('download-base-update')
+                        ? '正在下载…'
+                        : updateState.base.rollbackRequired
+                          ? '下载稳定版回退'
+                          : '下载更新'}
                     </button>
                   )}
                 </div>
@@ -1967,23 +2078,30 @@ export default function App() {
             }}
           >
             <div className="confirm-icon">
-              <ArrowUpCircle size={22} />
+              {isForceRollback ? <AlertCircle size={22} /> : <ArrowUpCircle size={22} />}
             </div>
             <div className="startup-update-body">
-              <h2 id="startup-update-title">发现新版本更新</h2>
+              <h2 id="startup-update-title">
+                {isForceRollback ? '检测到已撤回版本，必须回退至稳定版' : '发现新版本更新'}
+              </h2>
               <p>
-                检测到可用的在线更新。点击“一键更新”将自动升级兼容插件与底座，并在重启后恢复运行中插件。
+                {isForceRollback
+                  ? '当前运行的版本已被撤回，为保障稳定性必须回退至上一可用稳定版。回退仅替换程序文件，您的 B 站登录态、配置文件与插件数据将完整保留。'
+                  : '检测到可用的在线更新。点击“一键更新”将自动升级兼容插件与底座，并在重启后恢复运行中插件。'}
               </p>
 
               <div className="startup-update-list">
-                {startupBasePending && (
-                  <div className="startup-update-item">
+                {startupShowBase && (
+                  <div className={`startup-update-item ${updateState.base.rollbackRequired ? 'rollback' : ''}`}>
                     <div className="startup-update-item-head">
                       <strong>Srelm 直播底座</strong>
                       <div className="startup-update-meta">
                         <span className="startup-update-ver">
                           v{updateState.base.currentVersion} → v{updateState.base.latestVersion}
                         </span>
+                        {updateState.base.rollbackRequired && (
+                          <span className="yanked-badge">回退至稳定版</span>
+                        )}
                         {updateState.base.size > 0 && (
                           <span className="update-size-pill">{formatBytes(updateState.base.size)}</span>
                         )}
@@ -2013,18 +2131,22 @@ export default function App() {
                 )}
 
                 {startupPluginList.map((pl) => (
-                  <div className="startup-update-item" key={pl.name}>
+                  <div className={`startup-update-item ${pl.rollbackRequired ? 'rollback' : ''}`} key={pl.name}>
                     <div className="startup-update-item-head">
                       <strong>{pl.displayName || pl.name}</strong>
                       <div className="startup-update-meta">
                         <span className="startup-update-ver">
                           v{pl.currentVersion} → v{pl.latestVersion}
                         </span>
+                        {pl.rollbackRequired && <span className="yanked-badge">回退至稳定版</span>}
+                        {!pl.rollbackRequired && pl.latestStability === 'beta' && (
+                          <span className="beta-badge">测试版</span>
+                        )}
                         {pl.size > 0 && (
                           <span className="update-size-pill">{formatBytes(pl.size)}</span>
                         )}
-                        <span className={`plugin-update-pill ${pl.compatible ? '' : 'blocked'}`}>
-                          {pl.compatible ? '可热更新' : '需升级底座'}
+                        <span className={`plugin-update-pill ${pl.rollbackRequired ? 'rollback' : pl.compatible ? '' : 'blocked'}`}>
+                          {pl.rollbackRequired ? '强制回退' : pl.compatible ? '可热更新' : '需升级底座'}
                         </span>
                         {pl.licenseRequired && <LicenseRequiredBadge />}
                         {pl.licenseRequired && <LicensePurchaseLink purchaseUrl={pl.purchaseUrl} />}
@@ -2057,7 +2179,8 @@ export default function App() {
             </div>
 
             <div className="confirm-actions close-actions">
-              {startupBasePending &&
+              {!isForceRollback &&
+                startupBasePending &&
                 startupPluginList.length === 0 &&
                 !updateState.base.staged &&
                 updateState.base.latestVersion && (
@@ -2076,7 +2199,7 @@ export default function App() {
                     忽略此版本
                   </button>
                 )}
-              {startupPluginList.length > 0 && (
+              {!isForceRollback && startupPluginList.length > 0 && (
                 <button
                   className="button secondary"
                   disabled={oneClickRunning}
@@ -2089,14 +2212,16 @@ export default function App() {
                   前往插件页
                 </button>
               )}
-              <button
-                className="button secondary"
-                disabled={oneClickRunning}
-                onClick={() => setStartupUpdateOpen(false)}
-                type="button"
-              >
-                稍后提醒
-              </button>
+              {!isForceRollback && (
+                <button
+                  className="button secondary"
+                  disabled={oneClickRunning}
+                  onClick={() => setStartupUpdateOpen(false)}
+                  type="button"
+                >
+                  稍后提醒
+                </button>
+              )}
               {canOneClickUpdate && (
                 <button
                   className="button primary"
@@ -2104,7 +2229,13 @@ export default function App() {
                   type="submit"
                 >
                   <Download size={15} />
-                  {oneClickRunning ? '正在更新…' : '一键更新'}
+                  {oneClickRunning
+                    ? isForceRollback
+                      ? '正在回退…'
+                      : '正在更新…'
+                    : isForceRollback
+                      ? '立即回退至稳定版'
+                      : '一键更新'}
                 </button>
               )}
             </div>
@@ -2873,16 +3004,32 @@ function PluginsPage({
                   <td className="mono-cell">
                     <div className="plugin-version-cell">
                       <span className="plugin-version-current">{item.version}</span>
+                      {pluginUpdates[item.name]?.currentYanked && (
+                        <span className="yanked-badge" title="当前插件版本已被撤回">
+                          已撤回
+                        </span>
+                      )}
+                      {!pluginUpdates[item.name]?.currentYanked && pluginUpdates[item.name]?.currentIsBeta && (
+                        <span className="beta-badge" title="当前运行的是测试版">
+                          测试版
+                        </span>
+                      )}
                       {pluginUpdates[item.name]?.updateAvailable && (
                         <span
-                          className={`plugin-update-pill ${pluginUpdates[item.name].compatible ? '' : 'blocked'}`}
+                          className={`plugin-update-pill ${pluginUpdates[item.name].rollbackRequired ? 'rollback' : pluginUpdates[item.name].compatible ? '' : 'blocked'}`}
                           title={
-                            pluginUpdates[item.name].compatible
-                              ? `可热更新到 v${pluginUpdates[item.name].latestVersion}`
-                              : pluginUpdates[item.name].incompatReason
+                            pluginUpdates[item.name].rollbackRequired
+                              ? `需回退至稳定版 v${pluginUpdates[item.name].latestVersion}`
+                              : pluginUpdates[item.name].compatible
+                                ? `可热更新到 v${pluginUpdates[item.name].latestVersion}`
+                                : pluginUpdates[item.name].incompatReason
                           }
                         >
-                          → v{pluginUpdates[item.name].latestVersion}
+                          {pluginUpdates[item.name].rollbackRequired
+                            ? `回退 v${pluginUpdates[item.name].latestVersion}`
+                            : pluginUpdates[item.name].latestStability === 'beta'
+                              ? `→ v${pluginUpdates[item.name].latestVersion} 测试`
+                              : `→ v${pluginUpdates[item.name].latestVersion}`}
                         </span>
                       )}
                     </div>
@@ -2970,13 +3117,21 @@ function PluginsPage({
                   className="button primary"
                   disabled={anyBusy}
                   onClick={() => onUpdateOnline(current.name)}
-                  title="不断播在线热更新"
+                  title={
+                    currentUpdate.rollbackRequired
+                      ? '回退至上一稳定版（保留本地配置与数据）'
+                      : '不断播在线热更新'
+                  }
                   type="button"
                 >
                   <Download size={15} />
                   {isBusyKey(`online-update:${current.name}`)
-                    ? '热更新中…'
-                    : `热更新 v${currentUpdate.latestVersion}`}
+                    ? currentUpdate.rollbackRequired
+                      ? '回退中…'
+                      : '热更新中…'
+                    : currentUpdate.rollbackRequired
+                      ? `回退至稳定版 v${currentUpdate.latestVersion}`
+                      : `热更新 v${currentUpdate.latestVersion}`}
                 </button>
               ) : currentUpdate.requiresBaseUpdate ? (
                 <button

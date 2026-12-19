@@ -26,6 +26,9 @@ const (
 	progressInterval = 150 * time.Millisecond
 )
 
+// ErrManifestNotFound 表示远端尚未为指定通道签发清单（HTTP 404）。
+var ErrManifestNotFound = errors.New("更新清单不存在 (HTTP 404)")
+
 // ClientOptions 配置在线更新客户端。
 type ClientOptions struct {
 	BaseURL       string
@@ -173,6 +176,9 @@ func (c *Client) FetchManifest(ctx context.Context, etag string, lastGeneratedAt
 			ETag:        etag,
 			NotModified: true,
 		}, nil
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return ManifestResult{}, ErrManifestNotFound
 	}
 	if resp.StatusCode != http.StatusOK {
 		return ManifestResult{}, fmt.Errorf("更新清单响应异常: HTTP %d", resp.StatusCode)

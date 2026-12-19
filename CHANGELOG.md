@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.4.0 - 2026-12-19
+
+- **独立版本状态表（一次打包晋级）**：配合上海阿里云在线更新服务引入独立分区版本状态表 `state/srelm-releases.json`（分 `base` 与 `plugins` 两区），按 `(组件, 版本号)` 管理 `stable`、`beta`、`yanked` 三态并自动派生双通道 Ed25519 签名清单；测试通过后通过 `srelm-release set-status` / `scripts/set-release-status.ps1` 即可将同号包从 `beta` 晋级为 `stable`，无需改动插件或重新打包。
+- **稳定 / 测试双更新通道（测试通道全静默）**：
+  - 底座「在线更新设置」新增 `稳定版` / `测试版 (Beta)` 分段切换控件（`SetUpdateChannel`），`updater.json` 按通道独立保存 `ETag` 与 `lastGeneratedAt` 防回滚时间戳；
+  - 生产构建（`!dev`）屏蔽 `SRELM_UPDATE_CHANNEL` 环境变量覆盖，确保仅用户手动切换可进入测试通道；
+  - 测试通道保持完全静默，启动自动检查不弹常规更新提示（仅在界面展示并标注 `测试版` / `测试通道` 徽标，支持手动更新测试版与稳定版）。
+- **撤回版本（`yanked`）强制回退**：当签名清单中的 `yankedVersions` 命中当前本地运行的底座或已安装插件时（无论位于 `stable` 或 `beta` 通道），触发不可忽略的强制回退弹窗，特许回退至上一可用稳定版；回退仅替换二进制程序文件，严格保留用户登录态（`session.dat`）、配置文件（`config.json`）与插件数据（`plugin-data/`）。
+
 ## v1.3.4 - 2026-12-19
 
 - **插件管理页新增多选一键批量热更新（`PluginBatchUpdatePanel`）**：
