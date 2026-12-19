@@ -11,7 +11,7 @@
   #define LeafPluginVersion "1.0.10"
 #endif
 #ifndef BombPluginVersion
-  #define BombPluginVersion "1.0.2"
+  #define BombPluginVersion "1.0.3"
 #endif
 #ifndef StageDir
   #define StageDir "..\..\dist\.installer-staging"

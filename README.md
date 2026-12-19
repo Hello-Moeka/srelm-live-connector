@@ -93,7 +93,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `把你电脑锁起来` | `Srelm锁链整蛊` | `v1.1.16` | `danmu` / `gift` / `guard` / `superchat` / `interact` | 直播事件换算为锁链计数，支持全屏覆盖、窗口跟随与 OBS 浏览器源，接入 `eventRules`（含翻倍与导入导出）、运行权限/UIPI 实时诊断与 9 步引导 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-chain/README.md) |
 | `我爱捡叶子` | `捡叶子模拟器` | `v1.0.10` | `gift` / `guard` / `superchat` | Vue 3 + PixiJS v8 互动挂机游戏，含 25 节点技能树、特殊叶合批渲染、SSE `Last-Event-ID` 补发与端口顺延回写 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-leaf/README.md) |
-| `数字炸弹` | `数字炸弹` | `v1.0.2` | `danmu` | 纯网页架构（免装客户端可分享链接联机 `bomb.app.srelm.cn`），含精致桌游毛玻璃 / 悬浮极简双套可切换 UI、紧凑竖版居中控制台、OBS `3:4`/`4:3`/`16:9` 小卡片、7 种消除模式与 6 主题自定义 | 已纳入 `Setup` / `bundle` / `beta` 在线测试通道 | [README](./plugins/srelm-bomb/README.md) |
+| `数字炸弹` | `数字炸弹` | `v1.0.3` | `danmu` | 纯网页架构（免装客户端可分享链接联机 `bomb.app.srelm.cn`），含精致桌游毛玻璃 / 悬浮极简双套可切换 UI、交互式新手向导、紧凑竖版居中控制台、OBS `3:4`/`4:3`/`16:9` 小卡片、7 种消除模式（纯色单格冷热雷达）与 6 主题自定义 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-bomb/README.md) |
 
 > 本工作区仅维护官方开源免费插件；官方精选商业闭源插件由官方门户 [https://app.srelm.cn/plugins](https://app.srelm.cn/plugins) 与底座内置在线安装/热更新统一分发。
 

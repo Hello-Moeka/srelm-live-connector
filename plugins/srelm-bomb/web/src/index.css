@@ -2797,3 +2797,219 @@ select {
   from { opacity: 0; transform: translate(-50%, -8px); }
   to { opacity: 1; transform: translate(-50%, 0); }
 }
+
+/* ====== Interactive Onboarding Tour & Lobby Quick Guide ====== */
+.tour-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: auto;
+}
+
+.tour-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 15, 28, 0.56);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+.tour-backdrop.has-spot {
+  background: rgba(10, 15, 28, 0.34);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.tour-highlight {
+  position: fixed;
+  border-radius: 14px;
+  border: 2px solid var(--bomb-accent);
+  box-shadow:
+    0 0 0 9999px rgba(10, 15, 28, 0.52),
+    0 0 0 4px var(--bomb-accent-soft);
+  pointer-events: none;
+  transition: top 0.22s ease, left 0.22s ease, width 0.22s ease, height 0.22s ease;
+}
+
+.tour-popover,
+.lobby-guide-modal {
+  position: fixed;
+  z-index: 92;
+  padding: 16px 18px;
+  border-radius: 20px;
+  border: 1px solid var(--bomb-border);
+  background: var(--bomb-panel-bg);
+  color: var(--bomb-text-primary);
+  box-shadow: 0 24px 60px -12px rgba(15, 23, 42, 0.42);
+  animation: tour-pop 0.18s ease-out;
+}
+
+[data-style="neo"] .tour-popover,
+[data-style="neo"] .lobby-guide-modal {
+  border-width: 2px;
+  border-color: #18181b;
+  box-shadow: 6px 6px 0 #18181b;
+}
+
+.lobby-guide-modal {
+  width: min(calc(100vw - 28px), 420px);
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+@keyframes tour-pop {
+  from { opacity: 0; scale: 0.96; }
+  to { opacity: 1; scale: 1; }
+}
+
+.tour-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.tour-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--bomb-accent-soft);
+  color: var(--bomb-accent);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.tour-close {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+}
+
+.tour-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 900;
+  line-height: 1.3;
+}
+
+.tour-body {
+  margin: 7px 0 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--bomb-text-secondary);
+  white-space: pre-line;
+}
+
+.tour-tip {
+  margin-top: 9px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--bomb-chip-bg);
+  color: var(--bomb-text-primary);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.tour-footer {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tour-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tour-dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bomb-border);
+  transition: width 0.18s ease, background-color 0.18s ease;
+}
+
+.tour-dots span.done {
+  background: var(--bomb-accent-soft);
+  border: 1px solid var(--bomb-accent);
+}
+
+.tour-dots span.active {
+  width: 16px;
+  background: var(--bomb-accent);
+}
+
+.tour-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.lobby-guide-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--bomb-accent);
+  background: var(--bomb-accent-soft);
+  color: var(--bomb-accent);
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+.lobby-guide-btn:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+
+.lobby-guide-list {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lobby-guide-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 13px;
+  background: var(--bomb-chip-bg);
+}
+
+.guide-ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: var(--bomb-accent-soft);
+  color: var(--bomb-accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.lobby-guide-item strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+.lobby-guide-item p {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--bomb-text-secondary);
+}

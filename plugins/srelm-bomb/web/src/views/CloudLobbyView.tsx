@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { Bomb, Globe, LogIn, PlusCircle, Sparkles } from 'lucide-react'
+import { Bomb, Globe, HelpCircle, LogIn, PlusCircle, Sparkles } from 'lucide-react'
 import { cloudSession, extractQueryParam, getSavedNickname } from '../api/client'
 import { DEFAULT_THEME_ID, THEME_PRESETS } from '../themes'
 import { MODE_META_LIST, type GameMode, type StateSnapshot, type ThemeID, type UIStyle } from '../types'
+import { LobbyGuideModal } from '../components/OnboardingGuide'
 import { Toggle } from '../components/Toggle'
 
 interface CloudLobbyViewProps {
@@ -51,6 +52,7 @@ export function CloudLobbyView({
   const [allowAudienceDanmu, setAllowAudienceDanmu] = useState(true)
   const [sharedControl, setSharedControl] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [guideOpen, setGuideOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<'join' | 'create'>(initialRoom ? 'join' : 'create')
 
   const selectTheme = (next: ThemeID) => {
@@ -136,6 +138,14 @@ export function CloudLobbyView({
             <span>双套 UI 切换</span>
             <span>7 种消除玩法</span>
             <span>竖版/4:3/16:9</span>
+            <button
+              type="button"
+              className="lobby-guide-btn"
+              onClick={() => setGuideOpen(true)}
+            >
+              <HelpCircle size={12} />
+              新手向导
+            </button>
           </div>
         </section>
 
@@ -300,6 +310,8 @@ export function CloudLobbyView({
           </p>
         </section>
       </div>
+
+      <LobbyGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
     </div>
   )
 }

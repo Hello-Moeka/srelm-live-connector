@@ -5,6 +5,7 @@ import {
   Copy,
   ExternalLink,
   Globe,
+  HelpCircle,
   Layers,
   Link2,
   Monitor,
@@ -32,6 +33,7 @@ import {
   buildInviteUrl,
   copyToClipboard,
   dispatchAction,
+  extractQueryParam,
   openUrlInNewTab,
   publicWebBaseFromServerUrl,
 } from '../api/client'
@@ -51,6 +53,11 @@ import {
 } from '../types'
 import { Avatar } from '../components/Avatar'
 import { BombBoard } from '../components/BombBoard'
+import {
+  OnboardingTour,
+  hasCompletedOnboarding,
+  markOnboardingCompleted,
+} from '../components/OnboardingGuide'
 import { Toggle } from '../components/Toggle'
 
 interface ControlViewProps {
@@ -86,6 +93,12 @@ const TAB_ITEMS: Array<{ id: SideTab; label: string; icon: typeof Users }> = [
 export function ControlView({ state, info, onState, onLeaveCloud, onToast }: ControlViewProps) {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [tab, setTab] = useState<SideTab>('players')
+  const [tourOpen, setTourOpen] = useState(() => {
+    const q = extractQueryParam('tour')
+    if (q === '1') return true
+    if (q === '0') return false
+    return !hasCompletedOnboarding()
+  })
   const [manualName, setManualName] = useState('')
   const [busy, setBusy] = useState(false)
   const [copiedKey, setCopiedKey] = useState('')
@@ -270,6 +283,7 @@ export function ControlView({ state, info, onState, onLeaveCloud, onToast }: Con
               <button
                 type="button"
                 className="style-pill-btn"
+                data-tour="style-toggle"
                 disabled={!canManage}
                 title="切换界面风格（桌游毛玻璃 / 悬浮极简）"
                 onClick={() =>
@@ -278,6 +292,17 @@ export function ControlView({ state, info, onState, onLeaveCloud, onToast }: Con
               >
                 <Layers size={12} />
                 <span>{activeUIStyle === 'glass' ? '桌游' : '极简'}</span>
+              </button>
+              <button
+                type="button"
+                className="round-icon-btn"
+                title="新手向导"
+                onClick={() => {
+                  setDrawerOpen(false)
+                  setTourOpen(true)
+                }}
+              >
+                <HelpCircle size={15} />
               </button>
               <button
                 type="button"
@@ -311,7 +336,7 @@ export function ControlView({ state, info, onState, onLeaveCloud, onToast }: Con
           </header>
 
           {/* Spotlight Turn Strip + Tension Bar */}
-          <div className="spotlight-box">
+          <div className="spotlight-box" data-tour="spotlight">
             <div className="spotlight-main">
               {currentPlayer ? (
                 <div className="spotlight-player">
@@ -369,7 +394,7 @@ export function ControlView({ state, info, onState, onLeaveCloud, onToast }: Con
           </div>
 
           {/* Square Tactile 3D Board */}
-          <div className="console-board-slot">
+          <div className="console-board-slot" data-tour="board">
             <BombBoard
               state={state}
               interactive={Boolean(canPickBoard)}
@@ -378,7 +403,7 @@ export function ControlView({ state, info, onState, onLeaveCloud, onToast }: Con
           </div>
 
           {/* Live Event Pill + Primary Action Dock */}
-          <div className="console-dock">
+          <div className="console-dock" data-tour="dock">
             <div className="feed-chip" title={state.lastEffect?.message || ''}>
               <span className="feed-dot" />
               <span>{state.lastEffect?.message || '等待开局或弹幕互动…'}</span>
@@ -441,7 +466,7 @@ export function ControlView({ state, info, onState, onLeaveCloud, onToast }: Con
           </div>
 
           {/* Bottom Compact Tab Dock */}
-          <nav className="console-nav" aria-label="功能抽屉">
+          <nav className="console-nav" aria-label="功能抽屉" data-tour="nav">
             {TAB_ITEMS.map(({ id, label, icon: Icon }) => {
               const active = drawerOpen && tab === id
               return (
@@ -1208,6 +1233,14 @@ export function ControlView({ state, info, onState, onLeaveCloud, onToast }: Con
           </aside>
         )}
       </div>
+
+      <OnboardingTour
+        open={tourOpen}
+        onClose={() => {
+          setTourOpen(false)
+          markOnboardingCompleted()
+        }}
+      />
     </div>
   )
 }

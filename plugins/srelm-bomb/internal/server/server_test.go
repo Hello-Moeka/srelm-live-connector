@@ -19,7 +19,7 @@ func newTestServer(t *testing.T, mode string) (*Server, *game.Engine, string) {
 
 	srv, err := New(Options{
 		Port:        0,
-		Version:     "1.0.2",
+		Version:     "1.0.3",
 		Mode:        mode,
 		AccessToken: "test-token-0123456789abcdef",
 		GetSnapshot: eng.Snapshot,
