@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   THEME_PRESETS,
   buildThemeCSSVars,
+  contrastTextFor,
   hexToRgba,
   resolveEffectiveColors,
   sanitizeHex,
@@ -28,13 +29,16 @@ describe('themes', () => {
     })
     expect(c.accent).toBe('#ff00aa')
     expect(c.boardBgOpacity).toBe(100)
-    expect(c.danger).toBe('#fb7185')
+    expect(c.danger).toBe('#f43f5e')
   })
 
-  it('generates rgba css variable respecting opacity', () => {
+  it('generates rgba css variable and accessible contrast text', () => {
     expect(hexToRgba('#112233', 50)).toBe('rgba(17, 34, 51, 0.50)')
+    expect(contrastTextFor('#facc15')).toBe('#0f172a')
+    expect(contrastTextFor('#0d9488')).toBe('#ffffff')
     const vars = buildThemeCSSVars('minimal-ink', false)
     expect(vars['--bomb-accent']).toBe('#2563eb')
-    expect(vars['--bomb-board-bg']).toContain('rgba(248, 250, 252,')
+    expect(vars['--bomb-board-bg']).toContain('rgba(255, 254, 249,')
+    expect(vars['--bomb-accent-contrast']).toBe('#ffffff')
   })
 })

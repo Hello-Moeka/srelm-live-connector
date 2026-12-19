@@ -13,6 +13,8 @@ export type DiagonalDirection = 'slash' | 'backslash' | 'alternate'
 
 export type OverlayLayout = 'landscape' | 'portrait' | 'compact'
 
+export type UIStyle = 'glass' | 'minimal'
+
 export type ThemeID =
   | 'neon-cyber'
   | 'arcade-gold'
@@ -50,6 +52,7 @@ export interface Settings {
   soundEnabled: boolean
   soundVolume: number
   overlayLayout: OverlayLayout
+  uiStyle: UIStyle
   themeId: ThemeID
   customThemeEnabled: boolean
   customColors: CustomColors

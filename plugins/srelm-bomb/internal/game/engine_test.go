@@ -281,3 +281,29 @@ func itoaTest(n int) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+func TestSanitizeSettingsUIStyleAndDefaults(t *testing.T) {
+	def := DefaultSettings()
+	if def.UIStyle != UIStyleGlass {
+		t.Fatalf("expected default uiStyle=%q, got %q", UIStyleGlass, def.UIStyle)
+	}
+	if def.ThemeID != "mint-breeze" {
+		t.Fatalf("expected default themeId=mint-breeze, got %q", def.ThemeID)
+	}
+	if def.OverlayLayout != LayoutPortrait {
+		t.Fatalf("expected default overlayLayout=portrait, got %q", def.OverlayLayout)
+	}
+
+	s := SanitizeSettings(Settings{UIStyle: ""})
+	if s.UIStyle != UIStyleGlass {
+		t.Fatalf("empty uiStyle should fallback to glass, got %q", s.UIStyle)
+	}
+	s = SanitizeSettings(Settings{UIStyle: "invalid-style"})
+	if s.UIStyle != UIStyleGlass {
+		t.Fatalf("invalid uiStyle should fallback to glass, got %q", s.UIStyle)
+	}
+	s = SanitizeSettings(Settings{UIStyle: UIStyleMinimal})
+	if s.UIStyle != UIStyleMinimal {
+		t.Fatalf("valid minimal uiStyle should be preserved, got %q", s.UIStyle)
+	}
+}

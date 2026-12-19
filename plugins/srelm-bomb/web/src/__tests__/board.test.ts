@@ -21,8 +21,9 @@ function baseState(cutAxis: 'linear' | 'slash' | 'backslash' | 'cross' | 'row' |
       turnTimeoutSec: 0,
       soundEnabled: true,
       soundVolume: 0.7,
-      overlayLayout: 'landscape',
-      themeId: 'neon-cyber',
+      overlayLayout: 'portrait',
+      uiStyle: 'glass',
+      themeId: 'mint-breeze',
       customThemeEnabled: false,
       customColors: {
         accent: '#22d3ee',

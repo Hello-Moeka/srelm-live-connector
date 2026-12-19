@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	Version          = "1.0.0"
+	Version          = "1.0.1"
 	maxMessageBytes  = 64 * 1024
 	pingInterval     = 25 * time.Second
 	pongWait         = 60 * time.Second
@@ -92,6 +92,7 @@ type room struct {
 	memberOrder        []string
 	watchers           map[*memberConn]struct{}
 	lastActive         time.Time
+	broadcastMu        sync.Mutex
 }
 
 func (r *room) snapshotFor(selfID, selfName string) game.StateSnapshot {
@@ -499,13 +500,12 @@ func (s *Server) handleJoinRoom(mc *memberConn, env Envelope) {
 	rm.lastActive = time.Now()
 	mc.roomCode = code
 	rm.engine.AddStreamer(mc.id, name, false)
-	targets := s.roomBroadcastTargetsLocked(rm)
 	selfSnap := rm.snapshotFor(mc.id, mc.name)
 	s.mu.Unlock()
 
 	rawSelf, _ := json.Marshal(selfSnap)
 	_ = mc.sendJSON(Envelope{Type: "room_joined", ReqID: env.ReqID, Payload: rawSelf})
-	s.sendStateToTargets(targets, mc.id)
+	s.broadcastRoom(rm, mc.id)
 }
 
 func (s *Server) handleWatchRoom(mc *memberConn, env Envelope) {
@@ -593,9 +593,8 @@ func (s *Server) leaveCurrentRoom(mc *memberConn) {
 		rm.hostMemberID = newHostID
 		rm.engine.SetStreamerHost(newHostID)
 	}
-	targets := s.roomBroadcastTargetsLocked(rm)
 	s.mu.Unlock()
-	s.sendStateToTargets(targets, "")
+	s.broadcastRoom(rm, "")
 }
 
 type broadcastTarget struct {
@@ -625,6 +624,20 @@ func (s *Server) roomBroadcastTargetsLocked(rm *room) []broadcastTarget {
 		}
 	}
 	return targets
+}
+
+func (s *Server) broadcastRoom(rm *room, skipID string) {
+	rm.broadcastMu.Lock()
+	defer rm.broadcastMu.Unlock()
+
+	s.mu.Lock()
+	if current, ok := s.rooms[rm.code]; !ok || current != rm {
+		s.mu.Unlock()
+		return
+	}
+	targets := s.roomBroadcastTargetsLocked(rm)
+	s.mu.Unlock()
+	s.sendStateToTargets(targets, skipID)
 }
 
 func (s *Server) sendStateToTargets(targets []broadcastTarget, skipID string) {
@@ -794,9 +807,8 @@ func (s *Server) handleAction(mc *memberConn, env Envelope) {
 		return
 	}
 
-	targets := s.roomBroadcastTargetsLocked(rm)
 	s.mu.Unlock()
-	s.sendStateToTargets(targets, "")
+	s.broadcastRoom(rm, "")
 }
 
 func (s *Server) handleDanmu(mc *memberConn, env Envelope) {
@@ -827,9 +839,8 @@ func (s *Server) handleDanmu(mc *memberConn, env Envelope) {
 		return
 	}
 	rm.lastActive = time.Now()
-	targets := s.roomBroadcastTargetsLocked(rm)
 	s.mu.Unlock()
-	s.sendStateToTargets(targets, "")
+	s.broadcastRoom(rm, "")
 }
 
 func guessReasonLabel(reason string) string {

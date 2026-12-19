@@ -5,31 +5,48 @@ import {
   extractQueryParam,
   subscribeLocalState,
 } from './api/client'
-import { buildThemeCSSVars, getThemePreset } from './themes'
+import {
+  DEFAULT_THEME_ID,
+  buildThemeCSSVars,
+  getThemePreset,
+  isEffectiveLightTheme,
+} from './themes'
 import { soundEngine } from './utils/sound'
-import type { OverlayLayout, RuntimeInfo, StateSnapshot } from './types'
+import type { OverlayLayout, RuntimeInfo, StateSnapshot, ThemeID, UIStyle } from './types'
 import { CloudLobbyView } from './views/CloudLobbyView'
 import { ControlView } from './views/ControlView'
 import { OverlayView } from './views/OverlayView'
 
-function parseViewMode(): { isOverlay: boolean; layoutOverride: OverlayLayout | null; roomCode: string } {
+function parseViewMode(): {
+  isOverlay: boolean
+  layoutOverride: OverlayLayout | null
+  styleOverride: UIStyle | null
+  roomCode: string
+} {
   const path = window.location.pathname.toLowerCase()
   const modeParam = extractQueryParam('mode').toLowerCase()
   const layoutParam = extractQueryParam('layout').toLowerCase()
+  const styleParam = extractQueryParam('style').toLowerCase()
   const roomCode = extractQueryParam('room').toUpperCase()
   const isOverlay = path.endsWith('/overlay') || modeParam === 'overlay'
   let layoutOverride: OverlayLayout | null = null
   if (layoutParam === 'landscape' || layoutParam === 'portrait' || layoutParam === 'compact') {
     layoutOverride = layoutParam
   }
-  return { isOverlay, layoutOverride, roomCode }
+  let styleOverride: UIStyle | null = null
+  if (styleParam === 'glass' || styleParam === 'minimal') {
+    styleOverride = styleParam
+  }
+  return { isOverlay, layoutOverride, styleOverride, roomCode }
 }
 
 export default function App() {
-  const { isOverlay, layoutOverride, roomCode } = useMemo(() => parseViewMode(), [])
+  const { isOverlay, layoutOverride, styleOverride, roomCode } = useMemo(() => parseViewMode(), [])
   const [state, setState] = useState<StateSnapshot | null>(null)
   const [info, setInfo] = useState<RuntimeInfo | null>(null)
   const [cloudLobby, setCloudLobby] = useState(false)
+  const [lobbyThemeId, setLobbyThemeId] = useState<ThemeID>(DEFAULT_THEME_ID)
+  const [lobbyUIStyle, setLobbyUIStyle] = useState<UIStyle>('glass')
   const [error, setError] = useState('')
   const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'error' | 'ok' } | null>(null)
   const lastSeqRef = useRef<number>(0)
@@ -89,7 +106,6 @@ export default function App() {
           unsub = subscribeLocalState(handleNext)
           return
         }
-        // Cloud mode!
         cloudSession.setHandlers(handleNext, (msg) => {
           if (active) showToast(msg, 'error')
         })
@@ -124,20 +140,38 @@ export default function App() {
     }
   }, [isOverlay, roomCode])
 
+  const activeThemeId: ThemeID = state ? state.settings.themeId : lobbyThemeId
+  const customEnabled = state ? state.settings.customThemeEnabled : false
+
   const themeVars = useMemo(() => {
-    if (!state) return buildThemeCSSVars('neon-cyber', false)
+    if (!state) return buildThemeCSSVars(lobbyThemeId, false)
     return buildThemeCSSVars(
       state.settings.themeId,
       state.settings.customThemeEnabled,
       state.settings.customColors,
     )
-  }, [state])
+  }, [state, lobbyThemeId])
 
-  const isLightTheme = state ? getThemePreset(state.settings.themeId).isLight && !state.settings.customThemeEnabled : false
+  const isLightTheme = state
+    ? isEffectiveLightTheme(state.settings.themeId, state.settings.customThemeEnabled, state.settings.customColors)
+    : getThemePreset(lobbyThemeId).isLight
+
+  const stylePreset = customEnabled ? 'tactile' : getThemePreset(activeThemeId).stylePreset
+  const activeUIStyle: UIStyle =
+    isOverlay && styleOverride
+      ? styleOverride
+      : state
+        ? state.settings.uiStyle || 'glass'
+        : lobbyUIStyle
 
   if (error) {
     return (
-      <div className="boot-screen" style={themeVars}>
+      <div
+        className={`boot-screen ${isLightTheme ? 'theme-light' : ''}`}
+        style={themeVars}
+        data-style={stylePreset}
+        data-ui={activeUIStyle}
+      >
         <div className="boot-card">
           <strong>无法加载数字炸弹</strong>
           <p>{error}</p>
@@ -148,8 +182,17 @@ export default function App() {
 
   if (cloudLobby && !state && !isOverlay) {
     return (
-      <div className="app-root mode-control" style={themeVars}>
+      <div
+        className={`app-root mode-control ${isLightTheme ? 'theme-light' : 'theme-dark'}`}
+        style={themeVars}
+        data-style={stylePreset}
+        data-ui={activeUIStyle}
+      >
         <CloudLobbyView
+          previewThemeId={lobbyThemeId}
+          onPreviewThemeChange={setLobbyThemeId}
+          previewUIStyle={lobbyUIStyle}
+          onPreviewUIStyleChange={setLobbyUIStyle}
           onJoined={(snap) => {
             lastSeqRef.current = snap.lastEffect?.seq ?? 0
             setState(snap)
@@ -164,7 +207,12 @@ export default function App() {
 
   if (!state) {
     return (
-      <div className="boot-screen" style={themeVars}>
+      <div
+        className={`boot-screen ${isLightTheme ? 'theme-light' : ''}`}
+        style={themeVars}
+        data-style={stylePreset}
+        data-ui={activeUIStyle}
+      >
         <div className="boot-card">正在初始化棋盘…</div>
       </div>
     )
@@ -172,11 +220,13 @@ export default function App() {
 
   return (
     <div
-      className={`app-root ${isOverlay ? 'mode-overlay' : 'mode-control'} ${isLightTheme ? 'theme-light' : ''}`}
+      className={`app-root ${isOverlay ? 'mode-overlay' : 'mode-control'} ${isLightTheme ? 'theme-light' : 'theme-dark'}`}
       style={themeVars}
+      data-style={stylePreset}
+      data-ui={activeUIStyle}
     >
       {isOverlay ? (
-        <OverlayView state={state} layoutOverride={layoutOverride} />
+        <OverlayView state={state} layoutOverride={layoutOverride} styleOverride={styleOverride} />
       ) : (
         <ControlView
           state={state}

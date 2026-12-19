@@ -1,25 +1,67 @@
 import { useState } from 'react'
-import { Bomb, Globe, LogIn, PlusCircle } from 'lucide-react'
+import { Bomb, Globe, LogIn, PlusCircle, Sparkles } from 'lucide-react'
 import { cloudSession, extractQueryParam, getSavedNickname } from '../api/client'
-import { THEME_PRESETS } from '../themes'
-import { MODE_META_LIST, type GameMode, type StateSnapshot, type ThemeID } from '../types'
+import { DEFAULT_THEME_ID, THEME_PRESETS } from '../themes'
+import { MODE_META_LIST, type GameMode, type StateSnapshot, type ThemeID, type UIStyle } from '../types'
+import { Toggle } from '../components/Toggle'
 
 interface CloudLobbyViewProps {
+  previewThemeId?: ThemeID
+  onPreviewThemeChange?: (themeId: ThemeID) => void
+  previewUIStyle?: UIStyle
+  onPreviewUIStyleChange?: (style: UIStyle) => void
   onJoined: (snap: StateSnapshot) => void
   onToast: (msg: string, tone?: 'info' | 'error' | 'ok') => void
 }
 
-export function CloudLobbyView({ onJoined, onToast }: CloudLobbyViewProps) {
+const DEMO_CELLS: Array<{ n: number; kind: 'alive' | 'elim' | 'bomb' | 'accent' }> = [
+  { n: 1, kind: 'elim' },
+  { n: 2, kind: 'elim' },
+  { n: 3, kind: 'elim' },
+  { n: 4, kind: 'alive' },
+  { n: 5, kind: 'elim' },
+  { n: 6, kind: 'alive' },
+  { n: 7, kind: 'accent' },
+  { n: 8, kind: 'alive' },
+  { n: 9, kind: 'alive' },
+  { n: 10, kind: 'bomb' },
+  { n: 11, kind: 'alive' },
+  { n: 12, kind: 'alive' },
+  { n: 13, kind: 'alive' },
+  { n: 14, kind: 'alive' },
+  { n: 15, kind: 'elim' },
+  { n: 16, kind: 'elim' },
+]
+
+export function CloudLobbyView({
+  previewThemeId = DEFAULT_THEME_ID,
+  onPreviewThemeChange,
+  previewUIStyle = 'glass',
+  onPreviewUIStyleChange,
+  onJoined,
+  onToast,
+}: CloudLobbyViewProps) {
   const initialRoom = extractQueryParam('room').toUpperCase()
   const [name, setName] = useState(() => getSavedNickname() || '主播')
   const [roomCode, setRoomCode] = useState(initialRoom)
   const [secret, setSecret] = useState('')
   const [mode, setMode] = useState<GameMode>('standard')
-  const [themeId, setThemeId] = useState<ThemeID>('neon-cyber')
+  const [themeId, setThemeId] = useState<ThemeID>(previewThemeId)
+  const [uiStyle, setUIStyle] = useState<UIStyle>(previewUIStyle)
   const [allowAudienceDanmu, setAllowAudienceDanmu] = useState(true)
   const [sharedControl, setSharedControl] = useState(false)
   const [busy, setBusy] = useState(false)
   const [activeTab, setActiveTab] = useState<'join' | 'create'>(initialRoom ? 'join' : 'create')
+
+  const selectTheme = (next: ThemeID) => {
+    setThemeId(next)
+    onPreviewThemeChange?.(next)
+  }
+
+  const selectUIStyle = (next: UIStyle) => {
+    setUIStyle(next)
+    onPreviewUIStyleChange?.(next)
+  }
 
   const handleJoin = async () => {
     const code = roomCode.trim().toUpperCase()
@@ -47,6 +89,7 @@ export function CloudLobbyView({ onJoined, onToast }: CloudLobbyViewProps) {
         secret,
         mode,
         themeId,
+        uiStyle,
         allowAudienceDanmu,
         sharedControl,
       })
@@ -60,45 +103,76 @@ export function CloudLobbyView({ onJoined, onToast }: CloudLobbyViewProps) {
   }
 
   return (
-    <div className="lobby-shell">
-      <div className="lobby-card">
-        <header className="lobby-header">
-          <div className="brand-badge lobby-badge">
-            <Bomb size={24} />
+    <div className="lobby-stage">
+      <div className="lobby-shell">
+        {/* Left Tactile Showcase */}
+        <section className="lobby-showcase">
+          <div className="lobby-showcase-top">
+            <span className="brand-tile is-lg">
+              <Bomb size={22} strokeWidth={2.3} />
+            </span>
+            <div>
+              <div className="lobby-kicker">
+                <Sparkles size={11} />
+                <span>SRELM · 直播互动桌游</span>
+              </div>
+              <h1>数字炸弹</h1>
+            </div>
           </div>
-          <div>
-            <h1>数字炸弹 · 在线联机厅</h1>
-            <p>无需安装软件，分享链接即可邀请多位主播同局游玩，并同步输出透明 OBS 画面。</p>
+
+          <p className="lobby-lead">
+            免安装分享链接即开玩，支持多主播同房竞技、观众弹幕自动入局与透明小卡片 OBS 挂件。
+          </p>
+
+          <div className={`lobby-demo-board ui-${uiStyle}`} aria-hidden="true">
+            {DEMO_CELLS.map((cell) => (
+              <div key={cell.n} className={`demo-tile is-${cell.kind}`}>
+                {cell.kind === 'bomb' ? <Bomb size={16} strokeWidth={2.4} /> : <span className="num-font">{cell.n}</span>}
+              </div>
+            ))}
           </div>
-        </header>
 
-        {initialRoom && (
-          <div className="lobby-invite-banner">
-            <Globe size={16} />
-            <span>收到房间邀请：<strong>{initialRoom}</strong>，填入昵称即可加入！</span>
+          <div className="lobby-perks">
+            <span>双套 UI 切换</span>
+            <span>7 种消除玩法</span>
+            <span>竖版/4:3/16:9</span>
           </div>
-        )}
+        </section>
 
-        <div className="lobby-tabs">
-          <button
-            type="button"
-            className={activeTab === 'join' ? 'active' : ''}
-            onClick={() => setActiveTab('join')}
-          >
-            <LogIn size={15} />
-            加入房间
-          </button>
-          <button
-            type="button"
-            className={activeTab === 'create' ? 'active' : ''}
-            onClick={() => setActiveTab('create')}
-          >
-            <PlusCircle size={15} />
-            创建房间
-          </button>
-        </div>
+        {/* Right Room Form */}
+        <section className="lobby-form-pane">
+          {initialRoom && (
+            <div className="lobby-invite-banner">
+              <Globe size={15} />
+              <span>
+                收到房间邀请：<strong className="num-font">{initialRoom}</strong>，填入昵称即可加入
+              </span>
+            </div>
+          )}
 
-        <div className="lobby-form">
+          <div className="lobby-seg-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'create'}
+              className={activeTab === 'create' ? 'active' : ''}
+              onClick={() => setActiveTab('create')}
+            >
+              <PlusCircle size={14} />
+              创建房间
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'join'}
+              className={activeTab === 'join' ? 'active' : ''}
+              onClick={() => setActiveTab('join')}
+            >
+              <LogIn size={14} />
+              加入房间
+            </button>
+          </div>
+
           <div className="field-row">
             <label>
               我的主播昵称
@@ -116,22 +190,23 @@ export function CloudLobbyView({ onJoined, onToast }: CloudLobbyViewProps) {
                 type="password"
                 value={secret}
                 onChange={(e) => setSecret(e.target.value)}
-                placeholder="未设置可留空"
+                placeholder="留空免密"
               />
             </label>
           </div>
 
           {activeTab === 'join' ? (
-            <>
-              <label className="field-block" style={{ marginTop: 10 }}>
+            <div className="lobby-subform">
+              <label className="field-block">
                 6 位房间码
                 <input
                   type="text"
                   maxLength={8}
+                  className="room-code-input num-font"
                   value={roomCode}
                   onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
                   onKeyDown={(e) => e.key === 'Enter' && void handleJoin()}
-                  placeholder="请输入房主分享的 6 位房间码"
+                  placeholder="A B C 1 2 3"
                 />
               </label>
               <button
@@ -143,10 +218,10 @@ export function CloudLobbyView({ onJoined, onToast }: CloudLobbyViewProps) {
                 <LogIn size={15} />
                 {busy ? '正在加入…' : `加入房间${roomCode.trim() ? ` ${roomCode.trim().toUpperCase()}` : ''}`}
               </button>
-            </>
+            </div>
           ) : (
-            <>
-              <div className="lobby-section-label">选择初始消除玩法</div>
+            <div className="lobby-subform">
+              <div className="lobby-sec-title">初始消除玩法</div>
               <div className="lobby-mode-grid">
                 {MODE_META_LIST.map((m) => (
                   <button
@@ -160,37 +235,54 @@ export function CloudLobbyView({ onJoined, onToast }: CloudLobbyViewProps) {
                 ))}
               </div>
 
-              <div className="lobby-section-label">选择主题配色</div>
+              <div className="lobby-sec-title">界面风格（实时预览）</div>
+              <div className="style-switch-row">
+                <button
+                  type="button"
+                  className={`style-mini-card ${uiStyle === 'glass' ? 'active' : ''}`}
+                  onClick={() => selectUIStyle('glass')}
+                >
+                  <strong>桌游毛玻璃</strong>
+                  <small>3D 键帽 · 瓷感卡片</small>
+                </button>
+                <button
+                  type="button"
+                  className={`style-mini-card ${uiStyle === 'minimal' ? 'active' : ''}`}
+                  onClick={() => selectUIStyle('minimal')}
+                >
+                  <strong>悬浮极简</strong>
+                  <small>去框通透 · 低遮挡</small>
+                </button>
+              </div>
+
+              <div className="lobby-sec-title">主题配色（点击实时预览）</div>
               <div className="lobby-theme-row">
                 {THEME_PRESETS.map((t) => (
                   <button
                     key={t.id}
                     type="button"
                     className={`lobby-theme-pill ${themeId === t.id ? 'active' : ''}`}
-                    onClick={() => setThemeId(t.id)}
+                    onClick={() => selectTheme(t.id)}
                   >
-                    <span className="swatch-dot" style={{ background: t.preview[1] }} />
+                    <span className="swatch-dot" style={{ background: t.colors.accent }} />
                     {t.name}
                   </button>
                 ))}
               </div>
 
-              <label className="switch-row" style={{ marginTop: 6 }}>
-                <span>允许其他主播直播间观众弹幕加入</span>
-                <input
-                  type="checkbox"
+              <div className="toggle-stack">
+                <Toggle
+                  label="允许其他主播直播间观众弹幕加入"
                   checked={allowAudienceDanmu}
-                  onChange={(e) => setAllowAudienceDanmu(e.target.checked)}
+                  onChange={setAllowAudienceDanmu}
                 />
-              </label>
-              <label className="switch-row">
-                <span>共享控场（全员主播均可开局/切换玩法）</span>
-                <input
-                  type="checkbox"
+                <Toggle
+                  label="共享控场（全员可开局/切玩法）"
                   checked={sharedControl}
-                  onChange={(e) => setSharedControl(e.target.checked)}
+                  onChange={setSharedControl}
                 />
-              </label>
+              </div>
+
               <button
                 type="button"
                 className="btn primary full-btn lobby-cta"
@@ -198,15 +290,15 @@ export function CloudLobbyView({ onJoined, onToast }: CloudLobbyViewProps) {
                 onClick={() => void handleCreate()}
               >
                 <PlusCircle size={15} />
-                {busy ? '正在创建…' : '创建房间并生成邀请链接'}
+                {busy ? '正在创建…' : '创建房间并生成链接'}
               </button>
-            </>
+            </div>
           )}
-        </div>
 
-        <footer className="lobby-footer">
-          提示：需要接入 B 站直播间观众弹幕时，请在「Srelm 直播底座 → 数字炸弹」本地控制台填入同一房间码即可实时桥接弹幕。
-        </footer>
+          <p className="lobby-tip">
+            接入 B 站观众弹幕：在「Srelm 直播底座 → 数字炸弹」中填入同一房间码即可实时桥接。
+          </p>
+        </section>
       </div>
     </div>
   )

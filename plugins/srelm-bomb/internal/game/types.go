@@ -31,6 +31,9 @@ const (
 	LayoutPortrait  = "portrait"
 	LayoutCompact   = "compact"
 
+	UIStyleGlass   = "glass"
+	UIStyleMinimal = "minimal"
+
 	MinAllowedNumber = 1
 	MaxAllowedNumber = 999
 	MinBoardSize     = 9
@@ -79,16 +82,16 @@ type CustomColors struct {
 
 func DefaultCustomColors() CustomColors {
 	return CustomColors{
-		Accent:         "#38bdf8",
-		Danger:         "#fb7185",
-		BoardBg:        "#0f172a",
-		BoardBgOpacity: 92,
-		CellBg:         "#1e293b",
-		CellText:       "#f8fafc",
-		EliminatedBg:   "#0b1220",
-		Border:         "#334155",
-		TextPrimary:    "#f8fafc",
-		TextSecondary:  "#94a3b8",
+		Accent:         "#0d9488",
+		Danger:         "#e11d48",
+		BoardBg:        "#ffffff",
+		BoardBgOpacity: 96,
+		CellBg:         "#f8fbfa",
+		CellText:       "#134e4a",
+		EliminatedBg:   "#e6eeec",
+		Border:         "#cfe0db",
+		TextPrimary:    "#102a27",
+		TextSecondary:  "#58736e",
 	}
 }
 
@@ -108,6 +111,7 @@ type Settings struct {
 	SoundEnabled       bool         `json:"soundEnabled"`
 	SoundVolume        float64      `json:"soundVolume"`
 	OverlayLayout      string       `json:"overlayLayout"`
+	UIStyle            string       `json:"uiStyle"`
 	ThemeID            string       `json:"themeId"`
 	CustomThemeEnabled bool         `json:"customThemeEnabled"`
 	CustomColors       CustomColors `json:"customColors"`
@@ -129,8 +133,9 @@ func DefaultSettings() Settings {
 		TurnTimeoutSec:     0,
 		SoundEnabled:       true,
 		SoundVolume:        0.7,
-		OverlayLayout:      LayoutLandscape,
-		ThemeID:            "neon-cyber",
+		OverlayLayout:      LayoutPortrait,
+		UIStyle:            UIStyleGlass,
+		ThemeID:            "mint-breeze",
 		CustomThemeEnabled: false,
 		CustomColors:       DefaultCustomColors(),
 	}
@@ -243,7 +248,12 @@ func SanitizeSettings(in Settings) Settings {
 	switch in.OverlayLayout {
 	case LayoutLandscape, LayoutPortrait, LayoutCompact:
 	default:
-		in.OverlayLayout = LayoutLandscape
+		in.OverlayLayout = LayoutPortrait
+	}
+	switch in.UIStyle {
+	case UIStyleGlass, UIStyleMinimal:
+	default:
+		in.UIStyle = UIStyleGlass
 	}
 	if !IsValidTheme(in.ThemeID) {
 		in.ThemeID = def.ThemeID

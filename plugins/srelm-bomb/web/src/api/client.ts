@@ -1,4 +1,4 @@
-import type { RuntimeInfo, Settings, StateSnapshot } from '../types'
+import type { OverlayLayout, RuntimeInfo, Settings, StateSnapshot, UIStyle } from '../types'
 
 export const DEFAULT_CLOUD_WS_URL = 'wss://bomb.app.srelm.cn/ws'
 export const DEFAULT_CLOUD_WEB_BASE = 'https://bomb.app.srelm.cn'
@@ -49,7 +49,12 @@ export function buildInviteUrl(webBase: string, roomCode: string): string {
   return `${base}/?room=${encodeURIComponent(code)}`
 }
 
-export function buildCloudObsUrl(webBase: string, roomCode: string, layout?: string): string {
+export function buildCloudObsUrl(
+  webBase: string,
+  roomCode: string,
+  layout?: OverlayLayout | string,
+  style?: UIStyle | string,
+): string {
   const code = roomCode.trim().toUpperCase()
   if (!code) return ''
   const base = (webBase || DEFAULT_CLOUD_WEB_BASE).replace(/\/+$/, '')
@@ -57,6 +62,9 @@ export function buildCloudObsUrl(webBase: string, roomCode: string, layout?: str
   u.searchParams.set('room', code)
   if (layout === 'landscape' || layout === 'portrait' || layout === 'compact') {
     u.searchParams.set('layout', layout)
+  }
+  if (style === 'glass' || style === 'minimal') {
+    u.searchParams.set('style', style)
   }
   return u.toString()
 }
@@ -93,7 +101,7 @@ export async function detectAndInitLocal(): Promise<{ mode: 'local'; state: Stat
             obsUrl: `${origin}/overlay${q}`,
             controlUrl: `${origin}/control${q}`,
             publicWebBase: publicWebBaseFromServerUrl(data.state.multiplayer?.serverUrl || DEFAULT_CLOUD_WS_URL),
-            version: '1.0.0',
+            version: '1.0.1',
           },
         }
       }
@@ -123,7 +131,7 @@ export async function detectAndInitLocal(): Promise<{ mode: 'local'; state: Stat
             obsUrl: `${origin}/overlay${q}`,
             controlUrl: `${origin}/control${q}`,
             publicWebBase: publicWebBaseFromServerUrl(data.state.multiplayer?.serverUrl || DEFAULT_CLOUD_WS_URL),
-            version: '1.0.0',
+            version: '1.0.1',
           },
         }
       }
@@ -148,7 +156,7 @@ export async function detectAndInitLocal(): Promise<{ mode: 'local'; state: Stat
       obsUrl: `${origin}/overlay`,
       controlUrl: origin,
       publicWebBase: origin,
-      version: '1.0.0',
+      version: '1.0.1',
     },
   }
 }
@@ -304,6 +312,7 @@ class CloudSession {
     secret?: string
     mode?: Settings['mode']
     themeId?: Settings['themeId']
+    uiStyle?: UIStyle
     allowAudienceDanmu: boolean
     sharedControl: boolean
   }): Promise<StateSnapshot> {
@@ -317,7 +326,8 @@ class CloudSession {
       sharedControl: opts.sharedControl,
       settings: {
         mode: opts.mode || 'standard',
-        themeId: opts.themeId || 'neon-cyber',
+        themeId: opts.themeId || 'mint-breeze',
+        uiStyle: opts.uiStyle || 'glass',
         minNumber: 1,
         maxNumber: 100,
         bombCount: 1,
@@ -327,7 +337,7 @@ class CloudSession {
         maxPlayers: 12,
         soundEnabled: true,
         soundVolume: 0.7,
-        overlayLayout: 'landscape',
+        overlayLayout: 'portrait',
       },
     })
     const snap = env.payload as StateSnapshot

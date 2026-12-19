@@ -14,6 +14,9 @@ describe('cloud links', () => {
     expect(buildCloudObsUrl('https://bomb.app.srelm.cn', 'ab12cd', 'portrait')).toBe(
       'https://bomb.app.srelm.cn/overlay?room=AB12CD&layout=portrait',
     )
+    expect(buildCloudObsUrl('https://bomb.app.srelm.cn', 'ab12cd', 'compact', 'minimal')).toBe(
+      'https://bomb.app.srelm.cn/overlay?room=AB12CD&layout=compact&style=minimal',
+    )
     expect(buildInviteUrl('https://bomb.app.srelm.cn', '')).toBe('')
   })
 })

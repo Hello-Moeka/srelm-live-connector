@@ -2,7 +2,7 @@
 
 > 面向 `SrelmB站玩法连接器` 的纯网页互动数字炸弹插件：支持主播鼠标点选 + 观众弹幕自动报名与猜数、7 种消除模式、6 套主题与自定义配色、透明 OBS 浏览器源，以及通过 **`https://bomb.app.srelm.cn`** 直接分享链接加入的多主播联机大厅。
 
-当前版本：`v1.0.0`（beta 测试版）· 稳定 ID (`name`)：`数字炸弹`
+当前版本：`v1.0.1`（beta 测试版）· 稳定 ID (`name`)：`数字炸弹`
 
 ## 技术栈
 
@@ -19,7 +19,10 @@
 - **7 种消除模式 + 可叠加修饰**：
   - `standard`（标准正序）、`diagonal`（斜向消除 `/`、`\`、`轮流交替`）、`cross`（十字象限）、`line`（整行整列）、`spiral`（螺旋路径）、`snake`（蛇形路径）、`radar`（冷热雷达）。
   - 支持**乱序数字排布**、**1~5 颗多雷**与**踩中一颗后继续对局**。
-- **6 主题预设 + 自定义配色 + 三布局 OBS 源**：支持 `赛博霓虹` / `电玩金焰` / `樱桃汽水` / `薄荷清风` / `深海星蓝` / `极简墨白` 与全色槽自定义 + 底板不透明度；OBS 透明浏览器源支持横屏 `960×680`、竖屏 `440×760`、紧凑 `640×520`，且云端直接提供只读旁观源 **`https://bomb.app.srelm.cn/overlay?room=<房间码>`**（不占玩家席位）。
+- **双套可切换 UI + 紧凑小卡片布局**：默认内置两套实时同步（浏览器控制台与 OBS 源联动）的视觉风格：
+  - **`glass`（精致桌游毛玻璃）**：薄荷海盐瓷感圆角卡片 + 实体 3D 键帽（含凹陷消除与紧张度进度条），耐看不刺眼；
+  - **`minimal`（悬浮极简视窗）**：去底框透出直播画面，已消除格自动隐形、大号范围数字高对比显示，最小遮挡直播画面。
+- **6 主题预设 + 自定义配色 + 紧凑 OBS 源**：支持 `薄荷海盐` / `樱桃糖霜` / `瑞士墨白` / `复古街机` / `深海星夜` / `赛博葡萄` 与全色槽自定义 + 底板不透明度；浏览器控制台采用居中紧凑竖版卡片 + 可收起侧抽屉，OBS 透明浏览器源提供竖版 `3:4`（推荐 `380×560`）、小横 `4:3`（`480×360`）、挂件 `16:9`（`540×310`），均锁定正方形棋盘不拉伸变形，且云端提供只读旁观源 **`https://bomb.app.srelm.cn/overlay?room=<房间码>&layout=portrait|landscape|compact&style=glass|minimal`**（不占玩家席位）。
 - **本地安全与健壮性**：仅监听 `127.0.0.1`（默认端口 `17884`，冲突自动顺延并回写 `config.json`）、持久化高熵 `browserToken` + 按端口隔离的只读 HttpOnly 会话 Cookie、写操作强制显式 `X-Srelm-Token`、SSE `Last-Event-ID` 补发；`config.json` / `settings.json` 原子落盘并隔离损坏文件为 `.corrupt-*.bak`。
 
 ## 运行与兼容要求
@@ -34,7 +37,7 @@
 ## 访问入口与数据目录
 
 - **在线联机大厅（免安装分享）**：`https://bomb.app.srelm.cn`（邀请链接 `https://bomb.app.srelm.cn/?room=<房间码>`）
-- **云端房间 OBS 源（免安装）**：`https://bomb.app.srelm.cn/overlay?room=<房间码>&layout=landscape|portrait|compact`
+- **云端房间 OBS 源（免安装）**：`https://bomb.app.srelm.cn/overlay?room=<房间码>&layout=portrait|landscape|compact&style=glass|minimal`
 - **本地网页控制台**：`http://127.0.0.1:<端口>/control?token=<browserToken>`
 - **本地 OBS 浏览器源**：`http://127.0.0.1:<端口>/overlay?token=<browserToken>`
 - **持久化数据**（`SRELM_PLUGIN_DATA_DIR`，即 `plugin-data/数字炸弹/`）：`config.json` 与 `settings.json`。

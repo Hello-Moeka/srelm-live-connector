@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Bomb, Flame } from 'lucide-react'
+import { Bomb, Flame, Sparkles } from 'lucide-react'
 import type { Cell, StateSnapshot } from '../types'
+import { Avatar } from './Avatar'
 
 interface BombBoardProps {
   state: StateSnapshot
@@ -28,7 +29,6 @@ export function computeCutLines(state: StateSnapshot): Array<{ x1: number; y1: n
     return [{ x1: cx, y1: 0, x2: cx, y2: 100 }]
   }
   if (eff.cutAxis === 'slash') {
-    // r + c = const -> goes from top-right to bottom-left
     const k = eff.pickedRow + eff.pickedCol
     return [
       {
@@ -40,7 +40,6 @@ export function computeCutLines(state: StateSnapshot): Array<{ x1: number; y1: n
     ]
   }
   if (eff.cutAxis === 'backslash') {
-    // r - c = const -> goes from top-left to bottom-right
     const k = eff.pickedCol - eff.pickedRow
     return [
       {
@@ -92,14 +91,21 @@ export function BombBoard({ state, interactive = false, compact = false, onPick 
 
   const cutLines = useMemo(() => computeCutLines(state), [state])
   const showPathHint =
-    (state.settings.mode === 'spiral' || state.settings.mode === 'snake') && !compact && state.cols <= 12
+    (state.settings.mode === 'spiral' || state.settings.mode === 'snake') && !compact && state.cols <= 10
   const isPlaying = state.phase === 'playing'
   const isBoom = state.phase === 'exploded' || state.lastEffect?.kind === 'boom'
-  const fontScale = state.cols >= 12 ? 0.72 : state.cols >= 10 ? 0.84 : state.cols >= 8 ? 0.96 : 1.12
+
+  const fontScale =
+    state.cols >= 12 ? 0.68 : state.cols >= 10 ? 0.8 : state.cols >= 8 ? 0.94 : state.cols >= 6 ? 1.12 : 1.28
+
+  const boomPlayer = useMemo(() => {
+    if (!state.lastExplodedPlayer) return null
+    return state.players.find((p) => p.name === state.lastExplodedPlayer) ?? null
+  }, [state.lastExplodedPlayer, state.players])
 
   return (
     <div
-      className={`bomb-board-shell ${compact ? 'is-compact' : ''} ${isBoom ? 'is-boom' : ''}`}
+      className={`bomb-tray ${compact ? 'is-compact' : ''} ${isBoom ? 'is-boom' : ''}`}
       data-mode={state.settings.mode}
     >
       <div
@@ -112,7 +118,7 @@ export function BombBoard({ state, interactive = false, compact = false, onPick 
       >
         {slots.map((cell, idx) => {
           if (!cell) {
-            return <div key={`empty-${idx}`} className="bomb-cell is-empty" />
+            return <div key={`empty-${idx}`} className="bomb-tile is-empty" />
           }
           const isLastPicked =
             state.lastEffect?.pickedNumber === cell.number &&
@@ -128,7 +134,7 @@ export function BombBoard({ state, interactive = false, compact = false, onPick 
               disabled={!canClick}
               onClick={() => canClick && onPick?.(cell.number)}
               className={[
-                'bomb-cell',
+                'bomb-tile',
                 cell.eliminated ? 'is-eliminated' : 'is-alive',
                 cell.revealedBomb ? 'is-bomb' : '',
                 isLastPicked ? 'is-last-picked' : '',
@@ -145,25 +151,25 @@ export function BombBoard({ state, interactive = false, compact = false, onPick 
                   : cell.eliminated
                     ? cell.pickedBy
                       ? `已由 ${cell.pickedBy} 点选消除`
-                      : `已消除`
+                      : '已消除'
                     : canClick
                       ? `点击选择 ${cell.number}`
                       : String(cell.number)
               }
             >
               {showPathHint && !cell.eliminated && (
-                <span className="cell-order">{cell.orderIndex + 1}</span>
+                <span className="tile-order">{cell.orderIndex + 1}</span>
               )}
               {cell.revealedBomb ? (
-                <span className="cell-bomb-icon">
-                  <Bomb size={compact ? 14 : 18} strokeWidth={2.2} />
+                <span className="tile-bomb-icon">
+                  <Bomb size={compact ? 11 : 14} strokeWidth={2.5} />
                 </span>
               ) : (
-                <span className="cell-num">{cell.number}</span>
+                <span className="tile-num">{cell.number}</span>
               )}
               {cell.radarDist > 0 && state.settings.mode === 'radar' && (
-                <span className={`cell-radar-badge ${heatClass}`}>
-                  {cell.radarDist === 1 && <Flame size={10} />}
+                <span className={`tile-radar-dot ${heatClass}`}>
+                  {cell.radarDist === 1 && <Flame size={8} />}
                   {cell.radarDist}
                 </span>
               )}
@@ -175,20 +181,13 @@ export function BombBoard({ state, interactive = false, compact = false, onPick 
       {cutLines.length > 0 && state.lastEffect?.kind === 'safe' && (
         <svg
           key={`cut-${pulseSeq}`}
-          className="bomb-cut-overlay"
+          className="bomb-cut-svg"
           viewBox="0 0 100 100"
           preserveAspectRatio="none"
           aria-hidden="true"
         >
           {cutLines.map((ln, i) => (
-            <line
-              key={i}
-              x1={ln.x1}
-              y1={ln.y1}
-              x2={ln.x2}
-              y2={ln.y2}
-              className="bomb-cut-line"
-            />
+            <line key={i} x1={ln.x1} y1={ln.y1} x2={ln.x2} y2={ln.y2} className="bomb-cut-line" />
           ))}
         </svg>
       )}
@@ -205,17 +204,33 @@ export function BombBoard({ state, interactive = false, compact = false, onPick 
       ) : null}
 
       {state.phase === 'exploded' && (
-        <div className="bomb-boom-banner">
-          <div className="bomb-boom-burst" aria-hidden="true" />
-          <div className="bomb-boom-card">
-            <div className="boom-title">
-              <Bomb size={compact ? 20 : 26} />
-              <span>炸弹引爆！</span>
+        <div className="boom-overlay">
+          <div className="boom-ring" aria-hidden="true" />
+          <div className="boom-card">
+            <div className="boom-eyebrow">
+              <Sparkles size={13} />
+              <span>BOOM · 引爆</span>
             </div>
-            <div className="boom-player">{state.lastExplodedPlayer || '未知玩家'}</div>
+            <div className="boom-hero">
+              <Avatar
+                name={state.lastExplodedPlayer || '?'}
+                face={boomPlayer?.face}
+                role={boomPlayer?.role || 'viewer'}
+                size={compact ? 38 : 48}
+              />
+              <div className="boom-hero-copy">
+                <div className="boom-name">{state.lastExplodedPlayer || '未知玩家'}</div>
+                <div className="boom-sub">本轮踩中了数字炸弹</div>
+              </div>
+            </div>
             {state.explodedNumbers && state.explodedNumbers.length > 0 && (
-              <div className="boom-numbers">
-                炸弹数字：{state.explodedNumbers.join(' / ')}
+              <div className="boom-pills">
+                {state.explodedNumbers.map((num) => (
+                  <span key={num} className="boom-num-pill">
+                    <Bomb size={12} />
+                    {num}
+                  </span>
+                ))}
               </div>
             )}
           </div>
