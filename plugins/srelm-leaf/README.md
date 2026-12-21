@@ -2,7 +2,7 @@
 
 `我爱捡叶子` 是面向 `SrelmB站玩法连接器` 的交互式挂机掉落玩法插件（规格详情见 [REA_SPEC.md](./docs/REA_SPEC.md)），将直播间的礼物、上舰与醒目留言（SC）实时转化为游戏内叶片掉落、4 类特殊叶连锁、25 节点技能树升级、扎袋 QTE 结算与自定义礼物图鉴掉落，并通过本地浏览器源与 OBS 呈现。
 
-当前版本：`v1.0.11` · 稳定 ID (`name`)：`捡叶子模拟器`
+当前版本：`v1.0.12` · 稳定 ID (`name`)：`捡叶子模拟器`
 
 ---
 
@@ -21,9 +21,10 @@
 ## 安装与访问入口
 
 - **在线安装 / 热更新**：在底座「插件」页直接点击「在线安装」或「热更新」。
-- **离线导入 / 覆盖更新**：在底座「插件」页导入或更新统一发布包 `srelm-leaf-simulator-v1.0.11-plugin.zip`（独立脚本产物为 `捡叶子模拟器_v1.0.11.zip`）。
+- **离线导入 / 覆盖更新**：在底座「插件」页导入或更新统一发布包 `srelm-leaf-simulator-v1.0.12-plugin.zip`（独立脚本产物为 `捡叶子模拟器_v1.0.12.zip`）。
 - **常用页面地址**（默认端口 `17882`，仅监听 `127.0.0.1`，URL 自动附带本地持久化固定 Token）：
-  - **OBS 浏览器源**：`http://127.0.0.1:<端口>/?token=<browserToken>`（可在底座详情页点击「复制 OBS 地址」）；
+  - **OBS 浏览器源**：`http://127.0.0.1:<端口>/?token=<browserToken>`（可在底座详情页点击「复制 OBS 地址」；保持 100% 透明背景与零多余悬浮条）；
+  - **浏览器操控页**：`http://127.0.0.1:<端口>/?mode=control&token=<browserToken>`（可在底座详情页点击「在浏览器中打开」直接启动；附带深色/透明格背景切换、调整 HUD、本页静音与实时同步 OBS）；
   - **浏览器调试模式**：`http://127.0.0.1:<端口>/?debug=1&token=<browserToken>`（可在详情页点击「复制调试地址」）；
   - **跳过游戏内新手教程**：`http://127.0.0.1:<端口>/?tutorial=off&token=<browserToken>`。
 
@@ -31,7 +32,13 @@
 
 ---
 
-## 核心特性与近期优化（至 `v1.0.11`）
+## 核心特性与近期优化（至 `v1.0.12`）
+
+- **HUD 可移动与字体缩放 + 浏览器操控页 + 底座重置所有数据（v1.0.12）**：
+  - **HUD 自由拖拽定位**：采录进度栏、金币/操作栏、拾取速率卡片均支持拖动定位（平时可按住卡片右上/侧边 `⋮⋮` 把手直接拖动，也可在「馆藏设置 → HUD 布局与字体设置」点击「拖拽调整 HUD 位置」进入可视化编辑态）；支持「锁定 HUD 位置」与「重置 HUD 位置」，坐标按归一化比例持久化并实时同步至 OBS；
+  - **HUD 字体大小调节**：设置页与编辑工具条支持 `70%–180%` 连续缩放与 `85% / 100% / 125% / 150%` 快捷预设，全量 HUD 元素等比缩放；
+  - **浏览器操控模式（`?mode=control`）**：底座新增「在浏览器中打开」快捷操作与 `controlUrl` 状态字段，在系统默认浏览器中直接拾取树叶、结算、升级与调整 HUD，无需打开 OBS「交互」窗口；操控页附带可收起快捷栏（深色草本底/透明棋盘格切换、调整 HUD、本页静音），操作进度实时防抖同步至 OBS；
+  - **底座「重置所有数据」**：底座新增需二次确认的「重置所有数据」操作，原子清空存档、技能等级、贡献榜、设置偏好、HUD 布局、待补发队列、`drops/` 自定义掉落图片及 `.prev.bak` 备份，单调递增 `resetRevision` 并通过 SSE 广播通知在线与离线重启客户端同步清空（防旧数据回传复活），同时保留 `config.json` 端口与访问链接不变。
 
 - **计费事件精确过滤与持久化恢复升级（v1.0.11）**：修复点赞/弹幕/互动/系统及 0 元免费礼物误计入状态看板事件数的问题，仅由有效计费的 `gift`（总价 `> 0`）、`superchat`（金额 `> 0`）与 `guard`（金额 `> 0`）触发掉落；新增 `pending-events.json` 持久化补发队列与 `game-state.json` `.prev.bak` 损坏回写恢复，设置面板顶部增加 4 态同步徽标与未添加标签草稿提醒。
 
@@ -47,8 +54,8 @@
 - **高可靠 SSE 事件补发与防重生（v1.0.5）**：`/api/events` 支持 SSE `id: <seq>` 与 `5 分钟 / 256 条` 环形缓冲及 `Last-Event-ID` 断线补发，OBS 刷新或短时重连不漏礼物；`v1.0.5` 修复状态同步时已结算满袋重新生成的问题；`plugin` 运行模式下自动禁用 `POST /api/debug/event`。
 - **宿主集成与引导**：
   - 配置项：`browserPort`（默认 `17882`，支持 `1024-65535`）；
-  - 快捷操作：**复制 OBS 地址（`copy-obs-url`）**、**复制调试地址（`copy-debug-url`）**；
-  - 状态看板：展示事件数、页面连接、游戏实例（已连接/等待页面）、最近事件、丢弃数、本机端口与浏览器源地址（内部采用 200ms Leading+Trailing 节流上报）；
+  - 快捷操作：**在浏览器中打开（`open-browser`）**、**复制 OBS 地址（`copy-obs-url`）**、**复制调试地址（`copy-debug-url`）**、**重置所有数据（`reset-all-data`，二次确认）**；
+  - 状态看板：展示事件数、页面连接、游戏实例（已连接/等待页面）、最近事件、丢弃数、本机端口、浏览器源地址与浏览器操控地址（内部采用 200ms Leading+Trailing 节流上报）；
   - 内置 4 步聚光灯新手引导（`onboarding.json`）。
 
 ---
@@ -91,7 +98,7 @@ Set-Location ..\..
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-leaf\scripts\build.ps1
 ```
 
-独立构建产物输出至 `plugins\srelm-leaf\dist\捡叶子模拟器\` 与 `plugins\srelm-leaf\dist\捡叶子模拟器_v1.0.11.zip`，并已纳入仓库根 `.\scripts\test-all.ps1`、`.\scripts\build-all.ps1` 与 `.\scripts\package-release.ps1`（生成统一发布包 `dist\srelm-leaf-simulator-v1.0.11-plugin.zip`）。
+独立构建产物输出至 `plugins\srelm-leaf\dist\捡叶子模拟器\` 与 `plugins\srelm-leaf\dist\捡叶子模拟器_v1.0.12.zip`，并已纳入仓库根 `.\scripts\test-all.ps1`、`.\scripts\build-all.ps1` 与 `.\scripts\package-release.ps1`（生成统一发布包 `dist\srelm-leaf-simulator-v1.0.12-plugin.zip`）。
 
 ---
 

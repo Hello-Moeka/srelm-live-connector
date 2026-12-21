@@ -64,6 +64,14 @@ export async function deleteDropImage(id: string): Promise<void> {
   await deleteDropImageFromBackend(id);
 }
 
+export async function clearLocalDropImages(): Promise<void> {
+  try {
+    await runTx('readwrite', (store) => store.clear());
+  } catch {
+    // ignore
+  }
+}
+
 export async function loadLocalDropImages(): Promise<Map<string, Blob>> {
   const out = new Map<string, Blob>();
   try {

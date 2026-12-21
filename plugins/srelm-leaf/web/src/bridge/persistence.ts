@@ -6,6 +6,7 @@ export interface BackendStateResponse {
   transientError?: boolean;
   revision?: number;
   saveRevision?: number;
+  resetRevision?: number;
   clientId?: string;
   leaderClientId?: string;
   writeToken?: string;
@@ -23,6 +24,32 @@ export interface BackendDropMeta {
 }
 
 const WRITE_TOKEN_STORAGE_KEY = 'srelm-leaf2-write-token';
+const RESET_REV_STORAGE_KEY = 'srelm-leaf2-reset-rev-v1';
+
+function readStoredResetRevision(): number {
+  if (typeof localStorage === 'undefined') return 0;
+  try {
+    const raw = localStorage.getItem(RESET_REV_STORAGE_KEY);
+    if (!raw) return 0;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function persistResetRevision(rev: number): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (rev > 0) {
+      localStorage.setItem(RESET_REV_STORAGE_KEY, String(rev));
+    } else {
+      localStorage.removeItem(RESET_REV_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function readStoredWriteToken(): string {
   if (typeof localStorage === 'undefined') return '';
@@ -69,6 +96,7 @@ let backendEnabled = false;
 let hydrating = false;
 let serverRevision = 0;
 let serverSaveRevision = 0;
+let appliedResetRevision = readStoredResetRevision();
 let lastInteractionAt = 0;
 let writeToken = readInitialUrlToken();
 let pendingPatch: Record<string, unknown> = {};
@@ -134,6 +162,29 @@ export function setServerSaveRevision(rev: number): void {
   }
 }
 
+export function getAppliedResetRevision(): number {
+  const stored = readStoredResetRevision();
+  if (stored > appliedResetRevision) {
+    appliedResetRevision = stored;
+  }
+  return appliedResetRevision;
+}
+
+export function setAppliedResetRevision(rev: number): void {
+  if (typeof rev === 'number' && Number.isFinite(rev) && rev >= 0) {
+    const next = Math.floor(rev);
+    if (next > appliedResetRevision) {
+      appliedResetRevision = next;
+    }
+    persistResetRevision(appliedResetRevision);
+  }
+}
+
+export function resetAppliedResetRevisionForTest(): void {
+  appliedResetRevision = 0;
+  persistResetRevision(0);
+}
+
 export function recordUserInteraction(at = Date.now()): void {
   if (typeof at === 'number' && Number.isFinite(at) && at > 0) {
     lastInteractionAt = at;
@@ -172,6 +223,18 @@ export function setStateSyncListener(
   listener: ((remote: BackendStateResponse) => void) | null
 ): void {
   stateSyncConflictListener = listener;
+}
+
+export function isControlMode(): boolean {
+  if (typeof window === 'undefined' || !window.location) return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const mode = (params.get('mode') ?? '').toLowerCase();
+    const control = (params.get('control') ?? '').toLowerCase();
+    return mode === 'control' || control === '1' || control === 'true';
+  } catch {
+    return false;
+  }
 }
 
 export function isReadonlyMode(): boolean {
@@ -213,6 +276,15 @@ export function hasPendingStateSync(): boolean {
   return Object.keys(pendingPatch).length > 0 || syncTimer !== null;
 }
 
+export function cancelPendingStateSync(): void {
+  if (syncTimer !== null) {
+    clearTimeout(syncTimer);
+    syncTimer = null;
+  }
+  pendingPatch = {};
+  setSyncPhase('idle');
+}
+
 export function scheduleStateSync(patch: Record<string, unknown>): void {
   if (!backendEnabled || hydrating || !isHttpRuntime() || isReadonlyMode()) return;
   Object.assign(pendingPatch, patch);
@@ -223,7 +295,7 @@ export function scheduleStateSync(patch: Record<string, unknown>): void {
   syncTimer = setTimeout(() => {
     syncTimer = null;
     void flushStateSync(false);
-  }, 300);
+  }, 150);
 }
 
 const KEEPALIVE_MAX_BYTES = 60 * 1024;

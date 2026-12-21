@@ -1,7 +1,7 @@
 {
   "name": "捡叶子模拟器",
   "displayName": "我爱捡叶子",
-  "version": "1.0.11",
+  "version": "1.0.12",
   "pluginApiVersion": 1,
   "eventSchemaVersion": 1,
   "entry": {
@@ -30,6 +30,11 @@
   "configReloadCommand": "reload-config",
   "actions": [
     {
+      "id": "open-browser",
+      "label": "在浏览器中打开",
+      "description": "在系统默认浏览器中打开操控页面，直接拾取树叶、结算、升级与调整 HUD，无需打开 OBS「交互」窗口，进度实时同步至 OBS。"
+    },
+    {
       "id": "copy-obs-url",
       "label": "复制 OBS 地址",
       "description": "把当前浏览器源地址复制到 Windows 剪贴板，随后在 OBS Browser Source 中粘贴。"
@@ -38,6 +43,12 @@
       "id": "copy-debug-url",
       "label": "复制调试地址",
       "description": "把带 ?debug=1 调试面板的地址复制到 Windows 剪贴板。"
+    },
+    {
+      "id": "reset-all-data",
+      "label": "重置所有数据",
+      "description": "清空全部游戏存档、技能等级、贡献榜、设置偏好、HUD 布局、待补发队列与自定义掉落图片，恢复出厂初始状态（保留端口与访问链接）。",
+      "confirm": true
     }
   ],
   "status": {
@@ -62,7 +73,8 @@
       },
       { "key": "discarded", "label": "丢弃数" },
       { "key": "browserPort", "label": "本机端口" },
-      { "key": "browserSourceUrl", "label": "浏览器源地址" }
+      { "key": "browserSourceUrl", "label": "浏览器源地址" },
+      { "key": "controlUrl", "label": "浏览器操控地址" }
     ]
   }
 }

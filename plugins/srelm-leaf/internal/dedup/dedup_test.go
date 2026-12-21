@@ -62,3 +62,23 @@ func TestEventWindowCompactionUnderBurst(t *testing.T) {
 		t.Fatalf("expected Len <= 64, got %d", win.Len())
 	}
 }
+
+func TestEventWindowReset(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	win := NewEventWindow(5*time.Minute, 10)
+	win.now = func() time.Time { return now }
+
+	if !win.MarkIfNew("ev-reset-1") {
+		t.Fatal("expected initial id to be accepted")
+	}
+	if win.MarkIfNew("ev-reset-1") {
+		t.Fatal("expected duplicate id to be rejected before Reset")
+	}
+	win.Reset()
+	if win.Len() != 0 {
+		t.Fatalf("expected Len=0 after Reset, got %d", win.Len())
+	}
+	if !win.MarkIfNew("ev-reset-1") {
+		t.Fatal("expected same id to be accepted again after Reset")
+	}
+}

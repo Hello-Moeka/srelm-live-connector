@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 	"time"
 
 	"srelm-leaf-v2/internal/dedup"
+	"srelm-leaf-v2/internal/ipc"
+	"srelm-leaf-v2/internal/pluginconfig"
 	"srelm-leaf-v2/internal/server"
 	"srelm-leaf-v2/internal/storage"
 )
@@ -513,5 +516,105 @@ func TestHandlePluginEventIgnoresLikesAndFreeGifts(t *testing.T) {
 	snap = status.snapshot()
 	if snap["events"] != int64(1) || snap["lastEvent"] != "gift" {
 		t.Fatalf("unexpected status after paid gift: %+v", snap)
+	}
+}
+
+func TestHandlePluginCommandOpenBrowserAndResetAll(t *testing.T) {
+	dir := t.TempDir()
+	tok, err := pluginconfig.EnsureBrowserToken(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := server.New(server.Options{
+		Port:        0,
+		Version:     pluginVersion,
+		Mode:        "plugin",
+		AccessToken: tok,
+		Store:       store,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = srv.Close(ctx)
+	}()
+
+	activePort := srv.ActualPort()
+	dedupWin := dedup.NewEventWindow(time.Minute, 64)
+	status := &pluginStatus{browserPort: activePort, browserToken: tok}
+
+	// 1. open-browser invokes openBrowserFn with mode=control and token.
+	var openedURL string
+	prevOpen := openBrowserFn
+	openBrowserFn = func(target string) error {
+		openedURL = target
+		return nil
+	}
+	defer func() { openBrowserFn = prevOpen }()
+
+	var out bytes.Buffer
+	writer := ipc.NewWriter(&out)
+	handlePluginCommand("cmd-open", json.RawMessage(`{"cmd":"open-browser"}`), activePort, tok, dir, srv, dedupWin, status, writer)
+	wantControl := buildControlURL(activePort, tok)
+	if openedURL != wantControl || !strings.Contains(openedURL, "mode=control") {
+		t.Fatalf("open-browser got %q, want %q", openedURL, wantControl)
+	}
+
+	// 2. Seed event + persisted state, then execute reset-all-data.
+	paidGift := `{"schemaVersion":1,"id":"paid-reset-1","kind":"gift","source":"bilibili","ts":"2026-12-21T00:00:01Z","user":{"uid":2,"uname":"老板"},"data":{"giftName":"小心心","quantity":2,"unitPrice":0.1}}`
+	handlePluginEvent(json.RawMessage(paidGift), dedupWin, srv, status, func(string, string) {})
+	status.recordDiscarded("duplicate")
+	var p storage.StatePatch
+	if err := json.Unmarshal([]byte(`{"clientId":"c1","save":{"version":3,"gold":"999"},"settings":{"hudFontScale":140}}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PatchState(p); err != nil {
+		t.Fatal(err)
+	}
+
+	out.Reset()
+	handlePluginCommand("cmd-reset", json.RawMessage(`{"cmd":"reset-all-data"}`), activePort, tok, dir, srv, dedupWin, status, writer)
+
+	snap := status.snapshot()
+	if snap["events"] != int64(0) || snap["discarded"] != int64(0) || snap["lastEvent"] != "" {
+		t.Fatalf("expected counters cleared after reset-all-data, got %+v", snap)
+	}
+	if snap["controlUrl"] != wantControl {
+		t.Fatalf("expected controlUrl preserved in snapshot, got %+v", snap["controlUrl"])
+	}
+	if !dedupWin.MarkIfNew("paid-reset-1") {
+		t.Fatal("expected dedup window cleared after reset-all-data")
+	}
+
+	// Check config.json token is still intact.
+	cfg, err := pluginconfig.Load(dir)
+	if err != nil || cfg.BrowserToken != tok {
+		t.Fatalf("expected browserToken preserved after reset-all-data, got %+v err=%v", cfg, err)
+	}
+
+	// Check action response frame includes ok:true and events:0.
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	var foundAction bool
+	for _, line := range lines {
+		var frame map[string]any
+		if json.Unmarshal([]byte(line), &frame) == nil && frame["type"] == "action" && frame["id"] == "cmd-reset" {
+			payload, _ := frame["payload"].(map[string]any)
+			if payload["ok"] != true || payload["events"] != float64(0) || payload["controlUrl"] != wantControl {
+				t.Fatalf("unexpected reset action frame payload: %+v", payload)
+			}
+			foundAction = true
+		}
+	}
+	if !foundAction {
+		t.Fatalf("did not find cmd-reset action frame in output: %s", out.String())
 	}
 }

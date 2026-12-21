@@ -74,6 +74,24 @@ func (s *Store) SavePendingEvents(events []PendingEventRecord, now time.Time) er
 	return writeFileAtomicWithBackup(path, encoded, 0o600)
 }
 
+// ClearPendingEvents removes pending-events.json and its .prev.bak backup.
+func (s *Store) ClearPendingEvents() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.clearPendingEventsLocked()
+}
+
+func (s *Store) clearPendingEventsLocked() error {
+	path := filepath.Join(s.dir, PendingEventsFileName)
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("storage: remove pending events: %w", err)
+	}
+	if err := os.Remove(path + ".prev.bak"); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("storage: remove pending events backup: %w", err)
+	}
+	return nil
+}
+
 func readPendingEventsFile(path string) ([]PendingEventRecord, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {

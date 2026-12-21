@@ -1,12 +1,15 @@
 import {
   type BackendStateResponse,
+  cancelPendingStateSync,
   fetchBackendState,
   flushStateSync,
+  getAppliedResetRevision,
   getClientId,
   getServerSaveRevision,
   isRecentlyInteractive,
   listBackendDrops,
   scheduleStateSync,
+  setAppliedResetRevision,
   setBackendPersistenceEnabled,
   setHydrating,
   setServerRevision,
@@ -16,13 +19,20 @@ import {
 } from './persistence';
 import {
   applyCustomDropsData,
+  CUSTOM_DROPS_STORAGE_KEY,
   getCustomDrops,
   saveCustomDropsToStorage,
 } from '../game/customDrops';
-import { loadLocalDropImages, syncDropTextures } from '../game/dropDb';
+import {
+  clearAllDropTextures,
+  clearLocalDropImages,
+  loadLocalDropImages,
+  syncDropTextures,
+} from '../game/dropDb';
 import {
   applySavePayload,
   buildSavePayload,
+  cancelScheduledSave,
   consumePendingBagRestore,
   consumePendingBoardRestore,
   hasLocalSave,
@@ -31,6 +41,7 @@ import {
   parseSavePayload,
   readLocalSavePayload,
   resetProgressState,
+  resetSeenEventIds,
   resetTutorialDoneFlag,
   SAVE_STORAGE_KEY,
   saveToStorage,
@@ -40,10 +51,49 @@ import {
   applySettingsData,
   getSettingsSnapshot,
   hasLocalSettings,
+  resetSettingsToDefaults,
   saveSettingsToStorage,
+  SETTINGS_STORAGE_KEY,
 } from '../game/settings';
 import { leafQueue } from '../game/state';
-import { notifyCustomDropsSynced, syncUiSettingsFromStorage } from '../game/uiBridge';
+import { notifyCustomDropsSynced, syncUiSettingsFromStorage, uiState } from '../game/uiBridge';
+
+function removeLocalStorageKeys(keys: string[]): void {
+  if (typeof localStorage === 'undefined') return;
+  for (const key of keys) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function applyFullLocalReset(resetRev: number): void {
+  cancelScheduledSave();
+  cancelPendingStateSync();
+  resetProgressState();
+  leafQueue.resetAll();
+  resetTutorialDoneFlag();
+  consumePendingBoardRestore();
+  consumePendingBagRestore();
+  resetSeenEventIds();
+  resetSettingsToDefaults(false);
+  applyCustomDropsData([]);
+  removeLocalStorageKeys([
+    SAVE_STORAGE_KEY,
+    SETTINGS_STORAGE_KEY,
+    CUSTOM_DROPS_STORAGE_KEY,
+  ]);
+  syncSavedFingerprint();
+  setAppliedResetRevision(resetRev);
+  uiState.panelOpen = false;
+  uiState.endShiftModalOpen = false;
+  uiState.hudEditMode = false;
+  void clearLocalDropImages().then(() => {
+    clearAllDropTextures();
+  });
+}
 
 export function applyRemoteSyncState(remote: BackendStateResponse): void {
   if (!remote || !remote.enabled) return;
@@ -52,11 +102,13 @@ export function applyRemoteSyncState(remote: BackendStateResponse): void {
   }
   const prevSaveRev = getServerSaveRevision();
   const remoteSaveRev = typeof remote.saveRevision === 'number' ? remote.saveRevision : null;
+  const remoteResetRev = typeof remote.resetRevision === 'number' ? remote.resetRevision : 0;
+  const hasNewReset = remoteResetRev > getAppliedResetRevision();
   const localId = getClientId();
   if (typeof remote.revision === 'number') {
     setServerRevision(remote.revision);
   }
-  if (remote.clientId && remote.clientId === localId) {
+  if (!hasNewReset && remote.clientId && remote.clientId === localId) {
     if (remoteSaveRev !== null) {
       setServerSaveRevision(remoteSaveRev);
     }
@@ -64,12 +116,13 @@ export function applyRemoteSyncState(remote: BackendStateResponse): void {
   }
 
   // Protect active interactive local gameplay from passive remote autosave rollback.
-  // Explicit clears (remote.save === null) still propagate.
+  // Explicit clears (remote.save === null) and server resets still propagate.
   const isRemoteActiveLeader =
     Boolean(remote.leaderClientId) &&
     remote.leaderClientId !== localId &&
     (!remote.clientId || remote.clientId === remote.leaderClientId);
   const blockPassiveOverwrite =
+    !hasNewReset &&
     remote.save !== null &&
     isRecentlyInteractive() &&
     isSaveDirty() &&
@@ -79,27 +132,36 @@ export function applyRemoteSyncState(remote: BackendStateResponse): void {
     setServerSaveRevision(remoteSaveRev);
   }
 
+  const remoteExplicitSaveClear =
+    remote.save === null ||
+    (remote.save === undefined && remoteSaveRev !== null && remoteSaveRev > prevSaveRev);
   const shouldApplySave =
-    !blockPassiveOverwrite &&
-    (remoteSaveRev === null ||
-      remoteSaveRev > prevSaveRev ||
-      (remote.save === null && remoteSaveRev !== prevSaveRev));
+    hasNewReset ||
+    (!blockPassiveOverwrite &&
+      (remoteSaveRev === null ||
+        remoteSaveRev > prevSaveRev ||
+        (remote.save === null && remoteSaveRev !== prevSaveRev)));
 
   setHydrating(true);
   let shouldNotifyEngine = false;
   let saveCleared = false;
   let customDropsChanged = false;
   try {
+    if (hasNewReset) {
+      applyFullLocalReset(remoteResetRev);
+      syncUiSettingsFromStorage();
+      notifyCustomDropsSynced();
+      shouldNotifyEngine = true;
+      saveCleared = true;
+      customDropsChanged = true;
+    }
+
     if (shouldApplySave) {
-      if (remote.save === null) {
-        resetProgressState();
-        leafQueue.resetAll();
-        try {
-          if (typeof localStorage !== 'undefined') {
-            localStorage.removeItem(SAVE_STORAGE_KEY);
-          }
-        } catch {
-          // ignore
+      if (remoteExplicitSaveClear) {
+        if (!hasNewReset) {
+          resetProgressState();
+          leafQueue.resetAll();
+          removeLocalStorageKeys([SAVE_STORAGE_KEY]);
         }
         shouldNotifyEngine = true;
         saveCleared = true;
@@ -108,6 +170,7 @@ export function applyRemoteSyncState(remote: BackendStateResponse): void {
         if (parsed) {
           applySavePayload(parsed);
           shouldNotifyEngine = true;
+          saveCleared = false;
           try {
             if (typeof localStorage !== 'undefined') {
               localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(parsed));
@@ -159,11 +222,17 @@ export async function hydrateFromBackend(timeoutMs = 1500): Promise<void> {
     setServerSaveRevision(remote.saveRevision);
   }
   const migratePatch: Record<string, unknown> = {};
+  const remoteResetRev = typeof remote.resetRevision === 'number' ? remote.resetRevision : 0;
+  const didReset = remoteResetRev > getAppliedResetRevision();
 
   setHydrating(true);
   try {
+    if (didReset) {
+      applyFullLocalReset(remoteResetRev);
+    }
+
     // 1. Save hydration / legacy localStorage migration
-    const localSave = readLocalSavePayload();
+    const localSave = didReset ? null : readLocalSavePayload();
     if (remote.save && typeof remote.save === 'object') {
       const remoteSave = parseSavePayload(JSON.stringify(remote.save));
       if (remoteSave) {
@@ -188,12 +257,8 @@ export async function hydrateFromBackend(timeoutMs = 1500): Promise<void> {
       consumePendingBoardRestore();
       consumePendingBagRestore();
       syncSavedFingerprint();
-      try {
-        window.localStorage.removeItem(SAVE_STORAGE_KEY);
-      } catch {
-        // ignore storage error
-      }
-    } else if (hasLocalSave()) {
+      removeLocalStorageKeys([SAVE_STORAGE_KEY]);
+    } else if (!didReset && hasLocalSave()) {
       migratePatch.save = buildSavePayload();
     }
 
@@ -201,7 +266,7 @@ export async function hydrateFromBackend(timeoutMs = 1500): Promise<void> {
     if (remote.settings && typeof remote.settings === 'object') {
       applySettingsData(remote.settings);
       saveSettingsToStorage();
-    } else if (hasLocalSettings()) {
+    } else if (!didReset && hasLocalSettings()) {
       migratePatch.settings = getSettingsSnapshot();
     }
 
@@ -209,7 +274,7 @@ export async function hydrateFromBackend(timeoutMs = 1500): Promise<void> {
     if (Array.isArray(remote.customDrops)) {
       applyCustomDropsData(remote.customDrops);
       saveCustomDropsToStorage();
-    } else if (getCustomDrops().length > 0) {
+    } else if (!didReset && getCustomDrops().length > 0) {
       migratePatch.customDrops = getCustomDrops();
     }
   } finally {

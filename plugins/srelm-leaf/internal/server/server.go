@@ -127,6 +127,7 @@ type Server struct {
 	pendingStopCh   chan struct{}
 	pendingDoneCh   chan struct{}
 	nextSeq         uint64
+	memResetRev     int64
 	closed          bool
 	shuttingDown    atomic.Bool
 	notifyMu        sync.Mutex
@@ -649,6 +650,12 @@ func (s *Server) BroadcastStateSync(clientID string, doc storage.StateDoc) {
 		"saveRevision": doc.SaveRevision,
 		"updatedAt":    doc.UpdatedAt,
 	}
+	if doc.ResetRevision > 0 {
+		msg["resetRevision"] = doc.ResetRevision
+	}
+	if clientID == "server-reset" {
+		msg["reset"] = true
+	}
 	if doc.LeaderClientID != "" {
 		msg["leaderClientId"] = doc.LeaderClientID
 	}
@@ -668,6 +675,54 @@ func (s *Server) BroadcastStateSync(clientID string, doc storage.StateDoc) {
 		default:
 		}
 	}
+}
+
+// ResetAllData clears pending/history event queues in memory, wipes persistent store data
+// while advancing resetRevision, and broadcasts a reset state_sync event to all clients.
+func (s *Server) ResetAllData() (storage.StateDoc, error) {
+	s.pendingWriteMu.Lock()
+	s.mu.Lock()
+	if s.pendingTimer != nil {
+		s.pendingTimer.Stop()
+		s.pendingTimer = nil
+	}
+	if s.pendingMaxTimer != nil {
+		s.pendingMaxTimer.Stop()
+		s.pendingMaxTimer = nil
+	}
+	s.pending = nil
+	s.pendingDirty = false
+	s.history = nil
+	s.mu.Unlock()
+
+	var doc storage.StateDoc
+	var err error
+	if s.opts.Store != nil {
+		doc, err = s.opts.Store.ResetAll()
+		if err != nil {
+			s.pendingWriteMu.Unlock()
+			return storage.StateDoc{}, err
+		}
+	} else {
+		s.mu.Lock()
+		s.memResetRev++
+		rev := s.memResetRev
+		s.mu.Unlock()
+		doc = storage.StateDoc{
+			Revision:      rev,
+			SaveRevision:  rev,
+			ResetRevision: rev,
+			LastClientID:  "server-reset",
+			Save:          nil,
+			Settings:      json.RawMessage("{}"),
+			CustomDrops:   json.RawMessage("[]"),
+			UpdatedAt:     s.now().UTC().Format(time.RFC3339),
+		}
+	}
+	s.pendingWriteMu.Unlock()
+
+	s.BroadcastStateSync("server-reset", doc)
+	return doc, nil
 }
 
 func (s *Server) subscribeClient(lastSeq uint64, hasLastSeq bool) (chan []byte, [][]byte, bool) {
@@ -867,6 +922,9 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 func stateDocResponse(base map[string]any, doc storage.StateDoc) map[string]any {
 	base["revision"] = doc.Revision
 	base["saveRevision"] = doc.SaveRevision
+	if doc.ResetRevision > 0 {
+		base["resetRevision"] = doc.ResetRevision
+	}
 	if doc.LastClientID != "" {
 		base["clientId"] = doc.LastClientID
 	}
@@ -875,6 +933,8 @@ func stateDocResponse(base map[string]any, doc storage.StateDoc) map[string]any 
 	}
 	if len(doc.Save) > 0 {
 		base["save"] = doc.Save
+	} else if doc.SaveRevision > 0 {
+		base["save"] = nil
 	}
 	if len(doc.Settings) > 0 {
 		base["settings"] = doc.Settings

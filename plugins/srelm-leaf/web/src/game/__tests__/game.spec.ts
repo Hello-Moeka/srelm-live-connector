@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyRemoteSyncState, hydrateFromBackend } from '../../bridge/hydrate';
 import {
   flushStateSync,
+  getAppliedResetRevision,
   getClientId,
   hasPendingStateSync,
+  resetAppliedResetRevisionForTest,
   scheduleStateSync,
   setBackendPersistenceEnabled,
   setHydrating,
@@ -25,6 +27,7 @@ import { LeafLayerManager, LeafSprite } from '../leaf';
 import {
   applySavePayload,
   buildSavePayload,
+  cancelScheduledSave,
   clearSaveStorage,
   consumePendingBagRestore,
   consumePendingBoardRestore,
@@ -53,11 +56,21 @@ import {
 import {
   applySettingsData,
   getCustomDropMode,
+  getHudFontScale,
+  getHudLayout,
+  getHudLocked,
   getMasterVolume,
   getShadersEnabled,
   loadSettingsFromStorage,
+  normalizeHudFontScale,
+  normalizeHudLayout,
+  resetHudLayout,
+  resetSettingsToDefaults,
   setCustomDropMode,
   setGiftFilterRaw,
+  setHudFontScale,
+  setHudLocked,
+  setHudPosition,
   setMasterVolume,
   setShadersEnabled,
   SETTINGS_STORAGE_KEY,
@@ -1045,7 +1058,7 @@ describe('Leaf game formulas and Srelm bridge', () => {
       },
     });
 
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = String(input);
       if (url === '/api/drops') {
         return new Response(
@@ -1113,5 +1126,168 @@ describe('Leaf game formulas and Srelm bridge', () => {
       })
     ).toBe(false);
     expect(leafQueue.state.shiftLeaves).toBe(countBeforeReplay);
+  });
+
+  it('normalizes, persists, and resets HUD font scale, lock state, and positions', () => {
+    installMemoryLocalStorage();
+    resetSettingsToDefaults(false);
+
+    expect(normalizeHudFontScale(20)).toBe(70);
+    expect(normalizeHudFontScale(999)).toBe(180);
+    expect(normalizeHudFontScale(NaN)).toBe(100);
+    expect(normalizeHudFontScale(124.6)).toBe(125);
+
+    expect(normalizeHudLayout({ progress: { x: -0.5, y: 1.5 }, topRight: { x: NaN, y: 0.2 } })).toEqual({
+      progress: { x: 0, y: 1 },
+      topRight: null,
+      intake: null,
+    });
+
+    setHudFontScale(135);
+    setHudLocked(true);
+    setHudPosition('progress', { x: 0.25, y: 0.75 });
+    setHudPosition('intake', { x: 0.1, y: 0.9 });
+
+    // Backward compatible applySettingsData without HUD keys keeps existing defaults safely.
+    applySettingsData({ masterVolume: 50 });
+    expect(getHudFontScale()).toBe(135);
+    expect(getHudLocked()).toBe(true);
+    expect(getHudLayout().progress).toEqual({ x: 0.25, y: 0.75 });
+
+    // Reload from localStorage.
+    resetSettingsToDefaults(true);
+    setHudFontScale(145);
+    setHudLocked(true);
+    setHudPosition('topRight', { x: 0.8, y: 0.1 });
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    expect(raw).toBeTruthy();
+
+    resetSettingsToDefaults(false);
+    expect(getHudFontScale()).toBe(100);
+    expect(getHudLocked()).toBe(false);
+    expect(getHudLayout()).toEqual({ progress: null, topRight: null, intake: null });
+
+    localStorage.setItem(SETTINGS_STORAGE_KEY, raw!);
+    loadSettingsFromStorage();
+    expect(getHudFontScale()).toBe(145);
+    expect(getHudLocked()).toBe(true);
+    expect(getHudLayout().topRight).toEqual({ x: 0.8, y: 0.1 });
+
+    resetHudLayout();
+    expect(getHudLayout()).toEqual({ progress: null, topRight: null, intake: null });
+    resetSettingsToDefaults(false);
+  });
+
+  it('applies remote resetRevision without resurrecting stale localStorage data', async () => {
+    const { store } = installMemoryLocalStorage();
+    resetAppliedResetRevisionForTest();
+    resetSettingsToDefaults(false);
+    applyCustomDropsData([]);
+    setServerRevision(1);
+    setServerSaveRevision(1);
+    setBackendPersistenceEnabled(true);
+
+    // Seed local stale save, settings, and custom drops.
+    addGold(500);
+    saveToStorage();
+    setHudFontScale(150);
+    addCustomDrop({ id: 'old-drop', label: 'old', triggersRaw: '*' });
+    expect(store.has(SAVE_STORAGE_KEY)).toBe(true);
+    expect(store.has(SETTINGS_STORAGE_KEY)).toBe(true);
+
+    let clearedArg: boolean | null = null;
+    setLiveSaveSyncHandler((cleared) => {
+      clearedArg = cleared;
+    });
+
+    // Live SSE reset event arrives.
+    applyRemoteSyncState({
+      enabled: true,
+      hasState: true,
+      revision: 5,
+      saveRevision: 5,
+      resetRevision: 5,
+      clientId: 'server-reset',
+      save: null,
+      settings: {},
+      customDrops: [],
+    });
+
+    expect(clearedArg).toBe(true);
+    expect(progressState.gold.toNumber()).toBe(0);
+    expect(getHudFontScale()).toBe(100);
+    expect(getAppliedResetRevision()).toBe(5);
+    expect(store.has(SAVE_STORAGE_KEY)).toBe(false);
+
+    // Simulate an offline client restarting with stale localStorage after resetRevision bumped to 8.
+    addGold(9999);
+    store.set(SAVE_STORAGE_KEY, JSON.stringify({ ...buildSavePayload(), savedAt: Date.now() + 99999 }));
+    store.set(SETTINGS_STORAGE_KEY, JSON.stringify({ hudFontScale: 170 }));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/state') {
+        return new Response(
+          JSON.stringify({
+            enabled: true,
+            hasState: true,
+            revision: 8,
+            saveRevision: 8,
+            resetRevision: 8,
+            clientId: 'server-reset',
+            save: null,
+            settings: {},
+            customDrops: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === '/api/drops') {
+        return new Response(JSON.stringify({ enabled: true, drops: [] }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { location: { protocol: 'http:', search: '' }, localStorage: globalThis.localStorage },
+    });
+    Object.defineProperty(globalThis, 'fetch', { configurable: true, value: fetchMock });
+
+    await hydrateFromBackend();
+    expect(progressState.gold.toNumber()).toBe(0);
+    expect(getHudFontScale()).toBe(100);
+    expect(getAppliedResetRevision()).toBe(8);
+    expect(fetchMock.mock.calls.some((call) => call[1]?.method === 'PUT')).toBe(false);
+    setLiveSaveSyncHandler(null);
+    resetAppliedResetRevisionForTest();
+  });
+
+  it('flushes scheduled saves on maxWaitMs during continuous activity and supports cancelScheduledSave', () => {
+    installMemoryLocalStorage();
+    vi.useFakeTimers();
+    try {
+      setBackendPersistenceEnabled(false);
+      addGold(10);
+      scheduleSaveToStorage(300, 750);
+      vi.advanceTimersByTime(200);
+      scheduleSaveToStorage(300, 750);
+      vi.advanceTimersByTime(200);
+      scheduleSaveToStorage(300, 750);
+      vi.advanceTimersByTime(200);
+      // 600ms elapsed; debounce kept resetting, maxWaitMs=750 not yet reached
+      expect(localStorage.getItem(SAVE_STORAGE_KEY)).toBeNull();
+
+      vi.advanceTimersByTime(200);
+      // 800ms elapsed; maxWaitMs timer must have flushed
+      expect(localStorage.getItem(SAVE_STORAGE_KEY)).not.toBeNull();
+
+      localStorage.removeItem(SAVE_STORAGE_KEY);
+      addGold(5);
+      scheduleSaveToStorage(300, 750);
+      cancelScheduledSave();
+      vi.advanceTimersByTime(1000);
+      expect(localStorage.getItem(SAVE_STORAGE_KEY)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

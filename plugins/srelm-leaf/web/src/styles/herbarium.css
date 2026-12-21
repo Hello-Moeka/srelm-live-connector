@@ -177,6 +177,19 @@
 
 /* HUD */
 .hud-layer {
+  --hud-font-scale: 1;
+  --hud-progress-width: 292px;
+  --hud-title-size: 12px;
+  --hud-pct-size: 15px;
+  --hud-counts-size: 13px;
+  --hud-track-height: 16px;
+  --hud-coin-size: 24px;
+  --hud-coin-font-size: 12px;
+  --hud-gold-size: 26px;
+  --hud-badge-size: 12px;
+  --hud-btn-size: 15px;
+  --hud-keycap-size: 11px;
+  --hud-intake-size: 22px;
   position: absolute;
   inset: 0;
   z-index: 10;
@@ -189,8 +202,10 @@
   position: absolute;
   left: 20px;
   top: 24%;
-  width: 292px;
+  width: calc(var(--hud-progress-width) * var(--hud-font-scale, 1));
+  max-width: calc(100vw - 16px);
   padding: 12px 14px 11px;
+  box-sizing: border-box;
   border-radius: 8px;
   background: var(--hb-bg-hud);
   border: 1px solid var(--hb-border);
@@ -205,24 +220,29 @@
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 7px;
+  padding-right: 18px;
+}
+
+.hud-locked .hud-progress-head {
+  padding-right: 0;
 }
 
 .hud-progress-title {
   font-family: var(--hb-font-serif);
-  font-size: 12px;
+  font-size: calc(var(--hud-title-size) * var(--hud-font-scale, 1));
   letter-spacing: 0.08em;
   color: var(--hb-ink-soft);
 }
 
 .hud-progress-pct {
   font-family: var(--hb-font-mono);
-  font-size: 15px;
+  font-size: calc(var(--hud-pct-size) * var(--hud-font-scale, 1));
   color: var(--hb-gold-bright);
 }
 
 .hud-vernier-track {
   position: relative;
-  height: 16px;
+  height: calc(var(--hud-track-height) * var(--hud-font-scale, 1));
   border-radius: 4px;
   background: rgba(10, 14, 11, 0.85);
   border: 1px solid rgba(196, 158, 92, 0.35);
@@ -258,7 +278,7 @@
   align-items: center;
   justify-content: space-between;
   font-family: var(--hb-font-mono);
-  font-size: 13px;
+  font-size: calc(var(--hud-counts-size) * var(--hud-font-scale, 1));
   color: var(--hb-ink);
 }
 
@@ -276,6 +296,12 @@
   gap: 8px;
 }
 
+.hud-gold-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .hud-gold-pill {
   display: inline-flex;
   align-items: center;
@@ -290,8 +316,8 @@
 }
 
 .hud-coin-emblem {
-  width: 24px;
-  height: 24px;
+  width: calc(var(--hud-coin-size) * var(--hud-font-scale, 1));
+  height: calc(var(--hud-coin-size) * var(--hud-font-scale, 1));
   border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, #ffe69a, #cf9434 72%, #7f5516 100%);
   border: 1.5px solid rgba(255, 232, 168, 0.78);
@@ -300,7 +326,7 @@
   align-items: center;
   justify-content: center;
   font-family: var(--hb-font-serif);
-  font-size: 12px;
+  font-size: calc(var(--hud-coin-font-size) * var(--hud-font-scale, 1));
   font-weight: 700;
   color: #2c1e06;
   flex: none;
@@ -319,7 +345,7 @@
 
 .hud-gold-value {
   font-family: var(--hb-font-mono);
-  font-size: 26px;
+  font-size: calc(var(--hud-gold-size) * var(--hud-font-scale, 1));
   line-height: 1;
   color: var(--hb-gold-bright);
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
@@ -339,7 +365,7 @@
   border-radius: 6px;
   background: var(--hb-bg-hud);
   border: 1px solid var(--hb-border-soft);
-  font-size: 12px;
+  font-size: calc(var(--hud-badge-size) * var(--hud-font-scale, 1));
   color: var(--hb-ink-dim);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
@@ -369,7 +395,7 @@
   padding: 8px 14px;
   border-radius: 8px;
   font-family: var(--hb-font-sans);
-  font-size: 15px;
+  font-size: calc(var(--hud-btn-size) * var(--hud-font-scale, 1));
   font-weight: 600;
   color: var(--hb-ink);
   background: rgba(25, 34, 27, 0.88);
@@ -389,7 +415,7 @@
 
 .hud-upgrade-btn .keycap {
   font-family: var(--hb-font-mono);
-  font-size: 11px;
+  font-size: calc(var(--hud-keycap-size) * var(--hud-font-scale, 1));
   padding: 2px 6px;
   border-radius: 4px;
   color: var(--hb-gold-bright);
@@ -401,12 +427,15 @@
   position: absolute;
   left: 28px;
   bottom: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 7px 14px;
   border-radius: 8px;
   background: var(--hb-bg-hud);
   border: 1px solid var(--hb-border);
   font-family: var(--hb-font-mono);
-  font-size: 22px;
+  font-size: calc(var(--hud-intake-size) * var(--hud-font-scale, 1));
   color: var(--hb-ink);
   box-shadow: var(--hb-shadow-card);
   backdrop-filter: blur(8px);
@@ -417,6 +446,121 @@
 .hud-intake-pill.hidden {
   opacity: 0;
   transform: translateY(6px);
+}
+
+.hud-intake-pill.hidden .hud-drag-grip {
+  pointer-events: none;
+}
+
+/* HUD Drag Grip & Edit Mode */
+.hud-drag-grip {
+  pointer-events: auto;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  border: none;
+  background: transparent;
+  color: var(--hb-ink-dim);
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: grab;
+  opacity: 0.45;
+  transition: opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+  user-select: none;
+  touch-action: none;
+}
+
+.hud-drag-grip:hover {
+  opacity: 1;
+  color: var(--hb-gold-bright);
+  background: rgba(226, 183, 91, 0.14);
+}
+
+.hud-drag-grip:active {
+  cursor: grabbing;
+}
+
+.hud-drag-grip-inline {
+  position: static;
+  padding: 4px 4px;
+  background: var(--hb-bg-hud);
+  border: 1px solid var(--hb-border-soft);
+  opacity: 0.65;
+}
+
+.hud-editing .hud-draggable {
+  pointer-events: auto;
+  cursor: grab;
+  outline: 1.5px dashed rgba(244, 208, 120, 0.85);
+  outline-offset: 4px;
+  border-radius: 8px;
+  user-select: none;
+  touch-action: none;
+}
+
+.hud-editing .hud-upgrade-btn {
+  pointer-events: none;
+}
+
+.hud-draggable.hud-dragging {
+  cursor: grabbing;
+  outline: 2px solid var(--hb-gold-bright);
+  outline-offset: 4px;
+  z-index: 30;
+}
+
+.hud-edit-toolbar {
+  pointer-events: auto;
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 32;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: rgba(16, 22, 17, 0.94);
+  border: 1px solid var(--hb-border-strong);
+  box-shadow: var(--hb-shadow-panel);
+  backdrop-filter: blur(10px);
+  max-width: calc(100vw - 24px);
+}
+
+.hud-edit-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--hb-gold-bright);
+  white-space: nowrap;
+}
+
+.hud-edit-scale-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hud-edit-slider {
+  width: 110px;
+  accent-color: var(--hb-gold);
+}
+
+.hud-edit-pct {
+  font-family: var(--hb-font-mono);
+  font-size: 12px;
+  color: var(--hb-ink);
+  min-width: 40px;
+  text-align: right;
+}
+
+.hud-edit-btn {
+  padding: 4px 10px;
+  font-size: 12px;
 }
 
 /* Upgrade Panel Modal */
@@ -923,6 +1067,13 @@
 
 /* Responsive Landscape 1280x720 & Portrait 1080x1920 / mobile */
 @media (max-width: 760px), (max-aspect-ratio: 1/1) {
+  .hud-layer {
+    --hud-progress-width: 215px;
+    --hud-gold-size: 20px;
+    --hud-btn-size: 13px;
+    --hud-intake-size: 17px;
+  }
+
   .hud-top-right {
     top: 12px;
     right: 12px;
@@ -932,24 +1083,17 @@
   .hud-progress-card {
     top: 102px;
     left: 12px;
-    width: min(215px, calc(100vw - 24px));
     padding: 9px 11px;
     box-sizing: border-box;
   }
 
-  .hud-gold-value {
-    font-size: 20px;
-  }
-
   .hud-upgrade-btn {
     padding: 7px 10px;
-    font-size: 13px;
   }
 
   .hud-intake-pill {
     left: 14px;
     bottom: 16px;
-    font-size: 17px;
   }
 
   .hb-modal-backdrop {

@@ -1,20 +1,28 @@
 import { reactive } from 'vue';
 import {
+  createDefaultHudLayout,
   CustomDropMode,
   DEFAULT_CUSTOM_DROP_MODE,
+  DEFAULT_HUD_FONT_SCALE,
+  DEFAULT_HUD_LOCKED,
   DEFAULT_MASTER_VOLUME,
   DEFAULT_PROGRESS_MODE,
   DEFAULT_SHADERS_ENABLED,
   getCustomDropMode,
+  getHudFontScale,
+  getHudLayout,
+  getHudLocked,
   getMasterVolume,
   getProgressBarMode,
   getShadersEnabled,
+  HudLayout,
   ProgressBarMode,
 } from './settings';
 import type { TutorialSpot } from './tutorial';
 
 export type UpgradeTabKey = 'skills' | 'settings' | 'leaderboard';
 export type SrelmConnectionStatus = 'connecting' | 'connected' | 'reconnecting';
+export type ControlBgStyle = 'dark' | 'checker';
 
 export interface ScreenPoint {
   x: number;
@@ -30,6 +38,13 @@ export const uiState = reactive<{
   customDropMode: CustomDropMode;
   masterVolume: number;
   shadersEnabled: boolean;
+  hudFontScale: number;
+  hudLocked: boolean;
+  hudLayout: HudLayout;
+  hudEditMode: boolean;
+  controlMode: boolean;
+  controlBgStyle: ControlBgStyle;
+  localMuted: boolean;
   intakeRate: number;
   intakeVisible: boolean;
   goldPulseSeq: number;
@@ -44,6 +59,13 @@ export const uiState = reactive<{
   customDropMode: DEFAULT_CUSTOM_DROP_MODE,
   masterVolume: DEFAULT_MASTER_VOLUME,
   shadersEnabled: DEFAULT_SHADERS_ENABLED,
+  hudFontScale: DEFAULT_HUD_FONT_SCALE,
+  hudLocked: DEFAULT_HUD_LOCKED,
+  hudLayout: createDefaultHudLayout(),
+  hudEditMode: false,
+  controlMode: false,
+  controlBgStyle: 'dark',
+  localMuted: false,
   intakeRate: 0,
   intakeVisible: false,
   goldPulseSeq: 0,
@@ -56,6 +78,9 @@ export function syncUiSettingsFromStorage(): void {
   uiState.customDropMode = getCustomDropMode();
   uiState.masterVolume = getMasterVolume();
   uiState.shadersEnabled = getShadersEnabled();
+  uiState.hudFontScale = getHudFontScale();
+  uiState.hudLocked = getHudLocked();
+  uiState.hudLayout = getHudLayout();
   uiState.settingsSyncSeq += 1;
 }
 

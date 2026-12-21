@@ -233,7 +233,7 @@ export class LeafEngine implements TutorialHost {
 
     const masterVol = getMasterVolume();
     this.presetTextures = await Promise.all(leafUrls.map((u) => Assets.load<Texture>(u)));
-    this.sound = new LeafSoundPool(leafSoundUrls, 4, masterVol);
+    this.sound = new LeafSoundPool(leafSoundUrls, 4, uiState.localMuted ? 0 : masterVol);
     await syncDropTextures();
     this.dropTexVersion = getCustomDropsVersion();
     this.dirIcons = await this.loadDirectionIcons(dirIconUrls);
@@ -285,7 +285,7 @@ export class LeafEngine implements TutorialHost {
     app.stage.addChild(this.goldParticles);
 
     this.uiSfx = new UiSoundBank(uiSoundMap, {
-      masterVolumePercent: masterVol,
+      masterVolumePercent: uiState.localMuted ? 0 : masterVol,
       gains: { explosion: 0.1 / 0.6, electric: 0.1 / 0.6 },
     });
 
@@ -373,14 +373,26 @@ export class LeafEngine implements TutorialHost {
     this.spawnAccum = 0;
 
     if (cleared) {
+      if (this.tutorial?.running) {
+        this.tutorial = null;
+        syncTutorialOverlay(null);
+      }
+      this.tutorialSyntheticLeaves = 0;
       consumePendingBoardRestore();
       consumePendingBagRestore();
       this.leafBag?.resetCount();
       this.syncBagSkills(true);
+      this.syncRuntimePreferencesFromSettings();
+      if (uiState.panelOpen || uiState.hudEditMode) {
+        this.setPanelCursor();
+      } else {
+        this.setGameCursor();
+      }
       this.lastGold = progressState.gold;
       return;
     }
 
+    this.syncRuntimePreferencesFromSettings();
     this.syncBagSkills(false);
     const savedBoard = consumePendingBoardRestore();
     if (savedBoard) {
@@ -594,7 +606,7 @@ export class LeafEngine implements TutorialHost {
   };
 
   private tickContinuousPickup(dtMs: number): void {
-    if (uiState.panelOpen) return;
+    if (uiState.panelOpen || uiState.hudEditMode) return;
     const cd = this.pickupCooldownMs();
     if (!Number.isFinite(cd) || cd <= 0) return;
     this.pickupAccum += dtMs;
@@ -877,6 +889,7 @@ export class LeafEngine implements TutorialHost {
   }
 
   private onPointerDown = (e: FederatedPointerEvent) => {
+    if (uiState.hudEditMode) return;
     if (e.button === 1) {
       if (!this.tutorialAllows('panelToggle')) return;
       this.togglePanelInternal();
@@ -889,6 +902,7 @@ export class LeafEngine implements TutorialHost {
       if (bag?.isFull() && !bag.isConsuming() && bag.containsPoint(e.global.x, e.global.y)) {
         this.uiSfx?.play('currency');
         bag.consume();
+        scheduleSaveToStorage(250, 500);
       }
       return;
     }
@@ -910,7 +924,7 @@ export class LeafEngine implements TutorialHost {
   };
 
   private onPointerMove = (e: FederatedPointerEvent) => {
-    if (uiState.panelOpen) return;
+    if (uiState.panelOpen || uiState.hudEditMode) return;
     this.lastPointerX = e.global.x;
     this.lastPointerY = e.global.y;
     this.cursorFX?.moveTo(e.global.x, e.global.y);
@@ -1090,6 +1104,9 @@ export class LeafEngine implements TutorialHost {
     } else if (kind === 'bomb') {
       this.collectPerformance('bomb', lx, ly);
     }
+    if (!isTutorialLeaf) {
+      scheduleSaveToStorage(300, 750);
+    }
   }
 
   private collectGoldLeaf(leaf: LeafSprite): void {
@@ -1229,6 +1246,7 @@ export class LeafEngine implements TutorialHost {
 
     if (realCollected > 0) {
       leafQueue.collectMany(realCollected);
+      scheduleSaveToStorage(300, 750);
     }
 
     if (kind === 'charged') {
@@ -1347,6 +1365,11 @@ export class LeafEngine implements TutorialHost {
         target.isContentEditable);
 
     if (e.key === 'Escape') {
+      if (uiState.hudEditMode) {
+        e.preventDefault();
+        this.exitHudEditMode();
+        return;
+      }
       if (uiState.endShiftModalOpen) {
         e.preventDefault();
         uiState.endShiftModalOpen = false;
@@ -1398,8 +1421,27 @@ export class LeafEngine implements TutorialHost {
     saveMasterVolume(percent);
     const v = getMasterVolume();
     uiState.masterVolume = v;
-    this.sound?.setMasterVolume(v);
-    this.uiSfx?.setMasterVolume(v);
+    const effective = uiState.localMuted ? 0 : v;
+    this.sound?.setMasterVolume(effective);
+    this.uiSfx?.setMasterVolume(effective);
+  }
+
+  setLocalMuted(muted: boolean): void {
+    uiState.localMuted = Boolean(muted);
+    const effective = uiState.localMuted ? 0 : getMasterVolume();
+    this.sound?.setMasterVolume(effective);
+    this.uiSfx?.setMasterVolume(effective);
+  }
+
+  syncRuntimePreferencesFromSettings(): void {
+    const vol = getMasterVolume();
+    uiState.masterVolume = vol;
+    const effective = uiState.localMuted ? 0 : vol;
+    this.sound?.setMasterVolume(effective);
+    this.uiSfx?.setMasterVolume(effective);
+    const shadersOn = getShadersEnabled();
+    uiState.shadersEnabled = shadersOn;
+    this.layers?.setShadersEnabled(!this.fxForcedOff && shadersOn);
   }
 
   setShadersEnabled(enabled: boolean): void {
@@ -1407,6 +1449,27 @@ export class LeafEngine implements TutorialHost {
     const v = getShadersEnabled();
     uiState.shadersEnabled = v;
     this.layers?.setShadersEnabled(!this.fxForcedOff && v);
+  }
+
+  enterHudEditMode(): void {
+    if (this.draggedBag) {
+      this.draggedBag.endDrag();
+      this.draggedBag = null;
+    }
+    this.pointerDown = false;
+    this.pickupAccum = 0;
+    uiState.endShiftModalOpen = false;
+    uiState.panelOpen = false;
+    uiState.hudEditMode = true;
+    this.setPanelCursor();
+  }
+
+  exitHudEditMode(): void {
+    if (!uiState.hudEditMode) return;
+    uiState.hudEditMode = false;
+    if (!uiState.panelOpen) {
+      this.setGameCursor();
+    }
   }
 
   openPanel(tab?: UpgradeTabKey): void {

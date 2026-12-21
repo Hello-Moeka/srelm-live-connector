@@ -60,6 +60,7 @@ func (e *RevisionConflictError) Unwrap() error {
 type StateDoc struct {
 	Revision       int64           `json:"revision,omitempty"`
 	SaveRevision   int64           `json:"saveRevision,omitempty"`
+	ResetRevision  int64           `json:"resetRevision,omitempty"`
 	LastClientID   string          `json:"clientId,omitempty"`
 	LeaderClientID string          `json:"leaderClientId,omitempty"`
 	Save           json.RawMessage `json:"save,omitempty"`
@@ -69,7 +70,7 @@ type StateDoc struct {
 }
 
 func (d StateDoc) HasAny() bool {
-	return d.Revision > 0 || len(d.Save) > 0 || len(d.Settings) > 0 || len(d.CustomDrops) > 0
+	return d.Revision > 0 || d.ResetRevision > 0 || len(d.Save) > 0 || len(d.Settings) > 0 || len(d.CustomDrops) > 0
 }
 
 type RawPatchField struct {
@@ -295,6 +296,77 @@ func (s *Store) PatchState(patch StatePatch) (StateDoc, error) {
 		s.cachedValid = false
 	}
 	return current, nil
+}
+
+// ResetAll clears all game save data, settings, custom drop metadata/images,
+// pending event files, and backup snapshots while monotonically advancing revision
+// and resetRevision so connected and offline clients can never resurrect stale data.
+func (s *Store) ResetAll() (StateDoc, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	current, _, err := s.loadStateLocked()
+	if err != nil && !errors.Is(err, ErrCorruptState) {
+		return StateDoc{}, err
+	}
+	nextRev := current.Revision + 1
+
+	s.leaderClientID = ""
+	s.leaderLeaseUntil = time.Time{}
+
+	statePath := filepath.Join(s.dir, StateFileName)
+	if err := os.Remove(statePath + ".prev.bak"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return StateDoc{}, fmt.Errorf("storage: remove state backup: %w", err)
+	}
+	if err := s.clearPendingEventsLocked(); err != nil {
+		return StateDoc{}, err
+	}
+
+	if entries, rerr := os.ReadDir(s.dropsDir); rerr == nil {
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			if strings.HasSuffix(name, ".bin") || strings.HasSuffix(name, ".meta.json") {
+				if err := os.Remove(filepath.Join(s.dropsDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return StateDoc{}, fmt.Errorf("storage: remove drop file %s: %w", name, err)
+				}
+			}
+		}
+	} else if !errors.Is(rerr, os.ErrNotExist) {
+		return StateDoc{}, fmt.Errorf("storage: read drops dir for reset: %w", rerr)
+	}
+
+	doc := StateDoc{
+		Revision:       nextRev,
+		SaveRevision:   nextRev,
+		ResetRevision:  nextRev,
+		LastClientID:   "server-reset",
+		LeaderClientID: "",
+		Save:           nil,
+		Settings:       json.RawMessage("{}"),
+		CustomDrops:    json.RawMessage("[]"),
+		UpdatedAt:      s.now().UTC().Format(time.RFC3339),
+	}
+
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		return StateDoc{}, fmt.Errorf("storage: encode reset state: %w", err)
+	}
+	if err := writeFileAtomic(statePath, encoded, 0o600); err != nil {
+		return StateDoc{}, err
+	}
+	if info, statErr := os.Stat(statePath); statErr == nil {
+		s.cachedValid = true
+		s.cachedModTime = info.ModTime()
+		s.cachedSize = info.Size()
+		s.cachedDoc = doc
+		s.cachedHasState = doc.HasAny()
+	} else {
+		s.cachedValid = false
+	}
+	return doc, nil
 }
 
 func ValidateDropID(id string) error {

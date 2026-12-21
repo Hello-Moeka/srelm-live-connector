@@ -75,20 +75,86 @@
         </p>
       </section>
 
-      <!-- 2. Progress Bar Display Mode -->
+      <!-- 2. HUD Layout & Font Scale -->
       <section class="hb-card hb-section-card">
-        <h3 class="hb-section-title">采录进度栏显示</h3>
-        <p class="hb-section-desc">控制左侧游标尺进度栏显示进度条与剩余叶片数量的方式。</p>
-        <div class="hb-segmented">
-          <button
-            v-for="item in PROGRESS_MODE_ITEMS"
-            :key="item.mode"
-            type="button"
-            :class="['hb-seg-btn', { active: uiState.progressBarMode === item.mode }]"
-            @click="selectProgressMode(item.mode)"
-          >
-            {{ item.label }}
-          </button>
+        <h3 class="hb-section-title">HUD 布局与字体设置</h3>
+        <p class="hb-section-desc">控制采录进度栏显示方式、HUD 整体字体缩放以及各信息卡片的屏幕位置（实时同步至 OBS）。</p>
+        <div style="display: flex; flex-direction: column; gap: 16px;">
+          <div>
+            <div style="font-size: 13px; color: var(--hb-ink-soft); margin-bottom: 8px;">采录进度栏显示</div>
+            <div class="hb-segmented">
+              <button
+                v-for="item in PROGRESS_MODE_ITEMS"
+                :key="item.mode"
+                type="button"
+                :class="['hb-seg-btn', { active: uiState.progressBarMode === item.mode }]"
+                @click="selectProgressMode(item.mode)"
+              >
+                {{ item.label }}
+              </button>
+            </div>
+          </div>
+
+          <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+            <span style="font-size: 13px; color: var(--hb-ink-soft); min-width: 84px;">HUD 字体大小</span>
+            <input
+              :value="uiState.hudFontScale"
+              type="range"
+              :min="MIN_HUD_FONT_SCALE"
+              :max="MAX_HUD_FONT_SCALE"
+              step="5"
+              style="flex: 1; min-width: 160px; accent-color: var(--hb-gold);"
+              data-testid="hud-font-scale-slider"
+              @input="onHudFontScaleInput"
+            />
+            <span style="font-family: var(--hb-font-mono); font-size: 14px; color: var(--hb-gold-bright); min-width: 48px; text-align: right;">
+              {{ uiState.hudFontScale }}%
+            </span>
+            <div style="display: inline-flex; gap: 6px; flex-wrap: wrap;">
+              <button
+                v-for="preset in HUD_FONT_PRESETS"
+                :key="preset"
+                type="button"
+                :class="['hb-btn', { 'hb-btn-brass': uiState.hudFontScale === preset }]"
+                style="padding: 4px 9px; font-size: 12px;"
+                @click="selectHudFontScale(preset)"
+              >
+                {{ preset }}%
+              </button>
+            </div>
+          </div>
+
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+            <div style="font-size: 12px; color: var(--hb-ink-dim); line-height: 1.5;">
+              点击「拖拽调整 HUD 位置」即可自由摆放进度栏、金币栏与拾取速率卡片；平时也可直接按住卡片上的 <code>⋮⋮</code> 把手拖动。
+            </div>
+            <div style="display: inline-flex; gap: 8px; flex-wrap: wrap;">
+              <button
+                type="button"
+                class="hb-btn hb-btn-brass"
+                data-testid="enter-hud-edit-btn"
+                @click="enterHudEdit"
+              >
+                拖拽调整 HUD 位置
+              </button>
+              <button
+                type="button"
+                :class="['hb-btn', uiState.hudLocked ? 'hb-btn-brass' : '']"
+                data-testid="hud-lock-toggle"
+                @click="toggleHudLock"
+              >
+                {{ uiState.hudLocked ? '位置已锁定' : '锁定 HUD 位置' }}
+              </button>
+              <button
+                type="button"
+                class="hb-btn"
+                data-testid="reset-hud-pos-btn"
+                @click="resetHudPositions"
+              >
+                重置 HUD 位置
+              </button>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -250,9 +316,16 @@ import {
   CustomDropMode,
   getGiftFilterPreview,
   getGiftFilterRaw,
+  getHudLayout,
+  MAX_HUD_FONT_SCALE,
+  MIN_HUD_FONT_SCALE,
+  normalizeHudFontScale,
   ProgressBarMode,
+  resetHudLayout,
   setCustomDropMode,
   setGiftFilterRaw,
+  setHudFontScale,
+  setHudLocked,
   setProgressBarMode,
   WILDCARD_TOKEN,
 } from '../game/settings';
@@ -268,6 +341,8 @@ const PROGRESS_MODE_ITEMS: Array<{ mode: ProgressBarMode; label: string }> = [
   { mode: 'count', label: '仅数量' },
   { mode: 'both', label: '进度与数量' },
 ];
+
+const HUD_FONT_PRESETS = [85, 100, 125, 150];
 
 const CUSTOM_DROP_MODE_ITEMS: Array<{ mode: CustomDropMode; label: string; desc: string }> = [
   {
@@ -356,6 +431,40 @@ function selectProgressMode(mode: ProgressBarMode) {
   setProgressBarMode(mode);
   uiState.progressBarMode = mode;
   props.engine.playUiSfx('highlight');
+}
+
+function selectHudFontScale(preset: number) {
+  const next = normalizeHudFontScale(preset);
+  setHudFontScale(next);
+  uiState.hudFontScale = next;
+  props.engine.playUiSfx('highlight');
+}
+
+function onHudFontScaleInput(e: Event) {
+  const next = normalizeHudFontScale(Number((e.target as HTMLInputElement).value));
+  setHudFontScale(next);
+  uiState.hudFontScale = next;
+}
+
+function enterHudEdit() {
+  props.engine.enterHudEditMode();
+  props.engine.playUiSfx('highlight');
+}
+
+function toggleHudLock() {
+  const next = !uiState.hudLocked;
+  setHudLocked(next);
+  uiState.hudLocked = next;
+  if (next && uiState.hudEditMode) {
+    props.engine.exitHudEditMode();
+  }
+  props.engine.playUiSfx('highlight');
+}
+
+function resetHudPositions() {
+  resetHudLayout();
+  uiState.hudLayout = getHudLayout();
+  props.engine.playUiSfx('dialogue_blip');
 }
 
 function selectCustomDropMode(mode: CustomDropMode) {

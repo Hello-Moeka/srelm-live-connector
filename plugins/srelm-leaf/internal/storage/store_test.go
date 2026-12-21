@@ -5,12 +5,14 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // Minimal valid 1x1 PNG bytes
@@ -308,5 +310,93 @@ func TestStoreSaveRevisionAndClientIDTracking(t *testing.T) {
 	}
 	if _, _, err := s.LoadState(); !errors.Is(err, ErrCorruptState) {
 		t.Fatalf("expected ErrCorruptState when both primary and .prev.bak are corrupt, got %v", err)
+	}
+}
+
+func TestStoreResetAll(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	s.nowFn = func() time.Time { return now }
+
+	// Seed save, settings, customDrops, .prev.bak, pending-events, and drop image files.
+	var p1 StatePatch
+	if err := json.Unmarshal([]byte(`{"clientId":"ctrl-1","interactive":true,"save":{"version":3,"gold":"123"},"settings":{"masterVolume":40},"customDrops":[{"id":"drop1","label":"d","triggersRaw":"*"}]}`), &p1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PatchState(p1); err != nil {
+		t.Fatal(err)
+	}
+	var p2 StatePatch
+	if err := json.Unmarshal([]byte(`{"baseRevision":1,"clientId":"ctrl-1","interactive":true,"save":{"version":3,"gold":"456"}}`), &p2); err != nil {
+		t.Fatal(err)
+	}
+	doc2, err := s.PatchState(p2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.ActiveLeader() != "ctrl-1" {
+		t.Fatalf("expected active leader ctrl-1, got %q", s.ActiveLeader())
+	}
+	if err := s.SavePendingEvents([]PendingEventRecord{{ID: "pend-1", TS: now, Payload: json.RawMessage(`{"id":"pend-1","price":5}`)}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SavePendingEvents([]PendingEventRecord{{ID: "pend-2", TS: now, Payload: json.RawMessage(`{"id":"pend-2","price":6}`)}}, now); err != nil {
+		t.Fatal(err)
+	}
+	png1x1 := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+		0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+		0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+		0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+	}
+	if _, err := s.PutDrop("drop1", "image/png", png1x1); err != nil {
+		t.Fatal(err)
+	}
+
+	resetDoc, err := s.ResetAll()
+	if err != nil {
+		t.Fatalf("ResetAll failed: %v", err)
+	}
+	wantRev := doc2.Revision + 1
+	if resetDoc.Revision != wantRev || resetDoc.SaveRevision != wantRev || resetDoc.ResetRevision != wantRev {
+		t.Fatalf("unexpected reset revisions: got %+v want %d", resetDoc, wantRev)
+	}
+	if resetDoc.LastClientID != "server-reset" || len(resetDoc.Save) != 0 || string(resetDoc.Settings) != "{}" || string(resetDoc.CustomDrops) != "[]" {
+		t.Fatalf("unexpected reset doc contents: %+v", resetDoc)
+	}
+	if s.ActiveLeader() != "" {
+		t.Fatalf("expected active leader cleared after ResetAll, got %q", s.ActiveLeader())
+	}
+	for _, removed := range []string{
+		filepath.Join(dir, StateFileName+".prev.bak"),
+		filepath.Join(dir, PendingEventsFileName),
+		filepath.Join(dir, PendingEventsFileName+".prev.bak"),
+	} {
+		if _, err := os.Stat(removed); !os.IsNotExist(err) {
+			t.Fatalf("expected %s removed after ResetAll, stat err=%v", removed, err)
+		}
+	}
+	drops, err := s.ListDrops()
+	if err != nil || len(drops) != 0 {
+		t.Fatalf("expected 0 drops after ResetAll, got %+v err=%v", drops, err)
+	}
+
+	// Subsequent PatchState must preserve ResetRevision.
+	var pAfter StatePatch
+	if err := json.Unmarshal([]byte(fmt.Sprintf(`{"baseRevision":%d,"clientId":"ctrl-2","save":{"version":3,"gold":"7"}}`, wantRev)), &pAfter); err != nil {
+		t.Fatal(err)
+	}
+	afterDoc, err := s.PatchState(pAfter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterDoc.ResetRevision != wantRev || afterDoc.Revision != wantRev+1 {
+		t.Fatalf("expected ResetRevision=%d preserved after PatchState, got %+v", wantRev, afterDoc)
 	}
 }

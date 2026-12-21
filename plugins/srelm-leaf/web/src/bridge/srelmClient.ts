@@ -1,9 +1,16 @@
 import { resolveDropPoolForEvent } from '../game/customDrops';
-import { scheduleSaveToStorage, setSeenEventIdsHooks } from '../game/save';
+import { cancelScheduledSave, scheduleSaveToStorage, setSeenEventIdsHooks } from '../game/save';
 import { leafQueue } from '../game/state';
 import { uiState } from '../game/uiBridge';
 import { applyRemoteSyncState } from './hydrate';
-import { fetchBackendState, getClientId, getServerRevision, getWriteToken } from './persistence';
+import {
+  cancelPendingStateSync,
+  fetchBackendState,
+  getAppliedResetRevision,
+  getClientId,
+  getServerRevision,
+  getWriteToken,
+} from './persistence';
 
 export interface SrelmLeafEvent {
   id: string;
@@ -36,9 +43,13 @@ export function hydrateSeenEventIds(ids?: unknown): void {
   }
 }
 
-export function resetSeenEventIdsForTest(): void {
+export function resetSeenEventIds(): void {
   seenIds.length = 0;
   seenSet.clear();
+}
+
+export function resetSeenEventIdsForTest(): void {
+  resetSeenEventIds();
 }
 
 function rememberEventId(id: string): boolean {
@@ -116,7 +127,25 @@ export function connectSrelmEvents(endpoint = '/api/events'): () => void {
   });
   source.addEventListener('state_sync', (evt: MessageEvent<string>) => {
     try {
-      const info = JSON.parse(evt.data) as { clientId?: string; revision?: number };
+      const info = JSON.parse(evt.data) as {
+        clientId?: string;
+        revision?: number;
+        reset?: boolean;
+        resetRevision?: number;
+      };
+      const isReset =
+        info.reset === true ||
+        (typeof info.resetRevision === 'number' && info.resetRevision > getAppliedResetRevision());
+      if (isReset) {
+        cancelScheduledSave();
+        cancelPendingStateSync();
+        void fetchBackendState(1500).then((remote) => {
+          if (remote && !remote.transientError) {
+            applyRemoteSyncState(remote);
+          }
+        });
+        return;
+      }
       if (
         info.clientId !== getClientId() &&
         typeof info.revision === 'number' &&
@@ -142,4 +171,4 @@ export function connectSrelmEvents(endpoint = '/api/events'): () => void {
   };
 }
 
-setSeenEventIdsHooks(getRecentSeenEventIds, hydrateSeenEventIds);
+setSeenEventIdsHooks(getRecentSeenEventIds, hydrateSeenEventIds, resetSeenEventIds);

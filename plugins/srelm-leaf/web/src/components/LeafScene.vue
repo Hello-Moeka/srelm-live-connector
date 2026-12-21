@@ -1,9 +1,52 @@
 <template>
-  <div ref="containerRef" class="leaf-scene">
+  <div
+    ref="containerRef"
+    :class="[
+      'leaf-scene',
+      uiState.controlMode ? 'leaf-control-mode' : '',
+      uiState.controlMode ? (uiState.controlBgStyle === 'checker' ? 'leaf-bg-checker' : 'leaf-bg-dark') : '',
+    ]"
+  >
     <GameHud :engine="engine" />
     <UpgradePanel :engine="engine" />
     <DebugPanel v-if="isDebug" />
     <TutorialOverlay />
+
+    <div
+      v-if="uiState.controlMode"
+      class="control-mode-bar"
+      data-testid="control-mode-bar"
+      @pointerdown.stop
+    >
+      <template v-if="!controlBarCollapsed">
+        <span class="control-mode-tag">浏览器操控 · 同步 OBS</span>
+        <button
+          type="button"
+          :class="['control-mode-btn', { active: uiState.hudEditMode }]"
+          @click="toggleHudEdit"
+        >
+          {{ uiState.hudEditMode ? '完成 HUD 调整' : '调整 HUD' }}
+        </button>
+        <button type="button" class="control-mode-btn" @click="toggleControlBg">
+          {{ uiState.controlBgStyle === 'checker' ? '切换深色底' : '切换透明格' }}
+        </button>
+        <button
+          type="button"
+          :class="['control-mode-btn', { active: uiState.localMuted }]"
+          @click="toggleLocalMute"
+        >
+          {{ uiState.localMuted ? '恢复声音' : '本页静音' }}
+        </button>
+      </template>
+      <button
+        type="button"
+        class="control-mode-btn control-mode-collapse"
+        :title="controlBarCollapsed ? '展开操控栏' : '收起操控栏'"
+        @click="controlBarCollapsed = !controlBarCollapsed"
+      >
+        {{ controlBarCollapsed ? '操控栏' : '收起' }}
+      </button>
+    </div>
   </div>
 </template>
 
@@ -13,6 +56,7 @@ import { connectSrelmEvents } from '../bridge/srelmClient';
 import { LeafEngine } from '../game/engine';
 import { isTutorialDone } from '../game/save';
 import { TutorialController } from '../game/tutorial';
+import { uiState } from '../game/uiBridge';
 import DebugPanel from './DebugPanel.vue';
 import GameHud from './GameHud.vue';
 import TutorialOverlay from './TutorialOverlay.vue';
@@ -73,9 +117,26 @@ import ArrowRightFilled from '../assets/ui/arrow_right_filled.png';
 import ArrowRightOutline from '../assets/ui/arrow_right_outline.png';
 
 const containerRef = ref<HTMLElement | null>(null);
+const controlBarCollapsed = ref(false);
 const params = new URLSearchParams(window.location.search);
 const isDebug = params.has('debug');
 const tutorialOff = params.get('tutorial') === 'off';
+
+function toggleHudEdit() {
+  if (uiState.hudEditMode) {
+    engine.exitHudEditMode();
+  } else {
+    engine.enterHudEditMode();
+  }
+}
+
+function toggleControlBg() {
+  uiState.controlBgStyle = uiState.controlBgStyle === 'checker' ? 'dark' : 'checker';
+}
+
+function toggleLocalMute() {
+  engine.setLocalMuted(!uiState.localMuted);
+}
 
 const leafImages = [
   BirchA,

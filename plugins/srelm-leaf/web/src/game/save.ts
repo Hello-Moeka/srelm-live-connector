@@ -6,13 +6,22 @@ import { leafQueue, MAX_ON_SCREEN, PendingSegment } from './state';
 const MAX_SEEN_EVENT_IDS_IN_SAVE = 256;
 let seenEventIdsProvider: (() => string[]) | null = null;
 let seenEventIdsHydrator: ((ids: string[]) => void) | null = null;
+let seenEventIdsResetter: (() => void) | null = null;
 
 export function setSeenEventIdsHooks(
   provider: (() => string[]) | null,
-  hydrator: ((ids: string[]) => void) | null
+  hydrator: ((ids: string[]) => void) | null,
+  resetter?: (() => void) | null
 ): void {
   seenEventIdsProvider = provider;
   seenEventIdsHydrator = hydrator;
+  if (resetter !== undefined) {
+    seenEventIdsResetter = resetter;
+  }
+}
+
+export function resetSeenEventIds(): void {
+  seenEventIdsResetter?.();
 }
 
 export const SAVE_STORAGE_KEY = 'srelm-leaf2-save-v1';
@@ -44,6 +53,7 @@ let dirtyEpoch = 0;
 let lastSavedFingerprint = '';
 let autoSaveTimer: ReturnType<typeof setInterval> | null = null;
 let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let saveMaxWaitTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressSaveOnUnload = false;
 
 export interface SaveDataV3 {
@@ -417,6 +427,10 @@ export function saveToStorage(): void {
     clearTimeout(saveDebounceTimer);
     saveDebounceTimer = null;
   }
+  if (saveMaxWaitTimer !== null) {
+    clearTimeout(saveMaxWaitTimer);
+    saveMaxWaitTimer = null;
+  }
   if (isReadonlyMode()) return;
   const payload = buildSavePayload();
   try {
@@ -431,7 +445,19 @@ export function saveToStorage(): void {
   scheduleStateSync({ save: payload });
 }
 
-export function scheduleSaveToStorage(delayMs = 250): void {
+export function cancelScheduledSave(): void {
+  if (saveDebounceTimer !== null) {
+    clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = null;
+  }
+  if (saveMaxWaitTimer !== null) {
+    clearTimeout(saveMaxWaitTimer);
+    saveMaxWaitTimer = null;
+  }
+  saveDirty = false;
+}
+
+export function scheduleSaveToStorage(delayMs = 250, maxWaitMs = 0): void {
   saveDirty = true;
   if (isReadonlyMode() || isHydrating() || suppressSaveOnUnload) return;
   if (saveDebounceTimer !== null) {
@@ -439,15 +465,36 @@ export function scheduleSaveToStorage(delayMs = 250): void {
   }
   saveDebounceTimer = setTimeout(() => {
     saveDebounceTimer = null;
+    if (saveMaxWaitTimer !== null) {
+      clearTimeout(saveMaxWaitTimer);
+      saveMaxWaitTimer = null;
+    }
     if (isHydrating() || suppressSaveOnUnload || isReadonlyMode()) return;
     saveToStorage();
   }, Math.max(0, delayMs));
+  if (maxWaitMs > 0 && saveMaxWaitTimer === null) {
+    saveMaxWaitTimer = setTimeout(() => {
+      saveMaxWaitTimer = null;
+      if (saveDebounceTimer !== null) {
+        clearTimeout(saveDebounceTimer);
+        saveDebounceTimer = null;
+      }
+      if (isHydrating() || suppressSaveOnUnload || isReadonlyMode()) return;
+      saveToStorage();
+    }, Math.max(0, maxWaitMs));
+  }
 }
 
 export function flushScheduledSave(): void {
-  if (saveDebounceTimer !== null) {
-    clearTimeout(saveDebounceTimer);
-    saveDebounceTimer = null;
+  if (saveDebounceTimer !== null || saveMaxWaitTimer !== null) {
+    if (saveDebounceTimer !== null) {
+      clearTimeout(saveDebounceTimer);
+      saveDebounceTimer = null;
+    }
+    if (saveMaxWaitTimer !== null) {
+      clearTimeout(saveMaxWaitTimer);
+      saveMaxWaitTimer = null;
+    }
     if (!suppressSaveOnUnload && !isReadonlyMode()) {
       saveToStorage();
     }
@@ -458,6 +505,10 @@ export async function clearSaveStorage(): Promise<void> {
   if (saveDebounceTimer !== null) {
     clearTimeout(saveDebounceTimer);
     saveDebounceTimer = null;
+  }
+  if (saveMaxWaitTimer !== null) {
+    clearTimeout(saveMaxWaitTimer);
+    saveMaxWaitTimer = null;
   }
   try {
     if (typeof localStorage !== 'undefined') {
@@ -490,6 +541,10 @@ export function stopAutoSave(): void {
   if (saveDebounceTimer !== null) {
     clearTimeout(saveDebounceTimer);
     saveDebounceTimer = null;
+  }
+  if (saveMaxWaitTimer !== null) {
+    clearTimeout(saveMaxWaitTimer);
+    saveMaxWaitTimer = null;
   }
   if (autoSaveTimer !== null) {
     clearInterval(autoSaveTimer);

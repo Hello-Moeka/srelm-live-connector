@@ -570,3 +570,139 @@ func TestServerOptimisticLockSecurityAndSSECap(t *testing.T) {
 		t.Fatalf("33rd SSE status=%d, want 503", extraResp.StatusCode)
 	}
 }
+
+func TestServerResetAllDataBroadcastsAndClearsState(t *testing.T) {
+	store, err := storage.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Options{
+		Port:    0,
+		Version: "1.0.12",
+		Mode:    "test",
+		Store:   store,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, err := srv.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.Close(ctx)
+	}()
+	baseURL := "http://" + addr
+	tok := srv.WriteToken()
+
+	// Seed state, drop image, and an event in history/pending.
+	putReq, _ := http.NewRequest(http.MethodPut, baseURL+"/api/state", strings.NewReader(`{"clientId":"c1","save":{"version":3,"gold":"99"},"settings":{"hudFontScale":130},"customDrops":[{"id":"d1","label":"x","triggersRaw":"*"}]}`))
+	putReq.Header.Set("X-Srelm-Token", tok)
+	putResp, err := http.DefaultClient.Do(putReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = putResp.Body.Close()
+	if putResp.StatusCode != http.StatusOK {
+		t.Fatalf("seed PUT status=%d", putResp.StatusCode)
+	}
+	png1x1 := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+		0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+		0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+		0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+	}
+	dropReq, _ := http.NewRequest(http.MethodPut, baseURL+"/api/drops/d1", bytes.NewReader(png1x1))
+	dropReq.Header.Set("Content-Type", "image/png")
+	dropReq.Header.Set("X-Srelm-Token", tok)
+	dropResp, err := http.DefaultClient.Do(dropReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = dropResp.Body.Close()
+	if dropResp.StatusCode != http.StatusOK {
+		t.Fatalf("seed drop PUT status=%d", dropResp.StatusCode)
+	}
+
+	// Open SSE listener before reset.
+	sseCtx, sseCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer sseCancel()
+	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, baseURL+"/api/events?token="+tok, nil)
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sseResp.Body.Close()
+
+	srv.BroadcastLeafEvent(bridge.LeafEvent{ID: "pre-reset-1", Kind: "gift", Price: 10, GiftName: "小心心"})
+
+	doc, err := srv.ResetAllData()
+	if err != nil {
+		t.Fatalf("ResetAllData failed: %v", err)
+	}
+	if doc.ResetRevision <= 0 {
+		t.Fatalf("expected resetRevision > 0, got %+v", doc)
+	}
+
+	// Existing SSE client must receive state_sync with reset:true and resetRevision.
+	sc := bufio.NewScanner(sseResp.Body)
+	var sawResetSync bool
+	for sc.Scan() {
+		line := sc.Text()
+		if strings.HasPrefix(line, "data: ") && strings.Contains(line, `"reset":true`) && strings.Contains(line, `"resetRevision":`) {
+			sawResetSync = true
+			break
+		}
+	}
+	if !sawResetSync {
+		t.Fatal("expected connected SSE client to receive state_sync reset:true frame")
+	}
+	sseCancel()
+
+	// GET /api/state must explicitly include save:null, settings:{}, customDrops:[], resetRevision>0.
+	getResp, err := http.Get(baseURL + "/api/state?token=" + tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stateDoc map[string]any
+	if err := json.NewDecoder(getResp.Body).Decode(&stateDoc); err != nil {
+		t.Fatal(err)
+	}
+	_ = getResp.Body.Close()
+	if val, exists := stateDoc["save"]; !exists || val != nil {
+		t.Fatalf("expected explicit save:null in GET /api/state, got exists=%v val=%v doc=%+v", exists, val, stateDoc)
+	}
+	if stateDoc["resetRevision"] != float64(doc.ResetRevision) {
+		t.Fatalf("expected resetRevision=%d, got %+v", doc.ResetRevision, stateDoc["resetRevision"])
+	}
+
+	// GET /api/drops must return empty list.
+	dropsResp, err := http.Get(baseURL + "/api/drops?token=" + tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dropsDoc struct {
+		Drops []storage.DropMeta `json:"drops"`
+	}
+	if err := json.NewDecoder(dropsResp.Body).Decode(&dropsDoc); err != nil {
+		t.Fatal(err)
+	}
+	_ = dropsResp.Body.Close()
+	if len(dropsDoc.Drops) != 0 {
+		t.Fatalf("expected 0 drops after ResetAllData, got %+v", dropsDoc.Drops)
+	}
+
+	// Fresh SSE client must not receive pre-reset events.
+	ch, replay, ok := srv.subscribeClient(0, false)
+	if !ok {
+		t.Fatal("subscribeClient failed")
+	}
+	srv.removeClient(ch)
+	if len(replay) != 0 {
+		t.Fatalf("expected 0 replayed events after ResetAllData, got %d", len(replay))
+	}
+}

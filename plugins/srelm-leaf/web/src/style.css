@@ -254,3 +254,80 @@ body {
   position: relative;
   overflow: hidden;
 }
+
+.leaf-control-mode.leaf-bg-dark {
+  background-color: #101712;
+  background-image:
+    radial-gradient(circle at 18% 20%, rgba(226, 183, 91, 0.08), transparent 48%),
+    radial-gradient(circle at 82% 84%, rgba(111, 184, 166, 0.08), transparent 52%),
+    linear-gradient(to right, rgba(178, 200, 158, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(178, 200, 158, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 28px 28px, 28px 28px;
+}
+
+.leaf-control-mode.leaf-bg-checker {
+  background-color: #1c221d;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.07) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.07) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.07) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.07) 75%);
+  background-size: 28px 28px;
+  background-position: 0 0, 0 14px, 14px -14px, -14px 0;
+}
+
+.control-mode-bar {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(16, 22, 17, 0.88);
+  border: 1px solid rgba(196, 158, 92, 0.48);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(8px);
+  max-width: calc(100vw - 24px);
+}
+
+.control-mode-tag {
+  font-size: 12px;
+  color: #f4d078;
+  white-space: nowrap;
+  padding: 0 4px;
+}
+
+.control-mode-btn {
+  color: #eae2ce;
+  background: rgba(34, 44, 35, 0.88);
+  border: 1px solid rgba(196, 158, 92, 0.38);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.control-mode-btn:hover {
+  background: rgba(48, 62, 49, 0.94);
+  border-color: rgba(244, 208, 120, 0.72);
+}
+
+.control-mode-btn.active {
+  color: #1b1710;
+  font-weight: 600;
+  background: linear-gradient(135deg, #ecc56d 0%, #c8963e 100%);
+  border-color: rgba(244, 208, 120, 0.92);
+}
+
+.control-mode-collapse {
+  color: #c8bfa8;
+}

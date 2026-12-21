@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"srelm-leaf-v2/internal/bridge"
+	"srelm-leaf-v2/internal/browser"
 	"srelm-leaf-v2/internal/clipboard"
 	"srelm-leaf-v2/internal/dedup"
 	"srelm-leaf-v2/internal/ipc"
@@ -26,8 +27,10 @@ import (
 
 const (
 	pluginName    = "捡叶子模拟器"
-	pluginVersion = "1.0.11"
+	pluginVersion = "1.0.12"
 )
+
+var openBrowserFn = browser.OpenURL
 
 type pluginStatus struct {
 	mu            sync.Mutex
@@ -55,6 +58,16 @@ func buildBrowserURL(port int, token string, debug bool) string {
 	return base + "?" + q.Encode()
 }
 
+func buildControlURL(port int, token string) string {
+	base := fmt.Sprintf("http://127.0.0.1:%d/", port)
+	q := url.Values{}
+	q.Set("mode", "control")
+	if token != "" {
+		q.Set("token", token)
+	}
+	return base + "?" + q.Encode()
+}
+
 func (ps *pluginStatus) snapshot() map[string]any {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
@@ -66,7 +79,16 @@ func (ps *pluginStatus) snapshot() map[string]any {
 		"discarded":        ps.discarded,
 		"browserPort":      ps.browserPort,
 		"browserSourceUrl": buildBrowserURL(ps.browserPort, ps.browserToken, false),
+		"controlUrl":       buildControlURL(ps.browserPort, ps.browserToken),
 	}
+}
+
+func (ps *pluginStatus) resetCounters() {
+	ps.mu.Lock()
+	ps.events = 0
+	ps.discarded = 0
+	ps.lastEvent = ""
+	ps.mu.Unlock()
 }
 
 func (ps *pluginStatus) setBrowserPort(port int) {
@@ -234,6 +256,7 @@ func runStandalone(port int, webDir, dataDir string) error {
 	tok := srv.AccessToken()
 	fmt.Printf("我爱捡叶子 v%s 独立模式已启动:\n", pluginVersion)
 	fmt.Printf("  游戏地址: %s\n", buildBrowserURL(actualPort, tok, false))
+	fmt.Printf("  操控地址: %s\n", buildControlURL(actualPort, tok))
 	fmt.Printf("  调试地址: %s\n", buildBrowserURL(actualPort, tok, true))
 
 	sigCh := make(chan os.Signal, 1)
@@ -384,7 +407,7 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 					eventStatusThrottler.Trigger()
 				}
 			case "command":
-				handlePluginCommand(msg.ID, msg.Payload, activePort, browserToken, dataDir, status, writer)
+				handlePluginCommand(msg.ID, msg.Payload, activePort, browserToken, dataDir, srv, dedupWin, status, writer)
 			}
 		}
 		cmdQ := commandCh
@@ -496,6 +519,8 @@ func handlePluginCommand(
 	activePort int,
 	browserToken string,
 	dataDir string,
+	srv *server.Server,
+	dedupWin *dedup.EventWindow,
 	status *pluginStatus,
 	writer *ipc.Writer,
 ) {
@@ -525,6 +550,13 @@ func handlePluginCommand(
 			"restartRequired":  restartRequired,
 			"browserSourceUrl": buildBrowserURL(activePort, browserToken, false),
 		})
+	case "open-browser":
+		targetURL := buildControlURL(activePort, browserToken)
+		if err := openBrowserFn(targetURL); err != nil {
+			_ = writer.Action(reqID, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		_ = writer.Action(reqID, map[string]any{"ok": true, "url": targetURL})
 	case "copy-obs-url":
 		targetURL := buildBrowserURL(activePort, browserToken, false)
 		if err := clipboard.WriteText(targetURL); err != nil {
@@ -539,6 +571,20 @@ func handlePluginCommand(
 			return
 		}
 		_ = writer.Action(reqID, map[string]any{"ok": true, "url": targetURL})
+	case "reset-all-data":
+		if _, err := srv.ResetAllData(); err != nil {
+			_ = writer.Log("log-reset-all", "error", "重置所有数据失败："+err.Error())
+			_ = writer.Action(reqID, map[string]any{"ok": false, "error": "重置数据失败：" + err.Error()})
+			return
+		}
+		if dedupWin != nil {
+			dedupWin.Reset()
+		}
+		status.resetCounters()
+		_ = writer.Log("log-reset-all", "info", "已重置所有游戏数据、设置与自定义掉落资源（已保留端口与访问链接）")
+		snap := status.snapshot()
+		snap["ok"] = true
+		_ = writer.Action(reqID, snap)
 	default:
 		res := status.snapshot()
 		res["ignored"] = true

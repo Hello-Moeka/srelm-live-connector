@@ -100,6 +100,14 @@ func (w *EventWindow) Len() int {
 	return len(w.seen)
 }
 
+func (w *EventWindow) Reset() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.seen = make(map[string]time.Time)
+	w.order = nil
+	w.head = 0
+}
+
 // GuardAmount calculates Bilibili guard RMB price * quantity.
 // 3 = 舰长 (198), 2 = 提督 (1998), 1 = 总督 (19998).
 func GuardAmount(level, quantity int64) (int64, bool) {
