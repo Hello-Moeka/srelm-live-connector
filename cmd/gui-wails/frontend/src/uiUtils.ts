@@ -45,6 +45,26 @@ export function openExternalUrl(raw: string): boolean {
   return false
 }
 
+export async function copyTextToClipboard(
+  text: string,
+  wailsCopy?: (value: string) => Promise<boolean>,
+): Promise<boolean> {
+  const hasWailsClipboard =
+    typeof window !== 'undefined' &&
+    Boolean(
+      (window as unknown as { runtime?: { ClipboardSetText?: unknown } }).runtime
+        ?.ClipboardSetText,
+    )
+  if (hasWailsClipboard && wailsCopy) {
+    return Boolean(await wailsCopy(text))
+  }
+  if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+    await navigator.clipboard.writeText(text)
+    return true
+  }
+  return false
+}
+
 export type LogEntry = {
   id: number
   line: string

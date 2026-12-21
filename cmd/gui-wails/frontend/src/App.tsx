@@ -105,6 +105,10 @@ import {
   LicenseRequiredBadge,
 } from './components/OnlinePluginList'
 import {
+  FEEDBACK_QQ_GROUP,
+  SidebarFeedbackCard,
+} from './components/SidebarFeedbackCard'
+import {
   PluginBatchUpdatePanel,
   collectUpdatablePlugins,
   findHighPrivilegeRunningTargets,
@@ -123,6 +127,7 @@ import {
   type TourStep,
 } from './OnboardingTour'
 import {
+  copyTextToClipboard,
   formatError,
   isElevationCancelledError,
   type LogEntry,
@@ -292,6 +297,8 @@ export default function App() {
   const [batchSelectedNames, setBatchSelectedNames] = useState<string[]>([])
   const [batchUpdateRun, setBatchUpdateRun] = useState<BatchUpdateRunState | null>(null)
   const [batchPanelOpen, setBatchPanelOpen] = useState(true)
+  const [feedbackCopied, setFeedbackCopied] = useState(false)
+  const feedbackCopiedTimerRef = useRef<number | null>(null)
   const baseTourCheckedRef = useRef(false)
   const startupPromptShownRef = useRef(false)
   const oneClickRunningRef = useRef(false)
@@ -492,6 +499,14 @@ export default function App() {
     const timer = window.setTimeout(() => setNotice(null), 4200)
     return () => window.clearTimeout(timer)
   }, [notice])
+
+  useEffect(() => {
+    return () => {
+      if (feedbackCopiedTimerRef.current !== null) {
+        window.clearTimeout(feedbackCopiedTimerRef.current)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     if (!snapshot || baseTourCheckedRef.current) return
@@ -714,6 +729,26 @@ export default function App() {
 
   const showNotice = (text: string, tone: Notice['tone'] = 'success') => {
     setNotice({ text, tone })
+  }
+
+  const handleCopyFeedbackGroup = () => {
+    copyTextToClipboard(FEEDBACK_QQ_GROUP, ClipboardSetText)
+      .then((copied) => {
+        if (copied) {
+          setFeedbackCopied(true)
+          if (feedbackCopiedTimerRef.current !== null) {
+            window.clearTimeout(feedbackCopiedTimerRef.current)
+          }
+          feedbackCopiedTimerRef.current = window.setTimeout(() => {
+            setFeedbackCopied(false)
+            feedbackCopiedTimerRef.current = null
+          }, 2000)
+          showNotice(`已复制问题反馈QQ群号：${FEEDBACK_QQ_GROUP}`, 'success')
+          return
+        }
+        showNotice('复制问题反馈QQ群号失败', 'error')
+      })
+      .catch((error) => showNotice(formatError(error), 'error'))
   }
 
   const pluginLabel = (name: string) =>
@@ -1560,6 +1595,8 @@ export default function App() {
             )
           })}
         </nav>
+
+        <SidebarFeedbackCard copied={feedbackCopied} onCopy={handleCopyFeedbackGroup} />
 
         <div className="sidebar-foot">
           <div className="runtime-line">

@@ -17,12 +17,28 @@
 
 ---
 
+## Git Commit 提交信息规范（强制执行）
+
+本工作区所有 `git commit` 提交信息必须使用**全中文**，**禁止**使用英文 `feat(...)` / `fix(...)` / `chore:` 等前缀，统一采用以下格式（使用中文全角冒号 `：`）：
+
+- **插件变更**：`插件名：更新内容`
+- **底座/公共变更**：`主程序：更新内容`
+
+示例：
+- `我爱捡叶子：新增界面自由拖拽定位与字体大小调节`
+- `我爱捡叶子：修复指针被界面遮挡的问题`
+- `把你电脑锁起来：优化事件规则导入导出校验`
+- `数字炸弹：修复联机房间重连状态同步`
+- `主程序：优化插件配置自动保存与更新校验`
+
+---
+
 ## 当前版本基线与契约总览
 
 | 组件 | 标识 / 目录 | 当前版本 | 核心协议与运行环境 |
 | --- | --- | --- | --- |
-| 桌面底座 | `SrelmB站玩法连接器`（`cmd/gui-wails/`） | `1.4.3` | Windows 10/11 x64，Go `1.26.5`，Wails `v2.10.1` + WebView2 |
-| CLI 底座 | `cmd/base/` | `1.4.3` | 本地协议演练（`-sim`）与离线导入（`import`） |
+| 桌面底座 | `SrelmB站玩法连接器`（`cmd/gui-wails/`） | `1.4.4` | Windows 10/11 x64，Go `1.26.5`，Wails `v2.10.1` + WebView2 |
+| CLI 底座 | `cmd/base/` | `1.4.4` | 本地协议演练（`-sim`）与离线导入（`import`） |
 | 传输与契约 | `contracts/` | `protocol=1` / `pluginApiVersion=1` / `eventSchemaVersion=1` | `eventRules.schemaVersion=1`，`onboarding.version=1` |
 | 官方插件 1 | `把你电脑锁起来`（`plugins/srelm-chain/`） | `1.1.17` | 独立 `go.mod`，键鼠钩子 + 原生覆盖层 + OBS 浏览器源 |
 | 官方插件 2 | `我爱捡叶子`（`plugins/srelm-leaf/`） | `1.0.13` | Go 后端 + Vue/PixiJS 前端 + 可拖拽缩放 HUD + 浏览器操控页 + 全量重置同步 + SSE 补发 + 合批渲染 + 端口顺延持久化 |
@@ -90,6 +106,6 @@ go test -race -count=1 ./internal/... ./cmd/base ./cmd/gui-wails
 # 3. 使用 CLI 底座进行插件模拟事件联调（会创建并注入 SRELM_PLUGIN_DATA_DIR）
 go run .\cmd\base -dir <临时测试根目录> -sim
 
-# 4. 全量构建并打包发布产物与安装程序（当前底座版本 1.4.3）
-powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1 -Version 1.4.3 -Package
+# 4. 全量构建并打包发布产物与安装程序（当前底座版本 1.4.4）
+powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1 -Version 1.4.4 -Package
 ```

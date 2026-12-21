@@ -213,11 +213,85 @@ tr:focus-visible {
   color: #7ed7c9;
 }
 
+.sidebar-feedback {
+  margin-top: auto;
+  padding: 16px 4px 12px;
+}
+
+.sidebar-feedback-card {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.045);
+  color: #d6e1ea;
+  text-align: left;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 100ms ease;
+}
+
+.sidebar-feedback-card:hover {
+  border-color: rgba(126, 215, 201, 0.42);
+  background: rgba(126, 215, 201, 0.1);
+  color: #ffffff;
+}
+
+.sidebar-feedback-card:active {
+  transform: scale(0.985);
+}
+
+.sidebar-feedback-card.copied {
+  border-color: rgba(126, 215, 201, 0.6);
+  background: rgba(49, 182, 151, 0.16);
+  color: #e8fbf6;
+}
+
+.sidebar-feedback-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sidebar-feedback-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #aebdc9;
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.sidebar-feedback-title svg {
+  flex: 0 0 auto;
+  color: #7ed7c9;
+}
+
+.sidebar-feedback-action {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+  color: #8be0d1;
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+.sidebar-feedback-number {
+  color: #f4f7fa;
+  font-family: "Cascadia Mono", "Microsoft YaHei UI", monospace;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
 .sidebar-foot {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  margin-top: auto;
+  margin-top: 0;
   padding: 14px 8px 0;
   border-top: 1px solid rgba(255, 255, 255, 0.09);
 }

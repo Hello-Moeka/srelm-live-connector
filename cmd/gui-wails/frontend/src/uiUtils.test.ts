@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  copyTextToClipboard,
   isElevationCancelledError,
   needsPluginElevationNotice,
   shouldShowElevationAction,
@@ -56,5 +57,37 @@ describe('isElevationCancelledError', () => {
     expect(isElevationCancelledError(new Error('已取消管理员权限授权'))).toBe(true)
     expect(isElevationCancelledError('elevation cancelled')).toBe(true)
     expect(isElevationCancelledError('access denied')).toBe(false)
+  })
+})
+
+describe('copyTextToClipboard', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('prefers Wails runtime ClipboardSetText when available', async () => {
+    vi.stubGlobal('window', { runtime: { ClipboardSetText: vi.fn() } })
+    const wailsCopy = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+
+    await expect(copyTextToClipboard('1138772780', wailsCopy)).resolves.toBe(true)
+    await expect(copyTextToClipboard('1138772780', wailsCopy)).resolves.toBe(false)
+    expect(wailsCopy).toHaveBeenCalledTimes(2)
+    expect(wailsCopy).toHaveBeenCalledWith('1138772780')
+  })
+
+  it('falls back to navigator.clipboard.writeText when Wails runtime is absent', async () => {
+    vi.stubGlobal('window', {})
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+
+    await expect(copyTextToClipboard('1138772780')).resolves.toBe(true)
+    expect(writeText).toHaveBeenCalledWith('1138772780')
+  })
+
+  it('returns false when neither clipboard channel is available', async () => {
+    vi.stubGlobal('window', {})
+    vi.stubGlobal('navigator', {})
+
+    await expect(copyTextToClipboard('1138772780')).resolves.toBe(false)
   })
 })
