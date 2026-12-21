@@ -98,14 +98,14 @@ export function matchesPresetWhitelist(
   guardLevel?: number,
   blindGiftName?: string
 ): boolean {
+  if (kind !== 'gift' && kind !== 'superchat' && kind !== 'guard') {
+    return false;
+  }
   const whitelist = parseGiftWhitelist();
   if (whitelist === null) return true;
-  if (kind === 'gift' || kind === 'superchat' || kind === 'guard') {
-    return eventMatchTokens(kind, giftName, guardLevel, blindGiftName).some((tok) =>
-      whitelist.has(tok)
-    );
-  }
-  return true;
+  return eventMatchTokens(kind, giftName, guardLevel, blindGiftName).some((tok) =>
+    whitelist.has(tok)
+  );
 }
 
 export function setGiftFilterRaw(raw: string): void {

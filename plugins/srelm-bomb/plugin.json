@@ -1,7 +1,7 @@
 {
   "name": "数字炸弹",
   "displayName": "数字炸弹",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "pluginApiVersion": 1,
   "eventSchemaVersion": 1,
   "entry": {

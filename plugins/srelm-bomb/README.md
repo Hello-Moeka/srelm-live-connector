@@ -2,7 +2,7 @@
 
 > 面向 `SrelmB站玩法连接器` 的纯网页互动数字炸弹插件：支持主播鼠标点选 + 观众弹幕自动报名与猜数、7 种消除模式、6 套主题与自定义配色、透明 OBS 浏览器源，以及通过 **`https://bomb.app.srelm.cn`** 直接分享链接加入的多主播联机大厅。
 
-当前版本：`v1.0.3`（正式稳定版）· 稳定 ID (`name`)：`数字炸弹`
+当前版本：`v1.0.4`（正式稳定版）· 稳定 ID (`name`)：`数字炸弹`
 
 ## 技术栈
 
@@ -41,7 +41,10 @@
 - **云端房间 OBS 源（免安装）**：`https://bomb.app.srelm.cn/overlay?room=<房间码>&layout=portrait|landscape|compact&style=glass|minimal`
 - **本地网页控制台**：`http://127.0.0.1:<端口>/control?token=<browserToken>`
 - **本地 OBS 浏览器源**：`http://127.0.0.1:<端口>/overlay?token=<browserToken>`
-- **持久化数据**（`SRELM_PLUGIN_DATA_DIR`，即 `plugin-data/数字炸弹/`）：`config.json` 与 `settings.json`。
+- **持久化数据**（`SRELM_PLUGIN_DATA_DIR`，即 `plugin-data/数字炸弹/`）：
+  - `config.json`：本地端口与令牌配置（端口顺延自动原子回写）；
+  - `settings.json`：模式、主题、配色、口令等规则与外观设置（原子双写保留 `.prev.bak`）；控制台数值/文本/配色输入采用 300ms 防抖与 `beforeunload`/`visibilitychange` `keepalive` 补刷，抽屉顶部展示 4 态同步徽标（保存中 / 已自动保存 / 保存失败·点击重试）；
+  - `session.json`：单机对局实时进度与事件去重快照（L1 变更立即落盘 + 15s 失败重试 + 退出刷盘；主文件损坏时自动隔离并从 `.prev.bak` 恢复且回写主路径，重启无缝恢复当前单机局）。
 
 ## 本地开发、测试与构建
 

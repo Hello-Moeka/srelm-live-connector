@@ -290,7 +290,23 @@ func TestStoreSaveRevisionAndClientIDTracking(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, StateFileName), []byte("{corrupt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Primary corrupt -> automatically recovers previous valid snapshot (.prev.bak) and writes it back
+	rec1, hasRec1, err := s.LoadState()
+	if err != nil || !hasRec1 || rec1.Revision != 2 {
+		t.Fatalf("expected recovery from .prev.bak (rev=2), got doc=%+v has=%v err=%v", rec1, hasRec1, err)
+	}
+	rec2, hasRec2, err := s.LoadState()
+	if err != nil || !hasRec2 || rec2.Revision != 2 {
+		t.Fatalf("expected repeated load to keep recovered state (rev=2), got doc=%+v has=%v err=%v", rec2, hasRec2, err)
+	}
+	// When both primary and .prev.bak are corrupt, LoadState returns ErrCorruptState
+	if err := os.WriteFile(filepath.Join(dir, StateFileName+".prev.bak"), []byte("{corrupt-prev"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, StateFileName), []byte("{corrupt-again"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := s.LoadState(); !errors.Is(err, ErrCorruptState) {
-		t.Fatalf("expected ErrCorruptState after external corruption, got %v", err)
+		t.Fatalf("expected ErrCorruptState when both primary and .prev.bak are corrupt, got %v", err)
 	}
 }

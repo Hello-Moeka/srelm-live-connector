@@ -1,7 +1,9 @@
 import {
   KeyboardEvent as ReactKeyboardEvent,
   RefObject,
+  forwardRef,
   useEffect,
+  useImperativeHandle,
   useRef,
   useState,
 } from 'react'
@@ -31,7 +33,6 @@ import {
   ExportEventRulesFile,
   GetEventRuleEditor,
   PickEventRulesImportFile,
-  SaveEventRuleDraft,
   TestEventRule,
 } from '../wailsjs/go/main/App'
 import { eventrules } from '../wailsjs/go/models'
@@ -118,11 +119,18 @@ export interface ErTestInput {
   current?: number
 }
 
+export interface EventRulesEditorHandle {
+  saveAndApply: () => Promise<boolean>
+  discardChanges: () => void
+  hasErrors: () => boolean
+}
+
 interface EditorProps {
   pluginName: string
   initial: EventRuleEditorView
   onNotice: (text: string, tone?: 'success' | 'error' | 'info') => void
   onDirtyChange?: (dirty: boolean) => void
+  onErrorsChange?: (hasErrors: boolean) => void
   onViewSync?: (view: EventRuleEditorView) => void
 }
 
@@ -895,11 +903,15 @@ async function readClipboardText(): Promise<string> {
   }
 }
 
-export function EventRulesEditor(props: EditorProps) {
+export const EventRulesEditor = forwardRef<EventRulesEditorHandle, EditorProps>(function EventRulesEditor(
+  props,
+  ref,
+) {
   const pluginName = props.pluginName
   const initial = props.initial
   const onNotice = props.onNotice
   const onDirtyChange = props.onDirtyChange
+  const onErrorsChange = props.onErrorsChange
   const onViewSync = props.onViewSync
   const onViewSyncRef = useRef(onViewSync)
   onViewSyncRef.current = onViewSync
@@ -910,11 +922,11 @@ export function EventRulesEditor(props: EditorProps) {
     resultUnit: initial.resultUnit,
     defaultValue: initial.defaultValue,
   })
-  const [draft, setDraft] = useState<ErDocument>(() => normalizeDoc(initial.draft))
+  const initialApplied = normalizeDoc((initial.applied || initial.draft) as ErDocument)
+  const [appliedDoc, setAppliedDoc] = useState<ErDocument>(initialApplied)
+  const [draft, setDraft] = useState<ErDocument>(initialApplied)
   const [serverErrors, setServerErrors] = useState<string[]>(initial.errors || [])
   const [serverWarnings, setServerWarnings] = useState<string[]>(initial.warnings || [])
-  const [dirty, setDirty] = useState(Boolean(initial.dirty))
-  const [draftSavedAt, setDraftSavedAt] = useState(initial.draftSavedAt || '')
   const [activeEvent, setActiveEvent] = useState('gift')
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [uidTexts, setUidTexts] = useState<Record<string, string>>({})
@@ -922,10 +934,8 @@ export function EventRulesEditor(props: EditorProps) {
   const [numberDrafts, setNumberDrafts] = useState<Record<string, string>>({})
   const [dragId, setDragId] = useState<string | null>(null)
   const [armedDelete, setArmedDelete] = useState<string | null>(null)
-  const [autoState, setAutoState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const [applyBusy, setApplyBusy] = useState(false)
   const [reloadBusy, setReloadBusy] = useState(false)
-  const [saveBusy, setSaveBusy] = useState(false)
   const [testRuleId, setTestRuleId] = useState<string | null>(null)
   const [testForm, setTestForm] = useState<TestFormState>({
     uid: '',
@@ -946,11 +956,10 @@ export function EventRulesEditor(props: EditorProps) {
   const [importMode, setImportMode] = useState<ImportRuleMode>('merge')
   const [importBusy, setImportBusy] = useState(false)
   const [importSourceName, setImportSourceName] = useState('')
-  const seqRef = useRef(0)
-  const lastSavedRef = useRef(JSON.stringify(normalizeDoc(initial.draft)))
-  const mountedRef = useRef(false)
   const draftRef = useRef(draft)
   draftRef.current = draft
+  const appliedRef = useRef(appliedDoc)
+  appliedRef.current = appliedDoc
   const numberDraftsRef = useRef(numberDrafts)
   numberDraftsRef.current = numberDrafts
   const armedTimer = useRef(0)
@@ -958,9 +967,23 @@ export function EventRulesEditor(props: EditorProps) {
   const exportDialogRef = useRef<HTMLDivElement>(null)
   const importDialogRef = useRef<HTMLDivElement>(null)
 
+  const materializedDraft = materializeNumberDrafts(draft, numberDrafts)
+  const dirty = JSON.stringify(materializedDraft) !== JSON.stringify(appliedDoc)
+  const localErrors = validateEditorDocument(materializedDraft)
+
   useEffect(() => {
     onDirtyChange?.(dirty)
   }, [dirty, onDirtyChange])
+
+  useEffect(() => {
+    onErrorsChange?.(localErrors.length > 0)
+  }, [localErrors.length, onErrorsChange])
+
+  useEffect(() => {
+    return () => {
+      window.clearTimeout(armedTimer.current)
+    }
+  }, [])
 
   useModalDialogA11y(Boolean(testRuleId), testBusy, () => setTestRuleId(null), testDialogRef)
   useModalDialogA11y(exportOpen, exportBusy, () => setExportOpen(false), exportDialogRef)
@@ -976,80 +999,25 @@ export function EventRulesEditor(props: EditorProps) {
     })
     setServerErrors(view.errors || [])
     setServerWarnings(view.warnings || [])
-    setDirty(Boolean(view.dirty))
-    setDraftSavedAt(view.draftSavedAt || '')
-    if (view.draft) {
-      const next = normalizeDoc(view.draft as ErDocument)
-      lastSavedRef.current = JSON.stringify(next)
+    const nextApplied = view.applied
+      ? normalizeDoc(view.applied as ErDocument)
+      : view.draft
+        ? normalizeDoc(view.draft as ErDocument)
+        : null
+    if (nextApplied) {
+      setAppliedDoc(nextApplied)
+      appliedRef.current = nextApplied
       if (adoptDraft) {
-        setDraft(next)
+        setDraft(nextApplied)
+        draftRef.current = nextApplied
       }
     }
     onViewSyncRef.current?.(view)
   }
 
-  const flushDraft = async (doc: ErDocument, seq: number): Promise<boolean> => {
-    setAutoState('saving')
-    try {
-      const view = (await SaveEventRuleDraft(pluginName, toWailsDocument(doc))) as unknown as EventRuleEditorView
-      if (seqRef.current !== seq) {
-        return false
-      }
-      applyServerView(view, true)
-      setUidTexts({})
-      setAutoState('saved')
-      return true
-    } catch (error) {
-      if (seqRef.current !== seq) {
-        return false
-      }
-      setAutoState('error')
-      onNotice(formatApiError(error), 'error')
-      return false
-    }
-  }
-
-  // 草稿改动 debounce 自动保存，跨重启由后端落盘负责。
-  useEffect(() => {
-    if (!mountedRef.current) {
-      mountedRef.current = true
-      return
-    }
-    if (!meta.available) {
-      return
-    }
-    const snapshot = JSON.stringify(draft)
-    if (snapshot === lastSavedRef.current) {
-      return
-    }
-    const seq = seqRef.current + 1
-    seqRef.current = seq
-    const timer = window.setTimeout(() => {
-      void flushDraft(draftRef.current, seq)
-    }, 800)
-    return () => window.clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft])
-
-  // 切走时把未落盘的改动补存一次，不阻塞卸载。
-  useEffect(() => {
-    return () => {
-      window.clearTimeout(armedTimer.current)
-      const current = materializeNumberDrafts(draftRef.current, numberDraftsRef.current)
-      const snapshot = JSON.stringify(current)
-      if (snapshot !== lastSavedRef.current) {
-        void SaveEventRuleDraft(pluginName, toWailsDocument(current)).catch((error) => {
-          onNotice(`离开页面前补存规则失败：${formatApiError(error)}`, 'error')
-        })
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pluginName])
-
   const visibleRules = draft.rules
     .map((rule, index) => ({ rule: rule, index: index }))
     .filter((item) => item.rule.event === activeEvent)
-  const localErrors = validateEditorDocument(draft)
 
   const updateRule = (id: string, mutate: (rule: ErRule) => ErRule) => {
     setDraft((prev) => ({
@@ -1252,7 +1220,7 @@ export function EventRulesEditor(props: EditorProps) {
     })
   }
 
-  // 单卡保存：校验通过才允许点击，成功后折叠并立即同步一次草稿。
+  // 单卡确认：校验通过后收起卡片，统一通过顶部「保存并应用规则」落盘生效。
   const saveRuleCard = (id: string) => {
     const prepared = materializeNumberDrafts(draftRef.current, numberDraftsRef.current)
     const at = prepared.rules.findIndex((item) => item.id === id)
@@ -1273,19 +1241,11 @@ export function EventRulesEditor(props: EditorProps) {
     setDraft(next)
     setNumberDrafts({})
     setExpanded((prev) => {
-      const next = { ...prev }
-      delete next[id]
-      return next
+      const updated = { ...prev }
+      delete updated[id]
+      return updated
     })
-    setSaveBusy(true)
-    const seq = seqRef.current + 1
-    seqRef.current = seq
-    void flushDraft(next, seq).then((saved) => {
-      setSaveBusy(false)
-      if (saved) {
-        onNotice('规则已保存为草稿', 'success')
-      }
-    })
+    onNotice('单条规则校验通过，请点击「保存并应用规则」使改动生效', 'info')
   }
 
   const reloadEditor = async () => {
@@ -1322,8 +1282,8 @@ export function EventRulesEditor(props: EditorProps) {
     return null
   }
 
-  // 应用规则：一次提交全部 draft，失败时定位到相关规则并提示。
-  const applyAll = async () => {
+  // 保存并应用规则：一次提交全部改动，失败时定位到相关规则并提示。
+  const applyAll = async (): Promise<boolean> => {
     const prepared = materializeNumberDrafts(draftRef.current, numberDraftsRef.current)
     const invalidIndex = prepared.rules.findIndex(
       (rule, index) => validateEditorRule(rule, index).length > 0,
@@ -1335,7 +1295,7 @@ export function EventRulesEditor(props: EditorProps) {
       setActiveEvent(invalid.event)
       setExpanded((prev) => ({ ...prev, [invalid.id]: true }))
       onNotice(validateEditorRule(invalid, invalidIndex)[0], 'error')
-      return
+      return false
     }
     setDraft(prepared)
     setNumberDrafts({})
@@ -1345,12 +1305,13 @@ export function EventRulesEditor(props: EditorProps) {
       applyServerView(view, true)
       setExpanded({})
       setUidTexts({})
-      onNotice('事件规则已应用', 'success')
+      onNotice('事件规则已保存并应用', 'success')
+      return true
     } catch (error) {
       const message = formatApiError(error)
       const hit = locateRuleFromError(message)
       if (hit) {
-        const target = draft.rules.find((item) => item.id === hit)
+        const target = draftRef.current.rules.find((item) => item.id === hit)
         if (target) {
           setActiveEvent(target.event)
           setExpanded((prev) => ({ ...prev, [hit]: true }))
@@ -1363,10 +1324,24 @@ export function EventRulesEditor(props: EditorProps) {
         onNotice(formatApiError(refreshError), 'error')
       }
       onNotice(message, 'error')
+      return false
     } finally {
       setApplyBusy(false)
     }
   }
+
+  useImperativeHandle(ref, () => ({
+    saveAndApply: () => applyAll(),
+    discardChanges: () => {
+      const clean = normalizeDoc(appliedRef.current)
+      setDraft(clean)
+      draftRef.current = clean
+      setNumberDrafts({})
+      setUidTexts({})
+      setExpanded({})
+    },
+    hasErrors: () => validateEditorDocument(materializeNumberDrafts(draftRef.current, numberDraftsRef.current)).length > 0,
+  }))
 
   const openTest = (id: string) => {
     const prepared = materializeNumberDrafts(draftRef.current, numberDraftsRef.current)
@@ -1577,7 +1552,7 @@ export function EventRulesEditor(props: EditorProps) {
       }
       setImportText(picked.content)
       setImportSourceName(picked.path)
-      onNotice('已载入规则文件，请确认导入方式后导入草稿', 'info')
+      onNotice('已载入规则文件，请确认导入方式后导入编辑区', 'info')
     } catch (error) {
       onNotice(formatApiError(error), 'error')
     } finally {
@@ -1610,26 +1585,21 @@ export function EventRulesEditor(props: EditorProps) {
     }
     const prepared = materializeNumberDrafts(draftRef.current, numberDraftsRef.current)
     const merged = mergeImportedRules(prepared, parsed.doc, importMode)
-    const seq = seqRef.current + 1
-    seqRef.current = seq
     setImportBusy(true)
     try {
-      const view = (await SaveEventRuleDraft(pluginName, toWailsDocument(merged))) as unknown as EventRuleEditorView
-      applyServerView(view, true)
+      setDraft(merged)
+      draftRef.current = merged
       setExpanded({})
       setUidTexts({})
       setNumberDrafts({})
-      setAutoState('saved')
       setImportOpen(false)
       if (!parsed.doc.rules.some((rule) => rule.event === activeEvent) && parsed.doc.rules.length > 0) {
         setActiveEvent(parsed.doc.rules[0].event)
       }
       onNotice(
-        `已将 ${parsed.doc.rules.length} 条规则导入草稿，确认无误后请点击「应用规则」生效`,
+        `已将 ${parsed.doc.rules.length} 条规则导入编辑区，确认无误后请点击「保存并应用规则」生效`,
         'success',
       )
-    } catch (error) {
-      onNotice(`导入草稿失败：${formatApiError(error)}`, 'error')
     } finally {
       setImportBusy(false)
     }
@@ -1647,8 +1617,12 @@ export function EventRulesEditor(props: EditorProps) {
   const importParsed = importOpen ? parseImportRulesText(importText) : { doc: null, errors: [] }
   const importSummary = importParsed.doc ? summarizeRulesByEvent(importParsed.doc.rules) : []
   const importEventLabels = importSummary.map((item) => item.label).join('、')
-  const autoText =
-    autoState === 'saving' ? '草稿同步中…' : autoState === 'error' ? '草稿同步失败，稍后会重试' : '草稿改动会自动保存'
+  const statusText =
+    localErrors.length > 0
+      ? '存在校验错误，修正后才能保存并应用'
+      : dirty
+        ? '有未保存的改动，点击「保存并应用规则」立即生效'
+        : '规则已同步，改动需保存后生效'
 
   return (
     <div className="er-wrap">
@@ -1662,7 +1636,7 @@ export function EventRulesEditor(props: EditorProps) {
             </p>
           </div>
           {dirty ? (
-            <span className="er-dirty">有未应用改动</span>
+            <span className="er-dirty">有未保存更改</span>
           ) : (
             <span className="er-clean">已与生效规则一致</span>
           )}
@@ -1681,8 +1655,8 @@ export function EventRulesEditor(props: EditorProps) {
             <strong>{meta.defaultValue}</strong>
           </div>
           <div className="er-meta-item">
-            <span>草稿保存</span>
-            <strong>{draftSavedAt || '尚未保存'}</strong>
+            <span>规则数量</span>
+            <strong>{draft.rules.length} 条</strong>
           </div>
         </div>
         {serverErrors.length > 0 && (
@@ -1707,9 +1681,9 @@ export function EventRulesEditor(props: EditorProps) {
           </div>
         )}
         <div className="panel-footer">
-          <div className="inline-status">
-            <RefreshCw size={15} className={autoState === 'saving' ? 'spin' : ''} />
-            <span>{autoText}</span>
+          <div className={`inline-status ${dirty ? 'dirty' : ''}`}>
+            {applyBusy ? <RefreshCw size={15} className="spin" /> : dirty || localErrors.length > 0 ? <AlertCircle size={15} /> : <Check size={15} />}
+            <span>{statusText}</span>
           </div>
           <div className="er-foot-btns">
             <button
@@ -1732,7 +1706,7 @@ export function EventRulesEditor(props: EditorProps) {
             </button>
             <button
               className="button secondary"
-              disabled={reloadBusy}
+              disabled={reloadBusy || applyBusy}
               onClick={() => {
                 void reloadEditor()
               }}
@@ -1743,14 +1717,14 @@ export function EventRulesEditor(props: EditorProps) {
             </button>
             <button
               className="button primary"
-              disabled={applyBusy}
+              disabled={applyBusy || !dirty || localErrors.length > 0}
               onClick={() => {
                 void applyAll()
               }}
               type="button"
             >
               {applyBusy ? <RefreshCw size={16} className="spin" /> : <Send size={16} />}
-              应用规则
+              保存并应用规则
             </button>
           </div>
         </div>
@@ -2240,13 +2214,13 @@ export function EventRulesEditor(props: EditorProps) {
                       </button>
                       <button
                         className="button primary"
-                        disabled={errs.length > 0 || saveBusy}
+                        disabled={errs.length > 0 || applyBusy}
                         onClick={() => saveRuleCard(rule.id)}
-                        title={errs.length > 0 ? '规则未通过校验，无法保存' : '保存为正式草稿'}
+                        title={errs.length > 0 ? '规则未通过校验，无法完成编辑' : '校验并收起此卡片，统一通过顶部「保存并应用规则」生效'}
                         type="button"
                       >
                         <Save size={15} />
-                        保存规则
+                        完成编辑
                       </button>
                     </div>
                   </div>
@@ -2735,7 +2709,7 @@ export function EventRulesEditor(props: EditorProps) {
               </div>
 
               <p className="er-io-tip">
-                导入后将先写入草稿供你检查，确认无误后再点击「应用规则」正式生效。
+                导入后将载入编辑区供你检查，确认无误后再点击「保存并应用规则」正式生效。
               </p>
             </div>
             <div className="er-modal-actions er-io-actions">
@@ -2756,7 +2730,7 @@ export function EventRulesEditor(props: EditorProps) {
                 type="button"
               >
                 {importBusy ? <RefreshCw size={15} className="spin" /> : <Upload size={15} />}
-                导入到草稿
+                导入到编辑区
               </button>
             </div>
           </div>
@@ -2764,4 +2738,4 @@ export function EventRulesEditor(props: EditorProps) {
       )}
     </div>
   )
-}
+})

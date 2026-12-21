@@ -72,8 +72,8 @@ func TestLoadManifestSupportsOptionalMinBaseVersionAndRejectsUnknownFields(t *te
 }
 
 func TestBaseVersion130Gate(t *testing.T) {
-	if BaseVersion != "1.4.2" {
-		t.Fatalf("BaseVersion = %q, want 1.4.2", BaseVersion)
+	if BaseVersion != "1.4.3" {
+		t.Fatalf("BaseVersion = %q, want 1.4.3", BaseVersion)
 	}
 	m := Manifest{Name: "demo", MinBaseVersion: "1.3.0"}
 	if err := ValidateMinBaseVersion(m, BaseVersion); err != nil {

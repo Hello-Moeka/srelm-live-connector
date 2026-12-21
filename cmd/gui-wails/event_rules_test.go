@@ -44,24 +44,36 @@ func TestEventRuleEditorIgnoresLegacyArray(t *testing.T) {
 	}
 }
 
-func TestSaveEventRuleDraftAllowsIncompleteDraft(t *testing.T) {
+func TestEventRuleEditorIgnoresLegacyDraftFile(t *testing.T) {
 	dataDir := t.TempDir()
-	doc := eventrules.Document{
-		SchemaVersion: eventrules.SchemaVersion,
-		Rules: []eventrules.Rule{{
-			ID: "draft", Title: "未完成", Enabled: true, Event: eventrules.EventGift,
-			Action: eventrules.Action{Type: eventrules.ActionAdd, Value: 0},
-		}},
-	}
-	if err := saveEventRuleDraft(dataDir, doc); err != nil {
+	// 写入生效规则 rules.json 与旧遗留草稿 event-rules.draft.json
+	appliedJSON := `{"schemaVersion":1,"rules":[{"id":"applied-1","title":"生效规则","enabled":true,"event":"gift","userFilter":{"enabled":false},"match":{"giftName":"小心心","minQuantity":1},"action":{"type":"add","value":5,"allowNegative":false}}]}`
+	draftJSON := `{"schemaVersion":1,"rules":[{"id":"old-draft","title":"旧草稿","enabled":true,"event":"gift","userFilter":{"enabled":false},"match":{"giftName":"辣条","minQuantity":1},"action":{"type":"add","value":99,"allowNegative":false}}]}`
+	if err := os.WriteFile(filepath.Join(dataDir, "rules.json"), []byte(appliedJSON), 0600); err != nil {
 		t.Fatal(err)
 	}
-	loaded, err := loadEventRuleDocument(filepath.Join(dataDir, eventRuleDraftFile))
+	if err := os.WriteFile(filepath.Join(dataDir, eventRuleDraftFile), []byte(draftJSON), 0600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := plugin.Manifest{EventRules: &plugin.EventRules{
+		SchemaVersion: eventrules.SchemaVersion,
+		Path:          "rules.json",
+		ResultTitle:   "剩余次数",
+		ResultUnit:    "次",
+	}}
+	app := &App{}
+	view, err := app.eventRuleEditorView(manifest, dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(loaded.Rules) != 1 || loaded.Rules[0].ID != "draft" {
-		t.Fatalf("loaded draft = %+v", loaded)
+	if len(view.Applied.Rules) != 1 || view.Applied.Rules[0].ID != "applied-1" {
+		t.Fatalf("applied rules = %+v", view.Applied.Rules)
+	}
+	if len(view.Draft.Rules) != 1 || view.Draft.Rules[0].ID != "applied-1" {
+		t.Fatalf("editor should ignore legacy draft file and load applied rules, got %+v", view.Draft.Rules)
+	}
+	if view.Dirty {
+		t.Fatal("editor view without draft mode should start clean")
 	}
 }
 

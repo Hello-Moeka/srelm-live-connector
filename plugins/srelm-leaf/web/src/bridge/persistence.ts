@@ -76,6 +76,40 @@ let syncTimer: ReturnType<typeof setTimeout> | null = null;
 let inflightSync: Promise<void> | null = null;
 let stateSyncConflictListener: ((remote: BackendStateResponse) => void) | null = null;
 
+export type StateSyncPhase = 'idle' | 'saving' | 'saved' | 'error';
+let syncPhase: StateSyncPhase = 'idle';
+const syncPhaseListeners = new Set<(phase: StateSyncPhase) => void>();
+
+function setSyncPhase(next: StateSyncPhase): void {
+  if (syncPhase === next) return;
+  syncPhase = next;
+  for (const listener of syncPhaseListeners) {
+    try {
+      listener(next);
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+export function getSyncPhase(): StateSyncPhase {
+  return syncPhase;
+}
+
+export function onSyncPhaseChange(listener: (phase: StateSyncPhase) => void): () => void {
+  syncPhaseListeners.add(listener);
+  listener(syncPhase);
+  return () => {
+    syncPhaseListeners.delete(listener);
+  };
+}
+
+export function retryStateSync(): void {
+  if (hasPendingStateSync()) {
+    void flushStateSync(false);
+  }
+}
+
 export function getClientId(): string {
   return localClientId;
 }
@@ -185,6 +219,7 @@ export function scheduleStateSync(patch: Record<string, unknown>): void {
   if (syncTimer !== null) {
     clearTimeout(syncTimer);
   }
+  setSyncPhase('saving');
   syncTimer = setTimeout(() => {
     syncTimer = null;
     void flushStateSync(false);
@@ -240,6 +275,7 @@ async function performSingleFlush(keepalive: boolean): Promise<void> {
     }
 
     try {
+      setSyncPhase('saving');
       const res = await fetch('/api/state', {
         method: 'PUT',
         headers: buildWriteHeaders({ 'Content-Type': 'application/json' }),
@@ -277,6 +313,7 @@ async function performSingleFlush(keepalive: boolean): Promise<void> {
       }
       if (!res.ok) {
         pendingPatch = { ...payload, ...pendingPatch };
+        setSyncPhase('error');
         return;
       }
       const data = (await res.json().catch(() => null)) as {
@@ -289,8 +326,12 @@ async function performSingleFlush(keepalive: boolean): Promise<void> {
       if (data && typeof data.saveRevision === 'number') {
         setServerSaveRevision(data.saveRevision);
       }
+      if (Object.keys(pendingPatch).length === 0) {
+        setSyncPhase('saved');
+      }
     } catch {
       pendingPatch = { ...payload, ...pendingPatch };
+      setSyncPhase('error');
       return;
     }
   }
@@ -322,6 +363,7 @@ export async function clearSaveOnBackend(): Promise<void> {
   if (!backendEnabled || !isHttpRuntime() || isReadonlyMode()) return;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
+      setSyncPhase('saving');
       const res = await fetch('/api/state', {
         method: 'PUT',
         headers: buildWriteHeaders({ 'Content-Type': 'application/json' }),

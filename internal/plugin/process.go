@@ -31,7 +31,7 @@ var (
 )
 
 // BaseVersion 是握手 hello 中声明的底座版本，可通过 -ldflags 注入。
-var BaseVersion = "1.4.2"
+var BaseVersion = "1.4.3"
 
 // 默认写入队列与健康检查参数。
 const (

@@ -180,6 +180,19 @@ func (s *Store) loadStateLocked() (StateDoc, bool, error) {
 		s.cachedValid = false
 		backup := fmt.Sprintf("%s.corrupt-%d.bak", path, time.Now().UnixNano())
 		_ = renameWithRetry(path, backup)
+		if prevDoc, prevRaw, ok := tryLoadPrevBackupState(path + ".prev.bak"); ok {
+			hasAny := prevDoc.HasAny()
+			if werr := writeFileAtomic(path, prevRaw, 0o600); werr == nil {
+				if pInfo, statErr := os.Stat(path); statErr == nil {
+					s.cachedValid = true
+					s.cachedModTime = pInfo.ModTime()
+					s.cachedSize = pInfo.Size()
+					s.cachedDoc = prevDoc
+					s.cachedHasState = hasAny
+				}
+			}
+			return prevDoc, hasAny, nil
+		}
 		return StateDoc{}, false, fmt.Errorf("%w: %v", ErrCorruptState, err)
 	}
 	if bytes.Equal(bytes.TrimSpace(doc.Save), []byte("null")) {
@@ -269,7 +282,7 @@ func (s *Store) PatchState(patch StatePatch) (StateDoc, error) {
 		return StateDoc{}, ErrStateTooLarge
 	}
 	statePath := filepath.Join(s.dir, StateFileName)
-	if err := writeFileAtomic(statePath, encoded, 0o600); err != nil {
+	if err := writeFileAtomicWithBackup(statePath, encoded, 0o600); err != nil {
 		return StateDoc{}, err
 	}
 	if info, statErr := os.Stat(statePath); statErr == nil {
@@ -603,6 +616,43 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	}
 	cleanup = false
 	return nil
+}
+
+// writeFileAtomicWithBackup keeps the previous valid file as <path>.prev.bak
+// before atomically swapping in the new contents.
+func writeFileAtomicWithBackup(path string, data []byte, perm os.FileMode) error {
+	if existing, err := os.ReadFile(path); err == nil && len(bytes.TrimSpace(existing)) > 0 {
+		trimmed := bytes.TrimPrefix(existing, []byte{0xEF, 0xBB, 0xBF})
+		if json.Valid(trimmed) {
+			_ = writeFileAtomic(path+".prev.bak", existing, perm)
+		}
+	}
+	return writeFileAtomic(path, data, perm)
+}
+
+func tryLoadPrevBackupState(prevPath string) (StateDoc, []byte, bool) {
+	raw, err := os.ReadFile(prevPath)
+	if err != nil {
+		return StateDoc{}, nil, false
+	}
+	trimmed := bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
+	if len(bytes.TrimSpace(trimmed)) == 0 {
+		return StateDoc{}, nil, false
+	}
+	var doc StateDoc
+	if err := json.Unmarshal(trimmed, &doc); err != nil {
+		return StateDoc{}, nil, false
+	}
+	if bytes.Equal(bytes.TrimSpace(doc.Save), []byte("null")) {
+		doc.Save = nil
+	}
+	if bytes.Equal(bytes.TrimSpace(doc.Settings), []byte("null")) {
+		doc.Settings = nil
+	}
+	if bytes.Equal(bytes.TrimSpace(doc.CustomDrops), []byte("null")) {
+		doc.CustomDrops = nil
+	}
+	return doc, trimmed, true
 }
 
 func renameWithRetry(oldPath, newPath string) error {

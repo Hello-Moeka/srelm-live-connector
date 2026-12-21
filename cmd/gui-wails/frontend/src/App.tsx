@@ -97,7 +97,7 @@ import {
 import { live, main, plugin } from '../wailsjs/go/models'
 import { ClipboardSetText, EventsOn } from '../wailsjs/runtime/runtime'
 import { EventRulesEditor } from './EventRulesEditor'
-import type { EventRuleEditorView } from './EventRulesEditor'
+import type { EventRuleEditorView, EventRulesEditorHandle } from './EventRulesEditor'
 import { PluginLicenseCard } from './components/PluginLicenseCard'
 import {
   InstallablePluginsSection,
@@ -153,6 +153,22 @@ type ConfirmRequest = {
 }
 type CloseRequest = {
   trayAvailable: boolean
+}
+type UnsavedGuardController = {
+  isDirty: () => boolean
+  getLabels: () => string[]
+  hasErrors: () => boolean
+  saveAll: () => Promise<boolean>
+  discardAll: () => void
+}
+type UnsavedGuardRequest = {
+  labels: string[]
+  hasErrors: boolean
+  saving?: boolean
+  onProceed: () => void
+  onCancel?: () => void
+  saveFn: () => Promise<boolean>
+  discardFn: () => void
 }
 type UpdateProgress = {
   target: string
@@ -260,6 +276,7 @@ export default function App() {
   const [notice, setNotice] = useState<Notice | null>(null)
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null)
   const [closeRequest, setCloseRequest] = useState<CloseRequest | null>(null)
+  const [unsavedGuard, setUnsavedGuard] = useState<UnsavedGuardRequest | null>(null)
   const [loadError, setLoadError] = useState('')
   const [baseTourOpen, setBaseTourOpen] = useState(false)
   const [pluginTourOpen, setPluginTourOpen] = useState(false)
@@ -319,6 +336,8 @@ export default function App() {
   const closeDialogRef = useRef<HTMLFormElement>(null)
   const confirmDialogRef = useRef<HTMLFormElement>(null)
   const startupUpdateDialogRef = useRef<HTMLFormElement>(null)
+  const detailGuardRef = useRef<UnsavedGuardController | null>(null)
+  const unsavedDialogRef = useRef<HTMLFormElement>(null)
 
   const isBusyKey = (key: string) => (busyCounts[key] ?? 0) > 0
   const anyBusy = Object.keys(busyCounts).length > 0
@@ -436,8 +455,22 @@ export default function App() {
       setLogEntries((current) => [...current, { id: nextLogId(), line }].slice(-500))
     })
     const cancelCloseRequest = EventsOn('app:close-request', (...data: any[]) => {
-      const payload = eventPayload<CloseRequest>(data)
-      setCloseRequest(payload ?? { trayAvailable: false })
+      const payload = eventPayload<CloseRequest>(data) ?? { trayAvailable: false }
+      const guard = detailGuardRef.current
+      if (guard && guard.isDirty()) {
+        setUnsavedGuard({
+          labels: guard.getLabels(),
+          hasErrors: guard.hasErrors(),
+          saveFn: guard.saveAll,
+          discardFn: guard.discardAll,
+          onProceed: () => setCloseRequest(payload),
+          onCancel: () => {
+            void ResolveCloseAction('cancel')
+          },
+        })
+        return
+      }
+      setCloseRequest(payload)
     })
     return () => {
       alive = false
@@ -746,7 +779,23 @@ export default function App() {
     })
   }
 
-  const leaveDetail = () => {
+  const guardUnsaved = (action: () => void, onCancel?: () => void) => {
+    const guard = detailGuardRef.current
+    if (guard && guard.isDirty()) {
+      setUnsavedGuard({
+        labels: guard.getLabels(),
+        hasErrors: guard.hasErrors(),
+        saveFn: guard.saveAll,
+        discardFn: guard.discardAll,
+        onProceed: action,
+        onCancel,
+      })
+      return
+    }
+    action()
+  }
+
+  const forceLeaveDetail = () => {
     detailSessionRef.current++
     activePluginNameRef.current = ''
     setPluginTourOpen(false)
@@ -754,6 +803,10 @@ export default function App() {
     setPluginTab('overview')
     setConfigDraft({})
     setScanOptions({})
+  }
+
+  const leaveDetail = () => {
+    guardUnsaved(forceLeaveDetail)
   }
 
   const closeBaseTour = () => {
@@ -835,11 +888,19 @@ export default function App() {
       (confirmRequest.input.max === undefined || confirmInputNumber <= confirmRequest.input.max))
 
   const selectPage = (page: PageKey) => {
-    setActivePage(page)
-    if (page === 'plugins' && detail) {
-      detailSessionRef.current++
-      activePluginNameRef.current = ''
-      setDetail(null)
+    if (page === activePage && !(page === 'plugins' && detail)) {
+      return
+    }
+    const doSelect = () => {
+      setActivePage(page)
+      if (detail) {
+        forceLeaveDetail()
+      }
+    }
+    if (detail) {
+      guardUnsaved(doSelect)
+    } else {
+      doSelect()
     }
   }
 
@@ -853,6 +914,82 @@ export default function App() {
       // 刷新失败时保留现有详情视图，避免打断编辑
     }
   }
+
+  const unsavedGuardDialog = unsavedGuard && (
+    <div className="modal-backdrop" role="presentation">
+      <form
+        className="confirm-dialog close-dialog"
+        ref={unsavedDialogRef}
+        role="dialog"
+        aria-labelledby="unsaved-dialog-title"
+        aria-modal="true"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const cancel = unsavedGuard.onCancel
+          setUnsavedGuard(null)
+          cancel?.()
+        }}
+      >
+        <div className="confirm-icon">
+          <AlertCircle size={22} />
+        </div>
+        <div>
+          <h2 id="unsaved-dialog-title">有未保存的更改</h2>
+          <p>
+            当前在「{unsavedGuard.labels.join('、') || '当前页面'}」中存在未保存的修改。
+            {unsavedGuard.hasErrors ? ' 其中存在校验错误，请先修正后再保存。' : ' 请选择如何处理这些改动。'}
+          </p>
+        </div>
+        <div className="confirm-actions close-actions">
+          <button
+            className="button secondary"
+            disabled={Boolean(unsavedGuard.saving)}
+            type="button"
+            onClick={() => {
+              const cancel = unsavedGuard.onCancel
+              setUnsavedGuard(null)
+              cancel?.()
+            }}
+          >
+            继续编辑
+          </button>
+          <button
+            className="button danger"
+            disabled={Boolean(unsavedGuard.saving)}
+            type="button"
+            onClick={() => {
+              const { discardFn, onProceed } = unsavedGuard
+              discardFn()
+              setUnsavedGuard(null)
+              onProceed()
+            }}
+          >
+            放弃修改并离开
+          </button>
+          <button
+            className="button primary"
+            disabled={Boolean(unsavedGuard.saving) || unsavedGuard.hasErrors}
+            type="button"
+            onClick={() => {
+              const req = unsavedGuard
+              setUnsavedGuard({ ...req, saving: true })
+              void req.saveFn().then((ok) => {
+                if (ok) {
+                  setUnsavedGuard(null)
+                  req.onProceed()
+                } else {
+                  setUnsavedGuard((cur) => (cur ? { ...cur, saving: false } : null))
+                }
+              })
+            }}
+          >
+            {unsavedGuard.saving ? <RefreshCw className="spin" size={16} /> : <Save size={16} />}
+            保存并离开
+          </button>
+        </div>
+      </form>
+    </div>
+  )
 
   const closeRequestDialog = closeRequest && (
     <div className="modal-backdrop" role="presentation">
@@ -931,7 +1068,7 @@ export default function App() {
           <strong>SrelmB站玩法连接器</strong>
           <span>{loadError ? `启动失败：${loadError}` : '正在载入应用状态…'}</span>
         </div>
-        {closeRequestDialog}
+      {closeRequestDialog}
       </>
     )
   }
@@ -1972,6 +2109,13 @@ export default function App() {
               scanOptions={scanOptions}
               onBack={leaveDetail}
               onTab={setPluginTab}
+              onRegisterGuard={(controller) => {
+                detailGuardRef.current = controller
+              }}
+              onRequestUnsavedGuard={(req) => setUnsavedGuard(req)}
+              onResetConfigDraft={() => {
+                setConfigDraft({ ...detail.config })
+              }}
               onRefreshDetail={() => void refreshPluginDetail(detail.plugin.name)}
               onOpenGuide={() => setPluginTourOpen(true)}
               onRestartAsAdmin={requestRestartAsAdmin}
@@ -2032,20 +2176,23 @@ export default function App() {
                   showNotice(`已扫描到 ${values.length} 个可选项`, 'info')
                 })
               }}
-              onSaveConfig={() => {
+              onSaveConfig={async () => {
                 const targetName = detail.plugin.name
                 const session = detailSessionRef.current
                 const payload = { ...configDraft }
-                return execute(
+                let saved = false
+                await execute(
                   'save-config',
                   async () => {
                     const next = await SavePluginConfig(targetName, payload)
+                    saved = true
                     if (session !== detailSessionRef.current || activePluginNameRef.current !== targetName) return
                     setDetail(next)
                     setConfigDraft({ ...next.config })
                   },
                   '插件配置已保存',
                 )
+                return saved
               }}
               onSaveFile={async (path, content) => {
                 const targetName = detail.plugin.name
@@ -2422,6 +2569,7 @@ export default function App() {
         </div>
       )}
 
+      {unsavedGuardDialog}
       {closeRequestDialog}
 
       <OnboardingTour
@@ -3341,6 +3489,9 @@ function PluginDetailPage({
   scanOptions,
   onBack,
   onTab,
+  onRegisterGuard,
+  onRequestUnsavedGuard,
+  onResetConfigDraft,
   onRefreshDetail,
   onOpenGuide,
   onRestartAsAdmin,
@@ -3364,6 +3515,9 @@ function PluginDetailPage({
   scanOptions: Record<string, string[]>
   onBack: () => void
   onTab: (tab: PluginTab) => void
+  onRegisterGuard: (controller: UnsavedGuardController | null) => void
+  onRequestUnsavedGuard: (req: UnsavedGuardRequest) => void
+  onResetConfigDraft: () => void
   onRefreshDetail: () => void
   onOpenGuide: () => void
   onRestartAsAdmin: () => void
@@ -3374,7 +3528,7 @@ function PluginDetailPage({
   onLicenseEvent: (status: main.PluginLicenseStatus) => void
   onConfigChange: (key: string, value: any) => void
   onScan: (key: string) => void
-  onSaveConfig: () => void
+  onSaveConfig: () => Promise<boolean>
   onSaveFile: (path: string, content: string) => Promise<boolean>
   onAction: (action: plugin.Action) => void
 }) {
@@ -3396,7 +3550,126 @@ function PluginDetailPage({
   const selectedFile = detail.files.find((file) => file.path === activeFile) ?? detail.files[0]
   const rulesView = (detail as unknown as { eventRules?: EventRuleEditorView }).eventRules ?? null
   const [rulesDirty, setRulesDirty] = useState(Boolean(rulesView?.dirty))
+  const [rulesHasErrors, setRulesHasErrors] = useState(false)
+  const rulesEditorRef = useRef<EventRulesEditorHandle | null>(null)
   const configInvalid = visibleFields.some(({ key }) => Boolean(configValidation[key]))
+  const dirtyFiles = detail.files.filter(
+    (file) => !file.error && (fileDrafts[file.path] ?? file.content) !== file.content,
+  )
+  const anyFileDirty = dirtyFiles.length > 0
+  const selectedFileDirty = selectedFile
+    ? !selectedFile.error && (fileDrafts[selectedFile.path] ?? selectedFile.content) !== selectedFile.content
+    : false
+
+  const guardStateRef = useRef({
+    configDirty,
+    configInvalid,
+    rulesDirty,
+    rulesHasErrors,
+    dirtyFiles,
+    fileDrafts,
+    onSaveConfig,
+    onSaveFile,
+    onResetConfigDraft,
+    detailFiles: detail.files,
+  })
+  guardStateRef.current = {
+    configDirty,
+    configInvalid,
+    rulesDirty,
+    rulesHasErrors,
+    dirtyFiles,
+    fileDrafts,
+    onSaveConfig,
+    onSaveFile,
+    onResetConfigDraft,
+    detailFiles: detail.files,
+  }
+
+  useEffect(() => {
+    onRegisterGuard({
+      isDirty: () => {
+        const s = guardStateRef.current
+        return s.configDirty || s.rulesDirty || s.dirtyFiles.length > 0
+      },
+      getLabels: () => {
+        const s = guardStateRef.current
+        const labels: string[] = []
+        if (s.configDirty) labels.push('配置')
+        if (s.rulesDirty) labels.push('事件规则')
+        if (s.dirtyFiles.length > 0) labels.push(`文件（${s.dirtyFiles.map((f) => f.label).join('、')}）`)
+        return labels
+      },
+      hasErrors: () => {
+        const s = guardStateRef.current
+        return (
+          (s.configDirty && s.configInvalid) ||
+          (s.rulesDirty && (s.rulesHasErrors || Boolean(rulesEditorRef.current?.hasErrors())))
+        )
+      },
+      saveAll: async () => {
+        const s = guardStateRef.current
+        if (s.configDirty) {
+          const ok = await s.onSaveConfig()
+          if (!ok) return false
+        }
+        if (s.rulesDirty && rulesEditorRef.current) {
+          const ok = await rulesEditorRef.current.saveAndApply()
+          if (!ok) return false
+        }
+        for (const file of s.dirtyFiles) {
+          const content = s.fileDrafts[file.path] ?? file.content
+          const ok = await s.onSaveFile(file.path, content)
+          if (!ok) return false
+          if (file.path.endsWith('.json')) {
+            setRulesKeyRevision((n) => n + 1)
+          }
+        }
+        return true
+      },
+      discardAll: () => {
+        const s = guardStateRef.current
+        if (s.configDirty) {
+          s.onResetConfigDraft()
+        }
+        if (s.rulesDirty) {
+          rulesEditorRef.current?.discardChanges()
+        }
+        if (s.dirtyFiles.length > 0) {
+          setFileDrafts(Object.fromEntries(s.detailFiles.map((file) => [file.path, file.content])))
+        }
+      },
+    })
+    return () => onRegisterGuard(null)
+  }, [onRegisterGuard])
+
+  const requestSwitchFile = (nextPath: string) => {
+    if (!selectedFile || nextPath === selectedFile.path) {
+      setActiveFile(nextPath)
+      return
+    }
+    if (!selectedFileDirty) {
+      setActiveFile(nextPath)
+      return
+    }
+    const curFile = selectedFile
+    const curContent = fileDrafts[curFile.path] ?? curFile.content
+    onRequestUnsavedGuard({
+      labels: [`文件：${curFile.label}`],
+      hasErrors: false,
+      saveFn: async () => {
+        const ok = await onSaveFile(curFile.path, curContent)
+        if (ok && curFile.path.endsWith('.json')) {
+          setRulesKeyRevision((n) => n + 1)
+        }
+        return ok
+      },
+      discardFn: () => {
+        setFileDrafts((current) => ({ ...current, [curFile.path]: curFile.content }))
+      },
+      onProceed: () => setActiveFile(nextPath),
+    })
+  }
 
   useEffect(() => {
     setRulesDirty(Boolean(rulesView?.dirty))
@@ -3531,6 +3804,7 @@ function PluginDetailPage({
         >
           <SlidersHorizontal size={16} />
           配置
+          {configDirty && <span className="tab-dirty-dot" title="有未保存的更改" />}
         </button>
         {rulesView && (
           <button
@@ -3547,7 +3821,7 @@ function PluginDetailPage({
           >
             <Zap size={16} />
             事件规则
-            {rulesDirty && <span className="tab-dirty-dot" title="有未应用的改动" />}
+            {rulesDirty && <span className="tab-dirty-dot" title="有未保存的改动" />}
           </button>
         )}
         {detail.files.length > 0 && (
@@ -3565,6 +3839,7 @@ function PluginDetailPage({
           >
             <Files size={16} />
             文件
+            {anyFileDirty && <span className="tab-dirty-dot" title="有未保存的文件改动" />}
           </button>
         )}
       </div>
@@ -3797,10 +4072,12 @@ function PluginDetailPage({
           role="tabpanel"
         >
           <EventRulesEditor
+            ref={rulesEditorRef}
             key={`${detail.plugin.name}:${rulesKeyRevision}`}
             pluginName={detail.plugin.name}
             initial={rulesView}
             onDirtyChange={setRulesDirty}
+            onErrorsChange={setRulesHasErrors}
             onNotice={onNotice}
             onViewSync={() => {
               onRefreshDetail()
@@ -3824,17 +4101,23 @@ function PluginDetailPage({
               <Files size={16} />
               <span>可编辑文件</span>
             </div>
-            {detail.files.map((file) => (
-              <button
-                className={file.path === selectedFile?.path ? 'active' : ''}
-                key={file.path}
-                onClick={() => setActiveFile(file.path)}
-                type="button"
-              >
-                <span>{file.label}</span>
-                <small>{file.path}</small>
-              </button>
-            ))}
+            {detail.files.map((file) => {
+              const isFileDirty = !file.error && (fileDrafts[file.path] ?? file.content) !== file.content
+              return (
+                <button
+                  className={file.path === selectedFile?.path ? 'active' : ''}
+                  key={file.path}
+                  onClick={() => requestSwitchFile(file.path)}
+                  type="button"
+                >
+                  <span>
+                    {file.label}
+                    {isFileDirty && <span className="tab-dirty-dot" style={{ marginLeft: 6 }} title="有未保存更改" />}
+                  </span>
+                  <small>{file.path}</small>
+                </button>
+              )
+            })}
           </aside>
           {selectedFile && (
             <section className="work-panel file-editor-panel">
@@ -3843,7 +4126,10 @@ function PluginDetailPage({
                   <h3>{selectedFile.label}</h3>
                   <p>{selectedFile.description || '仅可编辑插件允许调整的文件。'}</p>
                 </div>
-                <span className="mono-badge">{selectedFile.path}</span>
+                <span className={`panel-tag ${selectedFileDirty ? 'dirty' : 'synced'}`}>
+                  {selectedFileDirty ? <CircleDot size={12} /> : <Check size={12} />}
+                  {selectedFileDirty ? '有未保存的更改' : selectedFile.path}
+                </span>
               </div>
               {selectedFile.error ? (
                 <div className="inline-alert">
@@ -3864,13 +4150,13 @@ function PluginDetailPage({
                 />
               )}
               <div className="panel-footer">
-                <div className="inline-status">
-                  <TerminalSquare size={15} />
-                  <span>保存后由插件应用更改</span>
+                <div className={`inline-status ${selectedFileDirty ? 'dirty' : ''}`}>
+                  {selectedFileDirty ? <CircleDot size={15} /> : <TerminalSquare size={15} />}
+                  <span>{selectedFileDirty ? '有未保存改动，保存后由插件应用更改' : '已与磁盘文件同步'}</span>
                 </div>
                 <button
                   className="button primary"
-                  disabled={Boolean(selectedFile.error) || isBusyKey(`save-file:${selectedFile.path}`)}
+                  disabled={Boolean(selectedFile.error) || !selectedFileDirty || isBusyKey(`save-file:${selectedFile.path}`)}
                   onClick={() => {
                     void (async () => {
                       const ok = await onSaveFile(

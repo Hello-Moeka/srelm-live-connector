@@ -1185,3 +1185,101 @@ func (e *Engine) StatusSummary() map[string]any {
 		"multiplayerStatus": mpText,
 	}
 }
+
+// ExportSession returns a deep-copied snapshot of the single-player game state for persistence.
+func (e *Engine) ExportSession() SessionSnapshot {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	cells := make([]Cell, len(e.cells))
+	copy(cells, e.cells)
+	players := make([]Player, len(e.players))
+	copy(players, e.players)
+	history := make([]HistoryEntry, len(e.history))
+	copy(history, e.history)
+	bombs := make([]int, 0, len(e.activeBombs))
+	for num, active := range e.activeBombs {
+		if active {
+			bombs = append(bombs, num)
+		}
+	}
+	sort.Ints(bombs)
+	return SessionSnapshot{
+		SchemaVersion:      SessionSchemaVersion,
+		Phase:              e.phase,
+		Round:              e.round,
+		Rows:               e.rows,
+		Cols:               e.cols,
+		Cells:              cells,
+		ActiveBombs:        bombs,
+		Players:            players,
+		CurrentTurnIndex:   e.currentTurnIndex,
+		History:            history,
+		LastExplodedPlayer: e.lastExplodedPlayer,
+		DiagToggle:         e.diagToggle,
+		UpdatedAt:          e.updatedAt.UnixMilli(),
+	}
+}
+
+// RestoreSession restores a previously persisted single-player session snapshot with validation.
+func (e *Engine) RestoreSession(s SessionSnapshot) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if len(s.Cells) == 0 || s.Rows <= 0 || s.Cols <= 0 || s.Rows*s.Cols < len(s.Cells) {
+		return fmt.Errorf("session board dimensions invalid")
+	}
+	switch s.Phase {
+	case PhaseIdle, PhaseSignup, PhasePlaying, PhaseExploded:
+	default:
+		return fmt.Errorf("session phase invalid: %s", s.Phase)
+	}
+
+	cells := make([]Cell, len(s.Cells))
+	copy(cells, s.Cells)
+	idxMap := make(map[int]int, len(cells))
+	for i, c := range cells {
+		if _, dup := idxMap[c.Number]; dup {
+			return fmt.Errorf("session contains duplicate cell number %d", c.Number)
+		}
+		idxMap[c.Number] = i
+	}
+	bombs := make(map[int]bool, len(s.ActiveBombs))
+	for _, b := range s.ActiveBombs {
+		if _, ok := idxMap[b]; ok {
+			bombs[b] = true
+		}
+	}
+	players := make([]Player, len(s.Players))
+	copy(players, s.Players)
+	turnIdx := s.CurrentTurnIndex
+	if len(players) == 0 {
+		turnIdx = 0
+	} else if turnIdx < 0 || turnIdx >= len(players) {
+		turnIdx = 0
+	}
+	history := make([]HistoryEntry, len(s.History))
+	copy(history, s.History)
+	if len(history) > maxHistoryEntries {
+		history = history[len(history)-maxHistoryEntries:]
+	}
+
+	e.phase = s.Phase
+	e.round = s.Round
+	e.rows = s.Rows
+	e.cols = s.Cols
+	e.cells = cells
+	e.cellByNum = idxMap
+	e.activeBombs = bombs
+	e.players = players
+	e.currentTurnIndex = turnIdx
+	e.history = history
+	e.lastExplodedPlayer = s.LastExplodedPlayer
+	e.diagToggle = s.DiagToggle
+	if s.UpdatedAt > 0 {
+		e.updatedAt = time.UnixMilli(s.UpdatedAt).UTC()
+	} else {
+		e.updatedAt = e.now().UTC()
+	}
+	e.syncHostPlayerLocked()
+	return nil
+}

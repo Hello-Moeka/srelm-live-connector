@@ -1,6 +1,6 @@
 # Srelm 直播底座架构、能力全景与更新运维规范
 
-本文档面向底座维护者、插件开发者及 AI Coding Agent，系统说明 `SrelmB站玩法连接器`（当前底座 **`v1.4.2`**）的架构边界、宿主能力全景、数据隔离与防幻觉清单、单向兼容策略、独立在线更新机制及工程代码地图。
+本文档面向底座维护者、插件开发者及 AI Coding Agent，系统说明 `SrelmB站玩法连接器`（当前底座 **`v1.4.3`**）的架构边界、宿主能力全景、数据隔离与防幻觉清单、单向兼容策略、独立在线更新机制及工程代码地图。
 
 ---
 
@@ -61,7 +61,7 @@
 - **快捷操作（`actions`）**：支持普通动作按钮、危险操作二次确认（`confirm`）及整数范围输入（`input`）。
 - **状态与日志看板（`status.fields` + `log`）**：合并展示插件状态字段（单插件最多 `64` 个键、合并 JSON `<= 64 KiB`），并汇聚结构化日志（单条最多保留 `4000` runes，仅驻留进程内存、不自动落盘）。
 - **可编辑文件（`editableFiles`）**：安全读写数据目录内相对路径文本或 JSON 文件（单文件 `<= 2 MiB`，`.json` 保存前校验语法），可选触发 `reloadCommand`。
-- **可视化事件规则（`eventRules`）**：自动渲染规则编辑器，支持 UID 过滤、5 类业务事件条件匹配、草稿自动保存（`event-rules.draft.json`）、覆盖备份回滚（`rules.json.bak`）、应用重载（`reloadCommand`）及无副作用单条试算（`testCommand`）。
+- **可视化事件规则（`eventRules`）**：自动渲染规则编辑器，支持 UID 过滤、5 类业务事件条件匹配、纯内存脏状态与离开/关闭三选一确认（已移除 `event-rules.draft.json` 草稿模式）、覆盖备份回滚（`rules.json.bak`）、应用重载（`reloadCommand`）及无副作用单条试算（`testCommand`）。
 - **插件新手引导（`onboarding.json`）**：自动加载并在用户首次进入详情页时驱动聚光灯分步引导（支持跨分页自动切换定位，可随时点击「使用引导」重温）。
 - **声明式授权展示与指令转发（`license`）**：当插件声明 `license.required: true` 时，详情页顶部渲染统一激活卡片，宿主通过 `license-status`、`license-activate`、`license-unbind` 命令转发授权交互并合并展示插件上报的 `license` 快照，底座自身不参与任何授权校验。
 

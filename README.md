@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  面向 B 站直播互动玩法的 Windows 桌面连接底座（<code>SrelmB站玩法连接器 v1.4.2</code>）。<br />
+  面向 B 站直播互动玩法的 Windows 桌面连接底座（<code>SrelmB站玩法连接器 v1.4.3</code>）。<br />
   统一处理扫码登录、WSS 弹幕解包、事件归一化与独立插件托管，把直播互动变成可编排、可热更新的插件能力。
 </p>
 
@@ -91,9 +91,9 @@
 
 | 插件 | `name`（稳定 ID） | 版本 | 订阅事件 | 核心能力 | 打包归属 | 文档 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `把你电脑锁起来` | `Srelm锁链整蛊` | `v1.1.16` | `danmu` / `gift` / `guard` / `superchat` / `interact` | 直播事件换算为锁链计数，支持全屏覆盖、窗口跟随与 OBS 浏览器源，接入 `eventRules`（含翻倍与导入导出）、运行权限/UIPI 实时诊断与 9 步引导 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-chain/README.md) |
-| `我爱捡叶子` | `捡叶子模拟器` | `v1.0.10` | `gift` / `guard` / `superchat` | Vue 3 + PixiJS v8 互动挂机游戏，含 25 节点技能树、特殊叶合批渲染、SSE `Last-Event-ID` 补发与端口顺延回写 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-leaf/README.md) |
-| `数字炸弹` | `数字炸弹` | `v1.0.3` | `danmu` | 纯网页架构（免装客户端可分享链接联机 `bomb.app.srelm.cn`），含精致桌游毛玻璃 / 悬浮极简双套可切换 UI、交互式新手向导、紧凑竖版居中控制台、OBS `3:4`/`4:3`/`16:9` 小卡片、7 种消除模式（纯色单格冷热雷达）与 6 主题自定义 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-bomb/README.md) |
+| `把你电脑锁起来` | `Srelm锁链整蛊` | `v1.1.17` | `danmu` / `gift` / `guard` / `superchat` / `interact` | 直播事件换算为锁链计数，支持全屏覆盖、窗口跟随与 OBS 浏览器源，接入 `eventRules`（含翻倍与导入导出）、运行权限/UIPI 实时诊断与 9 步引导 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-chain/README.md) |
+| `我爱捡叶子` | `捡叶子模拟器` | `v1.0.11` | `gift` / `guard` / `superchat` | Vue 3 + PixiJS v8 互动挂机游戏，含 25 节点技能树、特殊叶合批渲染、SSE `Last-Event-ID` 补发、`pending-events.json` 队列、`.prev.bak` 恢复与端口顺延回写（仅计费礼物/SC/大航海触发） | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-leaf/README.md) |
+| `数字炸弹` | `数字炸弹` | `v1.0.4` | `danmu` | 纯网页架构（免装客户端可分享链接联机 `bomb.app.srelm.cn`），含精致桌游毛玻璃 / 悬浮极简双套可切换 UI、交互式新手向导、单机对局持久化恢复、紧凑竖版居中控制台、OBS `3:4`/`4:3`/`16:9` 小卡片、7 种消除模式（纯色单格冷热雷达）与 6 主题自定义 | 已纳入 `Setup` / `bundle` / 在线更新 | [README](./plugins/srelm-bomb/README.md) |
 
 > 本工作区仅维护官方开源免费插件；官方精选商业闭源插件由官方门户 [https://app.srelm.cn/plugins](https://app.srelm.cn/plugins) 与底座内置在线安装/热更新统一分发。
 
@@ -107,9 +107,9 @@
 
 | 发布产物 | 适合场景 | 包含内容 |
 | --- | --- | --- |
-| `Setup` | Windows 一键安装与覆盖升级 | 安装向导，可选预装 `把你电脑锁起来 v1.1.16`、`我爱捡叶子 v1.0.10`、`数字炸弹 v1.0.0` |
-| `bundle` | 绿色便携、开箱即用 | 底座 `v1.4.2` + 上述 3 个官方插件全部预装启用 |
-| `base` | 仅用底座或开发第三方插件 | 底座 `v1.4.2` 核心程序，不含预装插件 |
+| `Setup` | Windows 一键安装与覆盖升级 | 安装向导，可选预装 `把你电脑锁起来 v1.1.17`、`我爱捡叶子 v1.0.11`、`数字炸弹 v1.0.4` |
+| `bundle` | 绿色便携、开箱即用 | 底座 `v1.4.3` + 上述 3 个官方插件全部预装启用 |
+| `base` | 仅用底座或开发第三方插件 | 底座 `v1.4.3` 核心程序，不含预装插件 |
 | `plugin` | 已有底座单独安装或更新 | 各官方插件的独立 ZIP 包 |
 
 > 压缩包解压后请保留完整目录。程序默认以**便携模式**运行：配置、DPAPI 加密登录会话与插件数据均保存在主程序所在目录（`plugin-data/<插件名>/`）。运行日志当前仅保留在本次进程内存中，退出程序后不自动落盘。
@@ -119,7 +119,7 @@
 - **运行环境**：Windows 10 / 11 x64 · Microsoft Edge WebView2 Runtime · 主程序所在目录对当前用户可写
 
 ```text
-1. 解压发布 ZIP（或运行 SrelmB站玩法连接器-Setup-v1.4.2.exe 安装）
+1. 解压发布 ZIP（或运行 SrelmB站玩法连接器-Setup-v1.4.3.exe 安装）
 2. 启动 SrelmB站玩法连接器.exe
 3. 在「直播连接」页使用手机 B 站客户端扫码登录
 4. 输入直播间号并点击连接
@@ -186,7 +186,7 @@
 powershell -ExecutionPolicy Bypass -File .\scripts\test-all.ps1
 
 # 2. 一键构建底座、两个统一打包插件并生成发布 ZIP 与 Setup 安装程序
-powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1 -Version 1.4.2 -Package
+powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1 -Version 1.4.3 -Package
 ```
 
 <details>
@@ -198,7 +198,7 @@ go vet ./...
 go test -race -count=1 ./internal/... ./cmd/base ./cmd/gui-wails
 
 # 单独构建底座桌面端（需先在 cmd/gui-wails/frontend 执行 npm ci && npm run build）
-powershell -ExecutionPolicy Bypass -File .\scripts\build-app.ps1 -Version 1.4.2
+powershell -ExecutionPolicy Bypass -File .\scripts\build-app.ps1 -Version 1.4.3
 
 # 单独构建各官方插件
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-chain\scripts\build.ps1
@@ -206,18 +206,18 @@ powershell -ExecutionPolicy Bypass -File .\plugins\srelm-leaf\scripts\build.ps1
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-bomb\scripts\build.ps1
 
 # 单独执行统一发布打包（生成 base / bundle / 两个已合入插件 ZIP / Setup / SHA256SUMS.txt）
-powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version 1.4.2
+powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version 1.4.3
 ```
 
 `package-release.ps1` 会校验版本号、`README.md` 与 `docs/BASE-ARCHITECTURE.md` 存在性及敏感运行数据隔离，在 `dist/` 生成：
 
 ```text
-dist/srelm-live-connector-v1.4.2-base.zip
-dist/srelm-live-connector-v1.4.2-bundle.zip
-dist/srelm-chain-prank-v1.1.16-plugin.zip
-dist/srelm-leaf-simulator-v1.0.10-plugin.zip
-dist/srelm-number-bomb-v1.0.0-plugin.zip
-dist/SrelmB站玩法连接器-Setup-v1.4.2.exe
+dist/srelm-live-connector-v1.4.3-base.zip
+dist/srelm-live-connector-v1.4.3-bundle.zip
+dist/srelm-chain-prank-v1.1.17-plugin.zip
+dist/srelm-leaf-simulator-v1.0.11-plugin.zip
+dist/srelm-number-bomb-v1.0.4-plugin.zip
+dist/SrelmB站玩法连接器-Setup-v1.4.3.exe
 dist/SHA256SUMS.txt
 ```
 

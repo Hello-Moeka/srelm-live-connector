@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"srelm-bomb/internal/dedup"
 	"srelm-bomb/internal/game"
@@ -18,11 +19,17 @@ type Coordinator struct {
 	dedup   *dedup.EventWindow
 	mp      *multiplayer.Client
 
-	mu        sync.RWMutex
-	serverURL string
-	events    int64
-	listeners []func(game.StateSnapshot)
-	onWarn    func(string)
+	mu           sync.RWMutex
+	persistMu    sync.Mutex
+	serverURL    string
+	events       int64
+	sessionDirty bool
+	settingsDirty bool
+	stopCh       chan struct{}
+	doneCh       chan struct{}
+	closed       bool
+	listeners    []func(game.StateSnapshot)
+	onWarn       func(string)
 }
 
 func New(dataDir string, cfg pluginconfig.Config, initialSettings game.Settings, onWarn func(string)) *Coordinator {
@@ -38,7 +45,35 @@ func New(dataDir string, cfg pluginconfig.Config, initialSettings game.Settings,
 		engine:    game.NewEngine(initialSettings),
 		dedup:     dedup.NewEventWindow(dedup.DefaultWindowTTL, dedup.DefaultMaxItems),
 		serverURL: strings.TrimSpace(cfg.ServerURL),
+		stopCh:    make(chan struct{}),
+		doneCh:    make(chan struct{}),
 		onWarn:    onWarn,
+	}
+	// Restore persisted single-player session if present.
+	if strings.TrimSpace(dataDir) != "" {
+		if sess, recovered, bak, err := game.LoadSession(dataDir); err != nil {
+			if c.onWarn != nil {
+				c.onWarn("读取上次对局进度失败，已从待机状态启动：" + err.Error())
+			}
+		} else if sess != nil {
+			if rerr := c.engine.RestoreSession(*sess); rerr != nil {
+				if c.onWarn != nil {
+					c.onWarn("恢复上次对局进度失败，已从待机状态启动：" + rerr.Error())
+				}
+			} else {
+				c.dedup.Restore(sess.SeenEventIDs)
+				if c.onWarn != nil {
+					if recovered {
+						c.onWarn(fmt.Sprintf("主进度文件损坏（已隔离至 %s），已从上一代备份恢复对局：%s", bak, sess.Summary()))
+					} else if sess.Phase != game.PhaseIdle || len(sess.Players) > 1 {
+						c.onWarn("已恢复上次对局进度：" + sess.Summary())
+					}
+				}
+			}
+		}
+		go c.runCheckpointLoop()
+	} else {
+		close(c.doneCh)
 	}
 	c.mp = multiplayer.NewClient(multiplayer.Callbacks{
 		OnState: func(snap game.StateSnapshot) {
@@ -127,17 +162,91 @@ func (c *Coordinator) ApplyConfig(cfg pluginconfig.Config) {
 	}
 }
 
+func (c *Coordinator) runCheckpointLoop() {
+	defer close(c.doneCh)
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			c.flushDirty()
+		case <-c.stopCh:
+			return
+		}
+	}
+}
+
 func (c *Coordinator) persistSettings(s game.Settings) {
-	if err := game.SaveSettings(c.dataDir, s); err != nil && c.onWarn != nil {
-		c.onWarn("保存玩法设置失败：" + err.Error())
+	c.persistMu.Lock()
+	defer c.persistMu.Unlock()
+	if err := game.SaveSettings(c.dataDir, s); err != nil {
+		c.mu.Lock()
+		c.settingsDirty = true
+		c.mu.Unlock()
+		if c.onWarn != nil {
+			c.onWarn("保存玩法设置失败：" + err.Error())
+		}
+		return
+	}
+	c.mu.Lock()
+	c.settingsDirty = false
+	c.mu.Unlock()
+}
+
+func (c *Coordinator) persistSession() {
+	if strings.TrimSpace(c.dataDir) == "" {
+		return
+	}
+	c.persistMu.Lock()
+	defer c.persistMu.Unlock()
+	sess := c.engine.ExportSession()
+	sess.SeenEventIDs = c.dedup.Snapshot(512)
+	if err := game.SaveSession(c.dataDir, sess); err != nil {
+		c.mu.Lock()
+		c.sessionDirty = true
+		c.mu.Unlock()
+		if c.onWarn != nil {
+			c.onWarn("保存对局进度失败：" + err.Error())
+		}
+		return
+	}
+	c.mu.Lock()
+	c.sessionDirty = false
+	c.mu.Unlock()
+}
+
+func (c *Coordinator) flushDirty() {
+	c.mu.RLock()
+	needSettings := c.settingsDirty
+	needSession := c.sessionDirty
+	c.mu.RUnlock()
+	if needSettings {
+		c.persistSettings(c.engine.Settings())
+	}
+	if needSession {
+		c.persistSession()
 	}
 }
 
 func (c *Coordinator) Flush() {
 	c.persistSettings(c.engine.Settings())
+	c.persistSession()
 }
 
 func (c *Coordinator) Close() {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	c.closed = true
+	c.mu.Unlock()
+	select {
+	case <-c.stopCh:
+	default:
+		close(c.stopCh)
+	}
+	<-c.doneCh
 	c.Flush()
 	c.mp.Leave()
 }
@@ -167,6 +276,7 @@ func (c *Coordinator) HandleBaseEvent(raw json.RawMessage) (handled bool, reason
 	}
 	res := c.engine.HandleDanmu("local", ev)
 	if res.Accepted {
+		c.persistSession()
 		c.notify(c.Snapshot())
 		return true, res.Kind
 	}
@@ -187,6 +297,7 @@ func (c *Coordinator) HandleDirectDanmu(ev game.DanmuEvent) game.StateSnapshot {
 	}
 	res := c.engine.HandleDanmu("local", ev)
 	if res.Accepted {
+		c.persistSession()
 		c.notify(c.Snapshot())
 	}
 	return c.Snapshot()
@@ -301,10 +412,12 @@ func (c *Coordinator) Dispatch(actionType string, payload json.RawMessage) (game
 	switch actionType {
 	case "start_signup":
 		snap := c.engine.StartSignup()
+		c.persistSession()
 		c.notify(c.Snapshot())
 		return snap, nil
 	case "stop_signup":
 		snap := c.engine.StopSignup()
+		c.persistSession()
 		c.notify(c.Snapshot())
 		return snap, nil
 	case "start_game":
@@ -312,6 +425,7 @@ func (c *Coordinator) Dispatch(actionType string, payload json.RawMessage) (game
 		if err != nil {
 			return snap, err
 		}
+		c.persistSession()
 		c.notify(c.Snapshot())
 		return snap, nil
 	case "reset_game":
@@ -322,6 +436,7 @@ func (c *Coordinator) Dispatch(actionType string, payload json.RawMessage) (game
 			_ = json.Unmarshal(payload, &rp)
 		}
 		snap := c.engine.ResetGame(rp.ClearViewers)
+		c.persistSession()
 		c.notify(c.Snapshot())
 		return snap, nil
 	case "guess":
@@ -336,14 +451,17 @@ func (c *Coordinator) Dispatch(actionType string, payload json.RawMessage) (game
 		if !res.Accepted {
 			return res.Snapshot, fmt.Errorf("%s", guessReason(res.Reason))
 		}
+		c.persistSession()
 		c.notify(c.Snapshot())
 		return res.Snapshot, nil
 	case "skip_turn":
 		snap := c.engine.SkipTurn()
+		c.persistSession()
 		c.notify(c.Snapshot())
 		return snap, nil
 	case "shuffle_players":
 		snap := c.engine.ShufflePlayers()
+		c.persistSession()
 		c.notify(c.Snapshot())
 		return snap, nil
 	case "add_player":
@@ -357,6 +475,7 @@ func (c *Coordinator) Dispatch(actionType string, payload json.RawMessage) (game
 		if !ok {
 			return snap, fmt.Errorf("无法添加（名称为空或人数已满）")
 		}
+		c.persistSession()
 		c.notify(c.Snapshot())
 		return snap, nil
 	case "remove_player":
@@ -367,10 +486,12 @@ func (c *Coordinator) Dispatch(actionType string, payload json.RawMessage) (game
 			return c.Snapshot(), fmt.Errorf("参数无效")
 		}
 		snap := c.engine.RemovePlayer(rp.ID)
+		c.persistSession()
 		c.notify(c.Snapshot())
 		return snap, nil
 	case "clear_viewers":
 		snap := c.engine.ClearViewers()
+		c.persistSession()
 		c.notify(c.Snapshot())
 		return snap, nil
 	case "update_settings":
@@ -380,6 +501,7 @@ func (c *Coordinator) Dispatch(actionType string, payload json.RawMessage) (game
 		}
 		snap := c.engine.UpdateSettings(next)
 		c.persistSettings(snap.Settings)
+		c.persistSession()
 		c.notify(c.Snapshot())
 		return snap, nil
 	default:

@@ -100,3 +100,56 @@ func (w *EventWindow) Len() int {
 	w.pruneLocked(w.now())
 	return len(w.seen)
 }
+
+// Snapshot returns up to maxIDs most recent non-expired event IDs for persistence.
+func (w *EventWindow) Snapshot(maxIDs int) []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	now := w.now()
+	w.pruneLocked(now)
+	if len(w.seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(w.order)-w.head)
+	seenOut := make(map[string]struct{}, len(w.seen))
+	for i := len(w.order) - 1; i >= w.head; i-- {
+		e := w.order[i]
+		if _, dup := seenOut[e.id]; dup {
+			continue
+		}
+		if cur, ok := w.seen[e.id]; ok && cur.Equal(e.seenAt) {
+			seenOut[e.id] = struct{}{}
+			out = append(out, e.id)
+			if maxIDs > 0 && len(out) >= maxIDs {
+				break
+			}
+		}
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out
+}
+
+// Restore seeds the deduplication window with previously persisted event IDs.
+func (w *EventWindow) Restore(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	now := w.now()
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, ok := w.seen[id]; ok {
+			continue
+		}
+		if len(w.seen) >= w.maxItems {
+			break
+		}
+		w.seen[id] = now
+		w.order = append(w.order, entry{id: id, seenAt: now})
+	}
+}

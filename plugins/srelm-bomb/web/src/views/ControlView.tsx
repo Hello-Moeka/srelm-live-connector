@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bomb,
   Check,
@@ -110,6 +110,17 @@ export function ControlView({ state, info, onState, onLeaveCloud, onToast }: Con
   const [allowAudDanmu, setAllowAudDanmu] = useState(true)
   const [sharedControl, setSharedControl] = useState(false)
   const [obsLayoutParam, setObsLayoutParam] = useState<OverlayLayout>(state.settings.overlayLayout)
+  const [settingsSync, setSettingsSync] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [localSettings, setLocalSettings] = useState<Settings>(state.settings)
+  const settingsTimerRef = useRef<number | null>(null)
+  const pendingSettingsRef = useRef<Settings | null>(null)
+  const settingsDirtyFromServerRef = useRef(false)
+
+  useEffect(() => {
+    if (!settingsDirtyFromServerRef.current && !pendingSettingsRef.current) {
+      setLocalSettings(state.settings)
+    }
+  }, [state.settings])
 
   useEffect(() => {
     if (state.multiplayer.serverUrl) {
@@ -200,19 +211,89 @@ export function ControlView({ state, info, onState, onLeaveCloud, onToast }: Con
     }
   }
 
-  const updateSettings = (patch: Partial<Settings>) => {
-    const next: Settings = { ...state.settings, ...patch }
-    void run('update_settings', next)
+  const commitSettingsNow = useCallback(async (next: Settings, keepalive = false) => {
+    if (settingsTimerRef.current !== null) {
+      window.clearTimeout(settingsTimerRef.current)
+      settingsTimerRef.current = null
+    }
+    pendingSettingsRef.current = null
+    setSettingsSync('saving')
+    try {
+      const res = await dispatchAction('update_settings', next, { keepalive })
+      if (res.state) onState(res.state)
+      if (!res.ok) {
+        pendingSettingsRef.current = next
+        setSettingsSync('error')
+        onToast(res.error || '保存设置失败', 'error')
+      } else {
+        settingsDirtyFromServerRef.current = false
+        setSettingsSync('saved')
+      }
+    } catch (e) {
+      pendingSettingsRef.current = next
+      setSettingsSync('error')
+      onToast(e instanceof Error ? e.message : '保存设置失败', 'error')
+    }
+  }, [onState, onToast])
+
+  useEffect(() => {
+    const flushOnHide = () => {
+      if (pendingSettingsRef.current) {
+        void commitSettingsNow(pendingSettingsRef.current, true)
+      }
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushOnHide()
+    }
+    window.addEventListener('beforeunload', flushOnHide)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('beforeunload', flushOnHide)
+      document.removeEventListener('visibilitychange', onVisibility)
+      if (settingsTimerRef.current !== null) {
+        window.clearTimeout(settingsTimerRef.current)
+        settingsTimerRef.current = null
+      }
+      if (pendingSettingsRef.current) {
+        void commitSettingsNow(pendingSettingsRef.current, true)
+      }
+    }
+  }, [commitSettingsNow])
+
+  const updateSettings = (patch: Partial<Settings>, debounced = false) => {
+    const base = pendingSettingsRef.current ?? localSettings
+    const next: Settings = { ...base, ...patch }
+    setLocalSettings(next)
+    pendingSettingsRef.current = next
+    settingsDirtyFromServerRef.current = true
+    setSettingsSync('saving')
+    if (debounced) {
+      if (settingsTimerRef.current !== null) {
+        window.clearTimeout(settingsTimerRef.current)
+      }
+      settingsTimerRef.current = window.setTimeout(() => {
+        settingsTimerRef.current = null
+        if (pendingSettingsRef.current) {
+          void commitSettingsNow(pendingSettingsRef.current)
+        }
+      }, 300)
+    } else {
+      void commitSettingsNow(next)
+    }
   }
 
   const updateCustomColor = (key: keyof CustomColors, value: string | number) => {
-    const baseColors = state.settings.customThemeEnabled
-      ? state.settings.customColors
-      : getThemePreset(state.settings.themeId).colors
-    updateSettings({
-      customThemeEnabled: true,
-      customColors: { ...baseColors, [key]: value },
-    })
+    const base = pendingSettingsRef.current ?? localSettings
+    const baseColors = base.customThemeEnabled
+      ? base.customColors
+      : getThemePreset(base.themeId).colors
+    updateSettings(
+      {
+        customThemeEnabled: true,
+        customColors: { ...baseColors, [key]: value },
+      },
+      true,
+    )
   }
 
   const handleSelectPresetTheme = (themeId: ThemeID) => {
@@ -494,14 +575,33 @@ export function ControlView({ state, info, onState, onLeaveCloud, onToast }: Con
               <div className="drawer-title">
                 {TAB_ITEMS.find((t) => t.id === tab)?.label}
               </div>
-              <button
-                type="button"
-                className="round-icon-btn"
-                title="收起面板"
-                onClick={() => setDrawerOpen(false)}
-              >
-                <X size={15} />
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {(tab === 'rules' || tab === 'theme') && (
+                  settingsSync === 'error' ? (
+                    <button
+                      type="button"
+                      className="mini-btn is-danger"
+                      onClick={() => {
+                        if (pendingSettingsRef.current) void commitSettingsNow(pendingSettingsRef.current)
+                      }}
+                    >
+                      保存失败 · 重试
+                    </button>
+                  ) : (
+                    <span style={{ fontSize: 11, opacity: 0.78 }}>
+                      {settingsSync === 'saving' ? '保存中…' : '已自动保存'}
+                    </span>
+                  )
+                )}
+                <button
+                  type="button"
+                  className="round-icon-btn"
+                  title="收起面板"
+                  onClick={() => setDrawerOpen(false)}
+                >
+                  <X size={15} />
+                </button>
+              </div>
             </header>
 
             <div className="drawer-body">
@@ -671,9 +771,9 @@ export function ControlView({ state, info, onState, onLeaveCloud, onToast }: Con
                           type="number"
                           min={1}
                           max={900}
-                          value={state.settings.minNumber}
+                          value={localSettings.minNumber}
                           disabled={!canManage}
-                          onChange={(e) => updateSettings({ minNumber: Number(e.target.value) || 1 })}
+                          onChange={(e) => updateSettings({ minNumber: Number(e.target.value) || 1 }, true)}
                         />
                       </label>
                       <label>
@@ -682,9 +782,9 @@ export function ControlView({ state, info, onState, onLeaveCloud, onToast }: Con
                           type="number"
                           min={9}
                           max={999}
-                          value={state.settings.maxNumber}
+                          value={localSettings.maxNumber}
                           disabled={!canManage}
-                          onChange={(e) => updateSettings({ maxNumber: Number(e.target.value) || 100 })}
+                          onChange={(e) => updateSettings({ maxNumber: Number(e.target.value) || 100 }, true)}
                         />
                       </label>
                     </div>
@@ -695,9 +795,9 @@ export function ControlView({ state, info, onState, onLeaveCloud, onToast }: Con
                           type="number"
                           min={1}
                           max={5}
-                          value={state.settings.bombCount}
+                          value={localSettings.bombCount}
                           disabled={!canManage}
-                          onChange={(e) => updateSettings({ bombCount: Number(e.target.value) || 1 })}
+                          onChange={(e) => updateSettings({ bombCount: Number(e.target.value) || 1 }, true)}
                         />
                       </label>
                       <label>
@@ -706,9 +806,9 @@ export function ControlView({ state, info, onState, onLeaveCloud, onToast }: Con
                           type="number"
                           min={2}
                           max={30}
-                          value={state.settings.maxPlayers}
+                          value={localSettings.maxPlayers}
                           disabled={!canManage}
-                          onChange={(e) => updateSettings({ maxPlayers: Number(e.target.value) || 12 })}
+                          onChange={(e) => updateSettings({ maxPlayers: Number(e.target.value) || 12 }, true)}
                         />
                       </label>
                     </div>
@@ -746,21 +846,21 @@ export function ControlView({ state, info, onState, onLeaveCloud, onToast }: Con
                         <input
                           type="text"
                           maxLength={24}
-                          value={state.settings.hostName}
+                          value={localSettings.hostName}
                           disabled={isMultiplayer}
-                          onChange={(e) => updateSettings({ hostName: e.target.value })}
+                          onChange={(e) => updateSettings({ hostName: e.target.value }, true)}
                         />
                       </label>
                       <label>
-                        音量 {Math.round(state.settings.soundVolume * 100)}%
+                        音量 {Math.round(localSettings.soundVolume * 100)}%
                         <input
                           type="range"
                           className="ui-slider"
                           min={0}
                           max={1}
                           step={0.05}
-                          value={state.settings.soundVolume}
-                          onChange={(e) => updateSettings({ soundVolume: Number(e.target.value) })}
+                          value={localSettings.soundVolume}
+                          onChange={(e) => updateSettings({ soundVolume: Number(e.target.value) }, true)}
                         />
                       </label>
                     </div>
@@ -892,14 +992,14 @@ export function ControlView({ state, info, onState, onLeaveCloud, onToast }: Con
                     </div>
                     <label className="slider-row">
                       <span>
-                        底板不透明度 <strong className="num-font">{state.settings.customColors.boardBgOpacity}%</strong>
+                        底板不透明度 <strong className="num-font">{localSettings.customColors.boardBgOpacity}%</strong>
                       </span>
                       <input
                         type="range"
                         className="ui-slider"
                         min={0}
                         max={100}
-                        value={state.settings.customColors.boardBgOpacity}
+                        value={localSettings.customColors.boardBgOpacity}
                         onChange={(e) => updateCustomColor('boardBgOpacity', Number(e.target.value))}
                       />
                     </label>

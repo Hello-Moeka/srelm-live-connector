@@ -104,12 +104,13 @@ func TestEventRulesRoundTripThroughChainPlugin(t *testing.T) {
 			},
 		}},
 	}
-	draftView, err := app.SaveEventRuleDraft(manifest.Name, doc)
-	if err != nil {
+	// 预置旧版遗留草稿，验证 ApplyEventRules 成功后会自动清理
+	legacyDraftPath := filepath.Join(pluginData, eventRuleDraftFile)
+	if err := os.WriteFile(legacyDraftPath, []byte(`{"schemaVersion":1,"rules":[]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if !draftView.Dirty {
-		t.Fatal("saving a changed draft should report dirty")
+	if _, err := app.SaveEventRuleDraft(manifest.Name, doc); err == nil {
+		t.Fatal("SaveEventRuleDraft should reject after draft mode removal")
 	}
 
 	rule := doc.Rules[0]
@@ -146,6 +147,9 @@ func TestEventRulesRoundTripThroughChainPlugin(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(pluginData, "rules.json.bak")); err != nil {
 		t.Fatalf("rules backup missing: %v", err)
 	}
+	if _, err := os.Stat(legacyDraftPath); !os.IsNotExist(err) {
+		t.Fatalf("legacy draft file should be cleaned up on apply, stat err=%v", err)
+	}
 
 	mulDoc := eventrules.Document{
 		SchemaVersion: eventrules.SchemaVersion,
@@ -163,9 +167,6 @@ func TestEventRulesRoundTripThroughChainPlugin(t *testing.T) {
 				Value: 2,
 			},
 		}},
-	}
-	if _, err := app.SaveEventRuleDraft(manifest.Name, mulDoc); err != nil {
-		t.Fatalf("save multiply draft: %v", err)
 	}
 	mulResult, err := app.TestEventRule(manifest.Name, mulDoc.Rules[0], eventrules.TestInput{
 		GiftName: "摩天轮",

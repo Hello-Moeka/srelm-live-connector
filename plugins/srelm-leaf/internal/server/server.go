@@ -115,13 +115,21 @@ type Server struct {
 	actualPort int
 	now        func() time.Time
 
-	mu           sync.Mutex
-	clients      map[chan []byte]struct{}
-	history      []bufferedEvent
-	nextSeq      uint64
-	closed       bool
-	shuttingDown atomic.Bool
-	notifyMu     sync.Mutex
+	mu              sync.Mutex
+	clients         map[chan []byte]struct{}
+	history         []bufferedEvent
+	pending         []storage.PendingEventRecord
+	pendingDirty    bool
+	pendingTimer    *time.Timer
+	pendingMaxTimer *time.Timer
+	pendingClosed   bool
+	pendingWriteMu  sync.Mutex
+	pendingStopCh   chan struct{}
+	pendingDoneCh   chan struct{}
+	nextSeq         uint64
+	closed          bool
+	shuttingDown    atomic.Bool
+	notifyMu        sync.Mutex
 }
 
 func newBootID() string {
@@ -166,11 +174,36 @@ func New(opts Options) (*Server, error) {
 	}
 
 	s := &Server{
-		opts:       opts,
-		writeToken: writeToken,
-		bootID:     newBootID(),
-		now:        time.Now,
-		clients:    make(map[chan []byte]struct{}),
+		opts:          opts,
+		writeToken:    writeToken,
+		bootID:        newBootID(),
+		now:           time.Now,
+		clients:       make(map[chan []byte]struct{}),
+		pendingStopCh: make(chan struct{}),
+		pendingDoneCh: make(chan struct{}),
+	}
+
+	if opts.Store != nil {
+		if loaded, err := opts.Store.LoadPendingEvents(s.now()); err != nil {
+			if opts.OnWarn != nil {
+				opts.OnWarn("load pending-events failed: " + err.Error())
+			}
+		} else if len(loaded) > 0 {
+			s.pending = loaded
+			for _, rec := range loaded {
+				s.nextSeq++
+				frame := []byte(fmt.Sprintf("id: %s:%d\nevent: leaf_event\ndata: %s\n\n", s.bootID, s.nextSeq, rec.Payload))
+				s.history = append(s.history, bufferedEvent{
+					seq:       s.nextSeq,
+					frame:     frame,
+					ts:        rec.TS,
+					delivered: false,
+				})
+			}
+		}
+		go s.runPendingCheckpointLoop()
+	} else {
+		close(s.pendingDoneCh)
 	}
 
 	mux := http.NewServeMux()
@@ -406,6 +439,113 @@ func (s *Server) pruneHistoryLocked(now time.Time) {
 	}
 }
 
+func (s *Server) runPendingCheckpointLoop() {
+	defer close(s.pendingDoneCh)
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			s.flushPendingEvents(false)
+		case <-s.pendingStopCh:
+			return
+		}
+	}
+}
+
+func (s *Server) schedulePendingFlushLocked() {
+	if s.opts.Store == nil || s.pendingClosed {
+		return
+	}
+	s.pendingDirty = true
+	if s.pendingTimer == nil {
+		s.pendingTimer = time.AfterFunc(200*time.Millisecond, func() {
+			s.flushPendingEvents(false)
+		})
+	}
+	if s.pendingMaxTimer == nil {
+		s.pendingMaxTimer = time.AfterFunc(1*time.Second, func() {
+			s.flushPendingEvents(false)
+		})
+	}
+}
+
+// FlushPendingEvents synchronously persists any pending offline leaf events.
+func (s *Server) FlushPendingEvents() {
+	s.flushPendingEvents(false)
+}
+
+func (s *Server) flushPendingEvents(closeAfter bool) {
+	if s.opts.Store == nil {
+		return
+	}
+	s.pendingWriteMu.Lock()
+	defer s.pendingWriteMu.Unlock()
+
+	s.mu.Lock()
+	if closeAfter {
+		s.pendingClosed = true
+	}
+	if s.pendingTimer != nil {
+		s.pendingTimer.Stop()
+		s.pendingTimer = nil
+	}
+	if s.pendingMaxTimer != nil {
+		s.pendingMaxTimer.Stop()
+		s.pendingMaxTimer = nil
+	}
+	if !s.pendingDirty {
+		s.mu.Unlock()
+		return
+	}
+	snapshot := append([]storage.PendingEventRecord(nil), s.pending...)
+	s.pendingDirty = false
+	s.mu.Unlock()
+
+	if err := s.opts.Store.SavePendingEvents(snapshot, s.now()); err != nil {
+		s.mu.Lock()
+		s.pendingDirty = true
+		s.mu.Unlock()
+		if s.opts.OnWarn != nil {
+			s.opts.OnWarn("save pending-events failed: " + err.Error())
+		}
+	}
+}
+
+func (s *Server) ackPendingEventIDs(seenIDs []string) {
+	if s.opts.Store == nil || len(seenIDs) == 0 {
+		return
+	}
+	seenSet := make(map[string]struct{}, len(seenIDs))
+	for _, id := range seenIDs {
+		if id != "" {
+			seenSet[id] = struct{}{}
+		}
+	}
+	if len(seenSet) == 0 {
+		return
+	}
+	s.mu.Lock()
+	if len(s.pending) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	filtered := make([]storage.PendingEventRecord, 0, len(s.pending))
+	removed := 0
+	for _, rec := range s.pending {
+		if _, ok := seenSet[rec.ID]; ok {
+			removed++
+			continue
+		}
+		filtered = append(filtered, rec)
+	}
+	if removed > 0 {
+		s.pending = filtered
+		s.schedulePendingFlushLocked()
+	}
+	s.mu.Unlock()
+}
+
 func (s *Server) BroadcastLeafEvent(ev bridge.LeafEvent) {
 	payload, err := json.Marshal(ev)
 	if err != nil {
@@ -426,6 +566,27 @@ func (s *Server) BroadcastLeafEvent(ev bridge.LeafEvent) {
 			sent++
 		default:
 			// Slow client drops frame rather than stalling stdin loop
+		}
+	}
+
+	if ev.ID != "" {
+		exists := false
+		for _, rec := range s.pending {
+			if rec.ID == ev.ID {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			s.pending = append(s.pending, storage.PendingEventRecord{
+				ID:      ev.ID,
+				TS:      now,
+				Payload: append(json.RawMessage(nil), payload...),
+			})
+			if len(s.pending) > storage.MaxPendingEvents {
+				s.pending = append([]storage.PendingEventRecord(nil), s.pending[len(s.pending)-storage.MaxPendingEvents:]...)
+			}
+			s.schedulePendingFlushLocked()
 		}
 	}
 
@@ -455,6 +616,15 @@ func (s *Server) notifyClientsCount() {
 
 func (s *Server) Close(ctx context.Context) error {
 	s.shuttingDown.Store(true)
+	if s.opts.Store != nil {
+		select {
+		case <-s.pendingStopCh:
+		default:
+			close(s.pendingStopCh)
+		}
+		<-s.pendingDoneCh
+		s.flushPendingEvents(true)
+	}
 	s.mu.Lock()
 	if !s.closed {
 		s.closed = true
@@ -510,6 +680,7 @@ func (s *Server) subscribeClient(lastSeq uint64, hasLastSeq bool) (chan []byte, 
 
 	s.pruneHistoryLocked(now)
 	var replay [][]byte
+	seenReplay := make(map[string]struct{})
 	for i := range s.history {
 		item := &s.history[i]
 		shouldReplay := false
@@ -521,6 +692,32 @@ func (s *Server) subscribeClient(lastSeq uint64, hasLastSeq bool) (chan []byte, 
 		if shouldReplay {
 			replay = append(replay, item.frame)
 			item.delivered = true
+			seenReplay[string(item.frame)] = struct{}{}
+		}
+	}
+	if !hasLastSeq && len(s.pending) > 0 {
+		cutoff := now.Add(-storage.PendingEventsTTL)
+		for _, rec := range s.pending {
+			if !rec.TS.IsZero() && rec.TS.Before(cutoff) {
+				continue
+			}
+			frame := []byte(fmt.Sprintf("id: %s:pending-%s\nevent: leaf_event\ndata: %s\n\n", s.bootID, rec.ID, rec.Payload))
+			if _, dup := seenReplay[string(frame)]; dup {
+				continue
+			}
+			// 避免与刚刚已放入 history 的同 payload 事件重复补发
+			payloadMarker := string(rec.Payload)
+			alreadySent := false
+			for existing := range seenReplay {
+				if strings.Contains(existing, payloadMarker) {
+					alreadySent = true
+					break
+				}
+			}
+			if !alreadySent {
+				replay = append(replay, frame)
+				seenReplay[string(frame)] = struct{}{}
+			}
 		}
 	}
 
@@ -793,6 +990,14 @@ func (s *Server) handlePutState(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "internal server error", http.StatusInternalServerError)
 		}
 		return
+	}
+	if patch.Save.Set && len(patch.Save.Raw) > 0 {
+		var saveMeta struct {
+			SeenEventIDs []string `json:"seenEventIds"`
+		}
+		if json.Unmarshal(patch.Save.Raw, &saveMeta) == nil && len(saveMeta.SeenEventIDs) > 0 {
+			s.ackPendingEventIDs(saveMeta.SeenEventIDs)
+		}
 	}
 	if patch.CustomDrops.Set || (patch.Save.Set && patch.Save.Raw == nil) {
 		_, _ = s.opts.Store.PruneOrphanDrops(1 * time.Minute)

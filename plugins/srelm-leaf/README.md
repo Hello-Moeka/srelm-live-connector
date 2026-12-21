@@ -2,7 +2,7 @@
 
 `我爱捡叶子` 是面向 `SrelmB站玩法连接器` 的交互式挂机掉落玩法插件（规格详情见 [REA_SPEC.md](./docs/REA_SPEC.md)），将直播间的礼物、上舰与醒目留言（SC）实时转化为游戏内叶片掉落、4 类特殊叶连锁、25 节点技能树升级、扎袋 QTE 结算与自定义礼物图鉴掉落，并通过本地浏览器源与 OBS 呈现。
 
-当前版本：`v1.0.10` · 稳定 ID (`name`)：`捡叶子模拟器`
+当前版本：`v1.0.11` · 稳定 ID (`name`)：`捡叶子模拟器`
 
 ---
 
@@ -21,7 +21,7 @@
 ## 安装与访问入口
 
 - **在线安装 / 热更新**：在底座「插件」页直接点击「在线安装」或「热更新」。
-- **离线导入 / 覆盖更新**：在底座「插件」页导入或更新统一发布包 `srelm-leaf-simulator-v1.0.10-plugin.zip`（独立脚本产物为 `捡叶子模拟器_v1.0.10.zip`）。
+- **离线导入 / 覆盖更新**：在底座「插件」页导入或更新统一发布包 `srelm-leaf-simulator-v1.0.11-plugin.zip`（独立脚本产物为 `捡叶子模拟器_v1.0.11.zip`）。
 - **常用页面地址**（默认端口 `17882`，仅监听 `127.0.0.1`，URL 自动附带本地持久化固定 Token）：
   - **OBS 浏览器源**：`http://127.0.0.1:<端口>/?token=<browserToken>`（可在底座详情页点击「复制 OBS 地址」）；
   - **浏览器调试模式**：`http://127.0.0.1:<端口>/?debug=1&token=<browserToken>`（可在详情页点击「复制调试地址」）；
@@ -31,7 +31,9 @@
 
 ---
 
-## 核心特性与近期优化（至 `v1.0.10`）
+## 核心特性与近期优化（至 `v1.0.11`）
+
+- **计费事件精确过滤与持久化恢复升级（v1.0.11）**：修复点赞/弹幕/互动/系统及 0 元免费礼物误计入状态看板事件数的问题，仅由有效计费的 `gift`（总价 `> 0`）、`superchat`（金额 `> 0`）与 `guard`（金额 `> 0`）触发掉落；新增 `pending-events.json` 持久化补发队列与 `game-state.json` `.prev.bak` 损坏回写恢复，设置面板顶部增加 4 态同步徽标与未添加标签草稿提醒。
 
 - **全量审计安全与多端协同加固（v1.0.10）**：新增单写主控交互租约（`30s` TTL）与 `SaveDataV3.seenEventIds` 持久化去重水位，防止浏览器与 OBS 同开时相互覆盖与重连重复计分；会话 Cookie 按端口隔离并改为 HMAC-SHA256 派生只读值（不直接存放 `writeToken`），`/api/*` 阻断跨端口 `same-site` 与端口不符 `Origin`，放行外部链接携带 `?token=` 的顶层导航；SSE `id` 加入进程 `bootID` 前缀并按实际投递成功数标记 `delivered`；`config.json` 损坏重命名隔离自愈；收敛自定义掉落物图片校验白名单拒绝 `image/x-icon`；修复教程叶跳过 `onScreen` 下溢、缩略图 `ObjectURL` 泄漏与高价值状态 `500ms` 防抖落盘。
 
@@ -58,8 +60,11 @@
 | 文件 / 目录 | 作用与健壮性保障 |
 | --- | --- |
 | `config.json` | 浏览器源端口配置（端口顺延时自动原子回写，保留其余字段） |
-| `game-state.json` | 游戏进度存档、音频/白名单/着色器设置及自定义掉落规则元数据（启动时自动兼容迁移旧版浏览器 `localStorage` 数据，改端口或切换 OBS 不丢档） |
+| `game-state.json` | 游戏进度存档、音频/白名单/着色器设置及自定义掉落规则元数据（原子双写保留 `.prev.bak`；主文件损坏时自动隔离为 `.corrupt-*.bak` 并从 `.prev.bak` 恢复且回写主路径；启动时兼容迁移旧版浏览器 `localStorage` 数据） |
+| `pending-events.json` | 待确认的计费事件持久化队列（最多 256 条、24h TTL，L2 防抖 + 15s 重试 + 退出刷盘，支持 `.prev.bak` 恢复与 SSE 重连补发；前端依据 `seenEventIds` 确认清理） |
 | `drops/` | 自定义礼物掉落图片资源（启动时自动同步与缓存迁移） |
+
+> **触发事件范围说明**：本插件仅由有效计费的 `gift`（总价 `> 0`）、`superchat`（金额 `> 0`）与 `guard`（金额 `> 0`）事件触发掉落；`danmu`、`interact`（点赞/入场/关注/分享）、`system` 与 0 元免费礼物均静默忽略，不计入状态看板的「事件数」或「丢弃数」。设置面板顶部内置 4 态同步状态徽标（保存中 / 已自动保存 / 保存失败·点击重试），并对未加入标签列表的输入草稿显示提醒。
 
 ---
 
@@ -86,7 +91,7 @@ Set-Location ..\..
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-leaf\scripts\build.ps1
 ```
 
-独立构建产物输出至 `plugins\srelm-leaf\dist\捡叶子模拟器\` 与 `plugins\srelm-leaf\dist\捡叶子模拟器_v1.0.10.zip`，并已纳入仓库根 `.\scripts\test-all.ps1`、`.\scripts\build-all.ps1` 与 `.\scripts\package-release.ps1`（生成统一发布包 `dist\srelm-leaf-simulator-v1.0.10-plugin.zip`）。
+独立构建产物输出至 `plugins\srelm-leaf\dist\捡叶子模拟器\` 与 `plugins\srelm-leaf\dist\捡叶子模拟器_v1.0.11.zip`，并已纳入仓库根 `.\scripts\test-all.ps1`、`.\scripts\build-all.ps1` 与 `.\scripts\package-release.ps1`（生成统一发布包 `dist\srelm-leaf-simulator-v1.0.11-plugin.zip`）。
 
 ---
 

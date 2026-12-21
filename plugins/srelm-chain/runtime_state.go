@@ -77,6 +77,15 @@ func configureRuntimeState(path string) (int, error) {
 				_ = os.WriteFile(backup, raw, 0600)
 			}
 		}
+		if prevState, prevErr := readRuntimeState(path + ".prev.bak"); prevErr == nil {
+			if prevRaw, rerr := os.ReadFile(path + ".prev.bak"); rerr == nil {
+				_ = fsutil.WriteFileAtomic(path, prevRaw, 0600)
+			}
+			restoreSeenEventIDs(prevState.SeenEventIDs)
+			st.RestorePersisted(prevState.Count)
+			protocolLog("warn", fmt.Sprintf("运行状态文件已损坏（已隔离至 %s），已从上一代备份 .prev.bak 自动恢复", backup))
+			return prevState.Count, nil
+		}
 		restoreSeenEventIDs(nil)
 		st.RestorePersisted(0)
 		return 0, err
@@ -165,7 +174,7 @@ func (s *runtimeStateStore) flush(closeAfter bool) error {
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err == nil {
 		data = append(data, '\n')
-		err = fsutil.WriteFileAtomic(path, data, 0600)
+		err = fsutil.WriteFileAtomicWithBackup(path, data, 0600)
 	}
 	if err == nil {
 		return nil
@@ -174,7 +183,7 @@ func (s *runtimeStateStore) flush(closeAfter bool) error {
 	s.mu.Lock()
 	s.dirty = true
 	if !closeAfter && !s.closed && s.timer == nil && s.path != "" {
-		s.timer = time.AfterFunc(5*time.Second, func() {
+		s.timer = time.AfterFunc(15*time.Second, func() {
 			if retryErr := s.flush(false); retryErr != nil {
 				protocolLog("error", "保存运行状态失败："+retryErr.Error())
 			}

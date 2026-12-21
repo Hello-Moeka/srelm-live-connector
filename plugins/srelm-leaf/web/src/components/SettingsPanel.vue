@@ -1,5 +1,22 @@
 <template>
   <div class="hb-scroll-pane">
+    <div style="display: flex; justify-content: flex-end; align-items: center; margin-bottom: 10px;">
+      <button
+        v-if="syncPhase === 'error'"
+        type="button"
+        class="hb-stamp"
+        style="cursor: pointer; border-color: #d9534f; color: #ff8e88;"
+        @click="retrySync"
+      >
+        ⚠ 同步失败，点击重试
+      </button>
+      <span v-else-if="syncPhase === 'saving'" class="hb-stamp" style="color: var(--hb-gold-bright);">
+        ⟳ 正在自动保存…
+      </span>
+      <span v-else class="hb-stamp" style="opacity: 0.9;">
+        ✓ 设置已自动保存
+      </span>
+    </div>
     <div class="hb-settings-grid">
       <!-- 1. Gift Trigger Whitelist (Native Chinese IME + Tag Chips) -->
       <section class="hb-card hb-tape hb-section-card">
@@ -48,6 +65,14 @@
           <button class="hb-btn hb-btn-brass" type="button" @click="addTagsFromInput">添加</button>
           <button class="hb-btn" type="button" @click="resetWhitelist">恢复全部 (*)</button>
         </div>
+        <p
+          v-if="newTagInput.trim().length > 0"
+          class="hb-section-desc"
+          style="color: var(--hb-gold-bright); margin-top: 4px;"
+          data-testid="whitelist-pending-hint"
+        >
+          有未添加的礼物名「{{ newTagInput.trim() }}」，请按回车或点击「添加」使其生效。
+        </p>
       </section>
 
       <!-- 2. Progress Bar Display Mode -->
@@ -200,7 +225,12 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { flushStateSync } from '../bridge/persistence';
+import {
+  flushStateSync,
+  onSyncPhaseChange,
+  retryStateSync,
+  type StateSyncPhase,
+} from '../bridge/persistence';
 import {
   addCustomDrop,
   CustomDropItem,
@@ -266,6 +296,12 @@ const currentCustomDropModeDesc = computed(
 const tags = ref<string[]>([]);
 const newTagInput = ref('');
 const filterPreview = ref(getGiftFilterPreview());
+const syncPhase = ref<StateSyncPhase>('idle');
+let stopSyncWatch: (() => void) | null = null;
+
+function retrySync() {
+  retryStateSync();
+}
 
 function syncTagsFromStorage() {
   const raw = getGiftFilterRaw()
@@ -501,12 +537,17 @@ watch(
 );
 
 onMounted(() => {
+  stopSyncWatch = onSyncPhaseChange((phase) => {
+    syncPhase.value = phase;
+  });
   syncTagsFromStorage();
   if (uiState.masterVolume > 0) lastNonZeroVolume = uiState.masterVolume;
   void refreshDropsAndThumbs();
 });
 
 onUnmounted(() => {
+  stopSyncWatch?.();
+  stopSyncWatch = null;
   panelDisposed = true;
   thumbRefreshSeq++;
   revokeAllThumbs();

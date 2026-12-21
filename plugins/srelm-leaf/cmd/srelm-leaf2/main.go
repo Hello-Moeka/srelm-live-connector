@@ -26,7 +26,7 @@ import (
 
 const (
 	pluginName    = "捡叶子模拟器"
-	pluginVersion = "1.0.10"
+	pluginVersion = "1.0.11"
 )
 
 type pluginStatus struct {
@@ -380,8 +380,9 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 		dispatch := func(msg ipc.Message) {
 			switch msg.Type {
 			case "event":
-				handlePluginEvent(msg.Payload, dedupWin, srv, status, warnLimited)
-				eventStatusThrottler.Trigger()
+				if handlePluginEvent(msg.Payload, dedupWin, srv, status, warnLimited) {
+					eventStatusThrottler.Trigger()
+				}
 			case "command":
 				handlePluginCommand(msg.ID, msg.Payload, activePort, browserToken, dataDir, status, writer)
 			}
@@ -425,6 +426,7 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 			return writer.Pong(msg.ID)
 		case "shutdown":
 			eventStatusThrottler.Stop()
+			srv.FlushPendingEvents()
 			return errStop
 		case "hello":
 			return nil
@@ -468,21 +470,24 @@ func handlePluginEvent(
 	srv *server.Server,
 	status *pluginStatus,
 	warnLimited func(string, string),
-) {
+) bool {
 	kind, leaf, err := bridge.ParseAndMap(raw)
 	if err != nil {
 		status.recordDiscarded("invalid")
 		warnLimited("log-ev-invalid", err.Error())
-		return
+		return true
 	}
-	if leaf != nil {
-		if !dedupWin.MarkIfNew(leaf.ID) {
-			status.recordDiscarded("duplicate")
-			return
-		}
-		srv.BroadcastLeafEvent(*leaf)
+	// 仅付费礼物、醒目留言 (SC) 与大航海会产出 leaf；点赞/弹幕/系统/免费礼物直接忽略，不计入事件。
+	if leaf == nil {
+		return false
 	}
+	if !dedupWin.MarkIfNew(leaf.ID) {
+		status.recordDiscarded("duplicate")
+		return true
+	}
+	srv.BroadcastLeafEvent(*leaf)
 	status.recordEvent(kind)
+	return true
 }
 
 func handlePluginCommand(

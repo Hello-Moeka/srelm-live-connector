@@ -66,7 +66,7 @@ func TestParseAndMapEvents(t *testing.T) {
 		t.Fatalf("expected error for legacy gift fields")
 	}
 
-	// Valid danmu does not produce leaves
+	// Non-billable events (danmu, interact/like, system) and free gifts are silently ignored
 	rawDanmu := json.RawMessage(`{
 		"schemaVersion":1,
 		"id":"ev-4",
@@ -76,8 +76,36 @@ func TestParseAndMapEvents(t *testing.T) {
 		"data":{"text":"你好"}
 	}`)
 	kind, leaf, err = ParseAndMap(rawDanmu)
-	if err != nil || kind != "danmu" || leaf != nil {
-		t.Fatalf("unexpected danmu mapping: err=%v kind=%s leaf=%+v", err, kind, leaf)
+	if err != nil || kind != "" || leaf != nil {
+		t.Fatalf("expected danmu to be ignored, err=%v kind=%s leaf=%+v", err, kind, leaf)
+	}
+
+	rawLike := json.RawMessage(`{
+		"schemaVersion":1,
+		"id":"ev-like-1",
+		"kind":"interact",
+		"source":"bilibili",
+		"ts":"2026-12-14T00:00:00Z",
+		"user":{"uid":1009,"uname":"点赞观众"},
+		"data":{"msgType":6}
+	}`)
+	kind, leaf, err = ParseAndMap(rawLike)
+	if err != nil || kind != "" || leaf != nil {
+		t.Fatalf("expected interact/like to be ignored, err=%v kind=%s leaf=%+v", err, kind, leaf)
+	}
+
+	rawFreeGift := json.RawMessage(`{
+		"schemaVersion":1,
+		"id":"ev-free-gift-1",
+		"kind":"gift",
+		"source":"bilibili",
+		"ts":"2026-12-14T00:00:00Z",
+		"user":{"uid":1010,"uname":"白嫖观众"},
+		"data":{"giftName":"辣条","quantity":5,"unitPrice":0}
+	}`)
+	kind, leaf, err = ParseAndMap(rawFreeGift)
+	if err != nil || kind != "" || leaf != nil {
+		t.Fatalf("expected zero-price gift to be ignored, err=%v kind=%s leaf=%+v", err, kind, leaf)
 	}
 }
 

@@ -1,6 +1,7 @@
 package fsutil
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -46,6 +47,18 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 		return fmt.Errorf("替换 %s 失败：%w", filepath.Base(path), err)
 	}
 	return nil
+}
+
+// WriteFileAtomicWithBackup preserves the previous valid file as <path>.prev.bak
+// before atomically swapping in the replacement bytes.
+func WriteFileAtomicWithBackup(path string, data []byte, perm os.FileMode) error {
+	if existing, err := os.ReadFile(path); err == nil && len(bytes.TrimSpace(existing)) > 0 {
+		trimmed := bytes.TrimPrefix(existing, []byte{0xEF, 0xBB, 0xBF})
+		if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
+			_ = WriteFileAtomic(path+".prev.bak", existing, perm)
+		}
+	}
+	return WriteFileAtomic(path, data, perm)
 }
 
 func renameWithRetry(src, dst string) error {

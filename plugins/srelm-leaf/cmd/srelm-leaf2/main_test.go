@@ -15,6 +15,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"srelm-leaf-v2/internal/dedup"
+	"srelm-leaf-v2/internal/server"
+	"srelm-leaf-v2/internal/storage"
 )
 
 func reserveTestPort(t *testing.T) int {
@@ -461,4 +465,53 @@ func TestEventFloodDoesNotDropCommands(t *testing.T) {
 		t.Fatalf("runPlugin did not shut down promptly")
 	}
 	<-drainDone
+}
+
+func TestHandlePluginEventIgnoresLikesAndFreeGifts(t *testing.T) {
+	dir := t.TempDir()
+	store, err := storage.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := server.New(server.Options{Port: 0, AccessToken: "tok-like-test-1234", Store: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = srv.Close(ctx)
+	}()
+
+	dedupWin := dedup.NewEventWindow(time.Minute, 64)
+	status := &pluginStatus{}
+	warnCount := 0
+	warnFn := func(string, string) { warnCount++ }
+
+	nonBillables := []string{
+		`{"schemaVersion":1,"id":"like-1","kind":"interact","source":"bilibili","ts":"2026-12-21T00:00:00Z","user":{"uid":1,"uname":"u"},"data":{"msgType":6}}`,
+		`{"schemaVersion":1,"id":"enter-1","kind":"interact","source":"bilibili","ts":"2026-12-21T00:00:00Z","user":{"uid":1,"uname":"u"},"data":{"msgType":1}}`,
+		`{"schemaVersion":1,"id":"dm-1","kind":"danmu","source":"bilibili","ts":"2026-12-21T00:00:00Z","user":{"uid":1,"uname":"u"},"data":{"text":"666"}}`,
+		`{"schemaVersion":1,"id":"sys-1","kind":"system","source":"bilibili","ts":"2026-12-21T00:00:00Z","data":{"command":"UNKNOWN","unknown":true}}`,
+		`{"schemaVersion":1,"id":"free-1","kind":"gift","source":"bilibili","ts":"2026-12-21T00:00:00Z","user":{"uid":1,"uname":"u"},"data":{"giftName":"辣条","quantity":3,"unitPrice":0}}`,
+	}
+	for _, raw := range nonBillables {
+		if emitted := handlePluginEvent(json.RawMessage(raw), dedupWin, srv, status, warnFn); emitted {
+			t.Fatalf("expected non-billable event to be silently ignored: %s", raw)
+		}
+	}
+	snap := status.snapshot()
+	if snap["events"] != int64(0) || snap["discarded"] != int64(0) || warnCount != 0 {
+		t.Fatalf("non-billable events mutated status: snap=%+v warns=%d", snap, warnCount)
+	}
+
+	// Paid gift should count and emit.
+	paidGift := `{"schemaVersion":1,"id":"paid-1","kind":"gift","source":"bilibili","ts":"2026-12-21T00:00:01Z","user":{"uid":2,"uname":"老板"},"data":{"giftName":"小心心","quantity":2,"unitPrice":0.1}}`
+	if emitted := handlePluginEvent(json.RawMessage(paidGift), dedupWin, srv, status, warnFn); !emitted {
+		t.Fatal("expected paid gift to emit")
+	}
+	snap = status.snapshot()
+	if snap["events"] != int64(1) || snap["lastEvent"] != "gift" {
+		t.Fatalf("unexpected status after paid gift: %+v", snap)
+	}
 }

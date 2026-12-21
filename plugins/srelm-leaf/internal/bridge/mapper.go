@@ -88,7 +88,8 @@ func decodeJSON(raw json.RawMessage, dst any) error {
 
 // ParseAndMap validates a Srelm v1 normalized event envelope and converts
 // billable events (gift, superchat, guard) into a LeafEvent for the frontend.
-// Non-billable valid events (danmu, interact, system) return (kind, nil, nil).
+// All non-billable kinds (danmu, interact/like, system) and zero-value items
+// return ("", nil, nil) so callers silently ignore them without counting them as events.
 func ParseAndMap(raw json.RawMessage) (kind string, leaf *LeafEvent, err error) {
 	var env Envelope
 	if err := decodeJSON(raw, &env); err != nil {
@@ -125,7 +126,7 @@ func ParseAndMap(raw json.RawMessage) (kind string, leaf *LeafEvent, err error) 
 		}
 		total := (*d.UnitPrice) * float64(*d.Quantity)
 		if total <= 0 || math.IsNaN(total) || math.IsInf(total, 0) {
-			return env.Kind, nil, nil
+			return "", nil, nil
 		}
 		return env.Kind, &LeafEvent{
 			ID:            env.ID,
@@ -146,7 +147,7 @@ func ParseAndMap(raw json.RawMessage) (kind string, leaf *LeafEvent, err error) 
 			return "", nil, ErrInvalidEnvelope
 		}
 		if *d.Amount <= 0 {
-			return env.Kind, nil, nil
+			return "", nil, nil
 		}
 		return env.Kind, &LeafEvent{
 			ID:       env.ID,
@@ -166,7 +167,7 @@ func ParseAndMap(raw json.RawMessage) (kind string, leaf *LeafEvent, err error) 
 		}
 		amount, ok := dedup.GuardAmount(*d.GuardLevel, *d.Quantity)
 		if !ok || amount <= 0 {
-			return env.Kind, nil, nil
+			return "", nil, nil
 		}
 		return env.Kind, &LeafEvent{
 			ID:         env.ID,
@@ -177,37 +178,11 @@ func ParseAndMap(raw json.RawMessage) (kind string, leaf *LeafEvent, err error) 
 			UID:        uid,
 		}, nil
 
-	case "danmu":
-		var d danmuData
-		if err := decodeJSON(env.Data, &d); err != nil {
-			return "", nil, err
-		}
-		if strings.TrimSpace(d.Text) == "" {
-			return "", nil, ErrInvalidEnvelope
-		}
-		return env.Kind, nil, nil
-
-	case "interact":
-		var d interactData
-		if err := decodeJSON(env.Data, &d); err != nil {
-			return "", nil, err
-		}
-		if d.MsgType == nil || *d.MsgType < 1 || *d.MsgType > 6 {
-			return "", nil, ErrInvalidEnvelope
-		}
-		return env.Kind, nil, nil
-
-	case "system":
-		var d systemData
-		if err := decodeJSON(env.Data, &d); err != nil {
-			return "", nil, err
-		}
-		if strings.TrimSpace(d.Command) == "" || d.Unknown == nil {
-			return "", nil, ErrInvalidEnvelope
-		}
-		return env.Kind, nil, nil
+	case "danmu", "interact", "system":
+		// 捡叶子仅由付费礼物、醒目留言 (SC) 与大航海触发；其余类型静默忽略。
+		return "", nil, nil
 
 	default:
-		return "", nil, ErrUnsupportedKind
+		return "", nil, nil
 	}
 }

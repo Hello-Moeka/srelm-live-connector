@@ -399,6 +399,7 @@ export const cloudSession = new CloudSession()
 export async function dispatchAction(
   actionType: string,
   payload: unknown = {},
+  options?: { keepalive?: boolean },
 ): Promise<{ ok: boolean; error?: string; state?: StateSnapshot }> {
   if (activeMode === 'cloud') {
     if (actionType === 'mp_leave') {
@@ -421,6 +422,7 @@ export async function dispatchAction(
     method: 'POST',
     headers,
     body: JSON.stringify({ actionType, payload: payload ?? {} }),
+    keepalive: Boolean(options?.keepalive),
   })
   const data = (await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }))) as {
     ok: boolean

@@ -1,7 +1,7 @@
 {
   "name": "捡叶子模拟器",
   "displayName": "我爱捡叶子",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "pluginApiVersion": 1,
   "eventSchemaVersion": 1,
   "entry": {
@@ -53,12 +53,9 @@
         "key": "lastEvent",
         "label": "最近事件",
         "values": {
-          "danmu": "弹幕",
           "gift": "礼物",
           "guard": "上舰",
           "superchat": "醒目留言",
-          "interact": "互动",
-          "system": "系统事件",
           "duplicate": "重复丢弃",
           "invalid": "无效丢弃"
         }

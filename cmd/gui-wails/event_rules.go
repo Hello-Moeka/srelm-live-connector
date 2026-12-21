@@ -78,10 +78,8 @@ func (a *App) SaveEventRuleDraft(name string, doc eventrules.Document) (EventRul
 	if !stillInstalled {
 		return EventRuleEditorView{}, fmt.Errorf("插件 %s 已卸载", name)
 	}
-	if err := saveEventRuleDraft(dataDir, doc); err != nil {
-		return EventRuleEditorView{}, err
-	}
-	return a.eventRuleEditorView(manifest, dataDir)
+	// 草稿模式已移除，保留兼容签名以避免破坏 Wails 生成绑定。
+	return EventRuleEditorView{}, fmt.Errorf("事件规则草稿模式已移除，请点击「保存并应用规则」直接保存")
 }
 
 func (a *App) ApplyEventRules(name string, doc eventrules.Document) (EventRuleEditorView, error) {
@@ -108,9 +106,6 @@ func (a *App) ApplyEventRules(name string, doc eventrules.Document) (EventRuleEd
 	a.mu.RUnlock()
 	if !stillInstalled {
 		return EventRuleEditorView{}, fmt.Errorf("插件 %s 已卸载", name)
-	}
-	if err := saveEventRuleDraft(dataDir, doc); err != nil {
-		return EventRuleEditorView{}, err
 	}
 	if errs := eventrules.ValidateDocument(doc); len(errs) > 0 {
 		view, viewErr := a.eventRuleEditorView(manifest, dataDir)
@@ -172,6 +167,12 @@ func (a *App) ApplyEventRules(name string, doc eventrules.Document) (EventRuleEd
 				)
 			}
 			return EventRuleEditorView{}, fmt.Errorf("插件应用规则失败，已恢复上一版：%w", err)
+		}
+	}
+	// 顺手清理历史版本遗留的草稿文件
+	if draftPath, derr := safePluginFileAt(dataDir, eventRuleDraftFile); derr == nil {
+		if rmErr := os.Remove(draftPath); rmErr != nil && !os.IsNotExist(rmErr) {
+			a.appendLog("清理历史事件规则草稿失败：" + rmErr.Error())
 		}
 	}
 	a.appendLog("插件 " + name + " 事件规则已应用")
@@ -244,39 +245,27 @@ func (a *App) eventRuleEditorView(
 		loadWarnings = append(loadWarnings,
 			"现有 rules.json 不是可视化规则格式，已忽略；应用新规则前会保留 rules.json.bak")
 	}
-	draft := applied
-	draftPath, derr := safePluginFileAt(dataDir, eventRuleDraftFile)
-	if derr != nil {
-		return EventRuleEditorView{}, derr
-	}
-	if loaded, loadErr := loadEventRuleDocument(draftPath); loadErr == nil {
-		draft = loaded
-	} else if !os.IsNotExist(loadErr) {
-		loadWarnings = append(loadWarnings, "事件规则草稿无法读取，已回退到当前生效规则")
-	}
-	normalizeEventRuleDocument(&draft)
-	errors := eventrules.ValidateDocument(draft)
+	// 已移除草稿模式：直接以当前生效规则 rules.json 作为编辑器基线
+	normalizeEventRuleDocument(&applied)
+	errors := eventrules.ValidateDocument(applied)
 	errorText := make([]string, 0, len(errors))
 	for _, err := range errors {
 		errorText = append(errorText, err.Error())
 	}
-	warnings := append(loadWarnings, eventrules.Warnings(draft)...)
-	draftSavedAt := ""
-	if info, statErr := os.Stat(draftPath); statErr == nil {
-		draftSavedAt = info.ModTime().UTC().Format(time.RFC3339)
-	}
+	warnings := append(loadWarnings, eventrules.Warnings(applied)...)
+	normalizedApplied := normalizeDocument(applied)
 	return EventRuleEditorView{
 		Available:    true,
 		Path:         filepath.ToSlash(manifest.EventRules.Path),
 		ResultTitle:  manifest.EventRules.ResultTitle,
 		ResultUnit:   manifest.EventRules.ResultUnit,
 		DefaultValue: manifest.EventRules.DefaultValue,
-		Applied:      normalizeDocument(applied),
-		Draft:        normalizeDocument(draft),
-		Dirty:        !documentsEqual(applied, draft),
+		Applied:      normalizedApplied,
+		Draft:        normalizedApplied,
+		Dirty:        false,
 		Errors:       errorText,
 		Warnings:     warnings,
-		DraftSavedAt: draftSavedAt,
+		DraftSavedAt: "",
 	}, nil
 }
 
@@ -344,29 +333,6 @@ func loadEventRuleDocument(path string) (eventrules.Document, error) {
 	}
 	normalizeEventRuleDocument(&doc)
 	return doc, nil
-}
-
-func saveEventRuleDraft(dataDir string, doc eventrules.Document) error {
-	normalizeEventRuleDocument(&doc)
-	data, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dataDir, 0700); err != nil {
-		return fmt.Errorf("创建插件数据目录失败：%w", err)
-	}
-	draftPath, err := safePluginFileAt(dataDir, eventRuleDraftFile)
-	if err != nil {
-		return err
-	}
-	if err := fsutil.WriteFileAtomic(
-		draftPath,
-		append(data, '\n'),
-		0600,
-	); err != nil {
-		return fmt.Errorf("保存事件规则草稿失败：%w", err)
-	}
-	return nil
 }
 
 func restoreEventRulesFile(path string, previous []byte, hadPrevious bool) error {
