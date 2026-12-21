@@ -27,7 +27,7 @@ import (
 
 const (
 	pluginName    = "捡叶子模拟器"
-	pluginVersion = "1.0.12"
+	pluginVersion = "1.0.13"
 )
 
 var openBrowserFn = browser.OpenURL

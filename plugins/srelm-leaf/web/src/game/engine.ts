@@ -276,7 +276,7 @@ export class LeafEngine implements TutorialHost {
     app.stage.on('pointerup', this.onPointerUp);
     app.stage.on('pointerupoutside', this.onPointerUp);
 
-    this.cursorFX = new CursorFX(app.stage);
+    this.cursorFX = new CursorFX(app.stage, container);
     this.cursorFX.moveTo(app.screen.width / 2, app.screen.height / 2);
     app.canvas.style.cursor = 'none';
 
@@ -925,6 +925,10 @@ export class LeafEngine implements TutorialHost {
 
   private onPointerMove = (e: FederatedPointerEvent) => {
     if (uiState.panelOpen || uiState.hudEditMode) return;
+    const rawTarget = (e.originalEvent as Event | undefined)?.target;
+    const overInteractiveDom =
+      rawTarget != null && this.app != null && rawTarget !== this.app.canvas;
+    this.cursorFX?.setVisible(!overInteractiveDom);
     this.lastPointerX = e.global.x;
     this.lastPointerY = e.global.y;
     this.cursorFX?.moveTo(e.global.x, e.global.y);

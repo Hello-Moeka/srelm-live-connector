@@ -2,7 +2,7 @@
 
 `我爱捡叶子` 是面向 `SrelmB站玩法连接器` 的交互式挂机掉落玩法插件（规格详情见 [REA_SPEC.md](./docs/REA_SPEC.md)），将直播间的礼物、上舰与醒目留言（SC）实时转化为游戏内叶片掉落、4 类特殊叶连锁、25 节点技能树升级、扎袋 QTE 结算与自定义礼物图鉴掉落，并通过本地浏览器源与 OBS 呈现。
 
-当前版本：`v1.0.12` · 稳定 ID (`name`)：`捡叶子模拟器`
+当前版本：`v1.0.13` · 稳定 ID (`name`)：`捡叶子模拟器`
 
 ---
 
@@ -21,7 +21,7 @@
 ## 安装与访问入口
 
 - **在线安装 / 热更新**：在底座「插件」页直接点击「在线安装」或「热更新」。
-- **离线导入 / 覆盖更新**：在底座「插件」页导入或更新统一发布包 `srelm-leaf-simulator-v1.0.12-plugin.zip`（独立脚本产物为 `捡叶子模拟器_v1.0.12.zip`）。
+- **离线导入 / 覆盖更新**：在底座「插件」页导入或更新统一发布包 `srelm-leaf-simulator-v1.0.13-plugin.zip`（独立脚本产物为 `捡叶子模拟器_v1.0.13.zip`）。
 - **常用页面地址**（默认端口 `17882`，仅监听 `127.0.0.1`，URL 自动附带本地持久化固定 Token）：
   - **OBS 浏览器源**：`http://127.0.0.1:<端口>/?token=<browserToken>`（可在底座详情页点击「复制 OBS 地址」；保持 100% 透明背景与零多余悬浮条）；
   - **浏览器操控页**：`http://127.0.0.1:<端口>/?mode=control&token=<browserToken>`（可在底座详情页点击「在浏览器中打开」直接启动；附带深色/透明格背景切换、调整 HUD、本页静音与实时同步 OBS）；
@@ -32,7 +32,9 @@
 
 ---
 
-## 核心特性与近期优化（至 `v1.0.12`）
+## 核心特性与近期优化（至 `v1.0.13`）
+
+- **自定义游戏指针置顶修复（v1.0.13）**：将游戏内白色圆点指针 `CursorFX` 从 PixiJS `<canvas>`（`z-index: 0`）迁移为高层级 DOM 覆层（`.leaf-cursor-dot`，`z-index: 50`），确保经过 HUD 卡片区域时指针始终显示在 HUD 上方；悬停在可交互 DOM 控件（如「图鉴升级」按钮、`⋮⋮` 拖动手柄、操控栏等）时自动隐藏圆点，避免双指针重叠。
 
 - **HUD 可移动与字体缩放 + 浏览器操控页 + 底座重置所有数据（v1.0.12）**：
   - **HUD 自由拖拽定位**：采录进度栏、金币/操作栏、拾取速率卡片均支持拖动定位（平时可按住卡片右上/侧边 `⋮⋮` 把手直接拖动，也可在「馆藏设置 → HUD 布局与字体设置」点击「拖拽调整 HUD 位置」进入可视化编辑态）；支持「锁定 HUD 位置」与「重置 HUD 位置」，坐标按归一化比例持久化并实时同步至 OBS；
@@ -98,7 +100,7 @@ Set-Location ..\..
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-leaf\scripts\build.ps1
 ```
 
-独立构建产物输出至 `plugins\srelm-leaf\dist\捡叶子模拟器\` 与 `plugins\srelm-leaf\dist\捡叶子模拟器_v1.0.12.zip`，并已纳入仓库根 `.\scripts\test-all.ps1`、`.\scripts\build-all.ps1` 与 `.\scripts\package-release.ps1`（生成统一发布包 `dist\srelm-leaf-simulator-v1.0.12-plugin.zip`）。
+独立构建产物输出至 `plugins\srelm-leaf\dist\捡叶子模拟器\` 与 `plugins\srelm-leaf\dist\捡叶子模拟器_v1.0.13.zip`，并已纳入仓库根 `.\scripts\test-all.ps1`、`.\scripts\build-all.ps1` 与 `.\scripts\package-release.ps1`（生成统一发布包 `dist\srelm-leaf-simulator-v1.0.13-plugin.zip`）。
 
 ---
 

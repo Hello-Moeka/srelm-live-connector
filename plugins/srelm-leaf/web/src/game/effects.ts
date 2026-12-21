@@ -569,7 +569,6 @@ export class GoldParticles extends Container {
   }
 }
 
-const DOT_RADIUS = 4;
 const RING_START_R = 6;
 const RING_END_R = 26;
 const RING_LIFE_MS = 320;
@@ -582,30 +581,36 @@ interface CursorRing {
 
 export class CursorFX {
   private stage: Container;
-  private dot: Graphics;
+  private dotEl: HTMLDivElement | null = null;
   private ringLayer: Container;
   private rings: CursorRing[] = [];
   private pool: Sprite[] = [];
 
-  constructor(stage: Container) {
+  constructor(stage: Container, overlayContainer?: HTMLElement) {
     this.stage = stage;
     this.ringLayer = new Container();
     this.ringLayer.zIndex = 150;
     this.ringLayer.eventMode = 'none';
     stage.addChild(this.ringLayer);
 
-    this.dot = new Graphics().circle(0, 0, DOT_RADIUS).fill(0xffffff);
-    this.dot.zIndex = 200;
-    this.dot.eventMode = 'none';
-    stage.addChild(this.dot);
+    if (overlayContainer && typeof document !== 'undefined') {
+      const dot = document.createElement('div');
+      dot.className = 'leaf-cursor-dot';
+      overlayContainer.appendChild(dot);
+      this.dotEl = dot;
+    }
   }
 
   moveTo(x: number, y: number): void {
-    this.dot.position.set(x, y);
+    if (this.dotEl) {
+      this.dotEl.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    }
   }
 
   setVisible(visible: boolean): void {
-    this.dot.visible = visible;
+    if (this.dotEl) {
+      this.dotEl.style.display = visible ? 'block' : 'none';
+    }
   }
 
   trigger(x: number, y: number): void {
@@ -649,8 +654,10 @@ export class CursorFX {
   }
 
   destroy(): void {
-    this.stage.removeChild(this.dot);
-    this.dot.destroy();
+    if (this.dotEl) {
+      this.dotEl.remove();
+      this.dotEl = null;
+    }
     this.stage.removeChild(this.ringLayer);
     this.ringLayer.destroy({ children: true });
     this.rings.length = 0;
