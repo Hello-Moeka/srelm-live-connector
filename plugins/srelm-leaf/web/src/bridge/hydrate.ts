@@ -56,7 +56,7 @@ import {
   SETTINGS_STORAGE_KEY,
 } from '../game/settings';
 import { leafQueue } from '../game/state';
-import { notifyCustomDropsSynced, syncUiSettingsFromStorage, uiState } from '../game/uiBridge';
+import { notifyCustomDropsSynced, syncPaceUiState, syncUiSettingsFromStorage, uiState } from '../game/uiBridge';
 
 function removeLocalStorageKeys(keys: string[]): void {
   if (typeof localStorage === 'undefined') return;
@@ -74,6 +74,7 @@ export function applyFullLocalReset(resetRev: number): void {
   cancelPendingStateSync();
   resetProgressState();
   leafQueue.resetAll();
+  syncPaceUiState();
   resetTutorialDoneFlag();
   consumePendingBoardRestore();
   consumePendingBagRestore();
@@ -161,6 +162,7 @@ export function applyRemoteSyncState(remote: BackendStateResponse): void {
         if (!hasNewReset) {
           resetProgressState();
           leafQueue.resetAll();
+          syncPaceUiState();
           removeLocalStorageKeys([SAVE_STORAGE_KEY]);
         }
         shouldNotifyEngine = true;
@@ -253,6 +255,7 @@ export async function hydrateFromBackend(timeoutMs = 1500): Promise<void> {
       // Server explicitly cleared the save (saveRevision > 0 && save missing); drop stale local and in-memory copy
       resetProgressState();
       leafQueue.resetAll();
+      syncPaceUiState();
       resetTutorialDoneFlag();
       consumePendingBoardRestore();
       consumePendingBagRestore();

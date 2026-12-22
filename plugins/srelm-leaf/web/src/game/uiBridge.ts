@@ -1,4 +1,6 @@
 import { reactive } from 'vue';
+import { leafPaceTracker } from './pace';
+import { leafQueue } from './state';
 import {
   createDefaultHudLayout,
   CustomDropMode,
@@ -47,6 +49,8 @@ export const uiState = reactive<{
   localMuted: boolean;
   intakeRate: number;
   intakeVisible: boolean;
+  avgSpeedPerMin: number;
+  etaSeconds: number | null;
   goldPulseSeq: number;
   settingsSyncSeq: number;
   customDropsSyncSeq: number;
@@ -68,6 +72,8 @@ export const uiState = reactive<{
   localMuted: false,
   intakeRate: 0,
   intakeVisible: false,
+  avgSpeedPerMin: 0,
+  etaSeconds: null,
   goldPulseSeq: 0,
   settingsSyncSeq: 0,
   customDropsSyncSeq: 0,
@@ -86,6 +92,18 @@ export function syncUiSettingsFromStorage(): void {
 
 export function notifyCustomDropsSynced(): void {
   uiState.customDropsSyncSeq += 1;
+}
+
+export function syncPaceUiState(nowMs = Date.now()): void {
+  const remaining = Math.max(0, leafQueue.state.onScreen + leafQueue.state.pending);
+  const snap = leafPaceTracker.snapshot(remaining, nowMs);
+  const roundedSpeed = Math.round(snap.avgPerMin * 10) / 10;
+  if (uiState.avgSpeedPerMin !== roundedSpeed) {
+    uiState.avgSpeedPerMin = roundedSpeed;
+  }
+  if (uiState.etaSeconds !== snap.etaSeconds) {
+    uiState.etaSeconds = snap.etaSeconds;
+  }
 }
 
 const RATE_WINDOW_MS = 1000;

@@ -25,6 +25,12 @@ import { formatDecimal, formatWholeDecimal } from '../decimal';
 import { loadAllDropImages } from '../dropDb';
 import { LeafLayerManager, LeafSprite } from '../leaf';
 import {
+  formatEtaDuration,
+  formatLeafAvgSpeed,
+  leafPaceTracker,
+  RollingPaceTracker,
+} from '../pace';
+import {
   applySavePayload,
   buildSavePayload,
   cancelScheduledSave,
@@ -92,7 +98,7 @@ import {
 import { leafQueue } from '../state';
 import { SpatialLeafGrid } from '../spatialGrid';
 import { ThrownBag } from '../thrownBag';
-import { IntakeTracker, uiState } from '../uiBridge';
+import { IntakeTracker, syncPaceUiState, uiState } from '../uiBridge';
 
 function installMemoryLocalStorage() {
   const store = new Map<string, string>();
@@ -1289,5 +1295,92 @@ describe('Leaf game formulas and Srelm bridge', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('tracks rolling 10-minute pace, warmup window, expiry, and clock rollback', () => {
+    const tracker = new RollingPaceTracker();
+    const baseMs = 1_700_000_000_000;
+
+    // Empty state
+    const empty = tracker.snapshot(50, baseMs);
+    expect(empty.avgPerMin).toBe(0);
+    expect(empty.etaSeconds).toBeNull();
+
+    // Warmup: 10 leaves over 20s => 30.0/min, ETA for 30 leaves => 60s
+    tracker.record(10, baseMs);
+    const warmup = tracker.snapshot(30, baseMs + 20_000);
+    expect(warmup.avgPerMin).toBeCloseTo(30, 2);
+    expect(warmup.etaSeconds).toBe(60);
+    expect(formatLeafAvgSpeed(warmup.avgPerMin)).toBe('30.0叶/分');
+    expect(formatEtaDuration(30, warmup.etaSeconds, true)).toBe('1分');
+
+    // Backward clock shift preserves buckets
+    const rolled = tracker.snapshot(30, baseMs + 5_000);
+    expect(rolled.windowCount).toBe(10);
+
+    // Export and import across restart after 10s elapsed
+    const exported = tracker.exportSnapshot(baseMs + 20_000);
+    expect(exported).toBeDefined();
+    const restored = new RollingPaceTracker();
+    restored.importSnapshot(exported, baseMs + 30_000);
+    const afterRestore = restored.snapshot(20, baseMs + 30_000);
+    expect(afterRestore.windowCount).toBe(10);
+    expect(afterRestore.avgPerMin).toBeCloseTo(20, 1);
+
+    // Expiry past 10 minutes
+    const expired = tracker.snapshot(30, baseMs + 600_000);
+    expect(expired.windowCount).toBe(0);
+    expect(expired.avgPerMin).toBe(0);
+    expect(expired.etaSeconds).toBeNull();
+
+    // Restart after silence uses new activeSinceMs
+    const laterMs = baseMs + 700_000;
+    tracker.record(5, laterMs);
+    const restarted = tracker.snapshot(10, laterMs + 5_000);
+    expect(restarted.avgPerMin).toBeCloseTo(60, 2);
+  });
+
+  it('formats leaf average speed and ETA durations consistently with Go backend', () => {
+    expect(formatLeafAvgSpeed(0)).toBe('--');
+    expect(formatLeafAvgSpeed(0.05)).toBe('<0.1叶/分');
+    expect(formatLeafAvgSpeed(12.34)).toBe('12.3叶/分');
+    expect(formatLeafAvgSpeed(125.6)).toBe('126叶/分');
+    expect(formatLeafAvgSpeed(1250)).toBe('1.3K叶/分');
+    expect(formatLeafAvgSpeed(1_500_000)).toBe('1.5M叶/分');
+
+    expect(formatEtaDuration(0, null, false)).toBe('--');
+    expect(formatEtaDuration(0, 0, true)).toBe('已完成');
+    expect(formatEtaDuration(10, null, true)).toBe('--');
+    expect(formatEtaDuration(10, 45, true)).toBe('45秒');
+    expect(formatEtaDuration(10, 125, true)).toBe('2分5秒');
+    expect(formatEtaDuration(10, 3900, true)).toBe('1小时5分');
+    expect(formatEtaDuration(10, 93600, true)).toBe('1天2小时');
+    expect(formatEtaDuration(10, 86400 * 100, true)).toBe('>99天');
+  });
+
+  it('persists paceWindow and remainingLeaves across save/load and syncs collectMany', () => {
+    leafQueue.resetAll();
+    leafQueue.confirmOnScreen(10);
+    const taken = leafQueue.collectMany(4);
+    expect(taken).toBe(4);
+    syncPaceUiState();
+    expect(uiState.avgSpeedPerMin).toBeGreaterThan(0);
+    expect(uiState.etaSeconds).not.toBeNull();
+
+    const payload = buildSavePayload();
+    expect(payload.remainingLeaves).toBe(6);
+    expect(payload.paceWindow).toBeDefined();
+
+    // Reset and restore via applySavePayload
+    leafQueue.resetAll();
+    syncPaceUiState();
+    expect(uiState.avgSpeedPerMin).toBe(0);
+    expect(leafPaceTracker.snapshot(6).windowCount).toBe(0);
+
+    const parsed = parseSavePayload(JSON.stringify(payload));
+    expect(parsed).not.toBeNull();
+    applySavePayload(parsed!);
+    expect(leafPaceTracker.snapshot(6).windowCount).toBe(4);
+    expect(uiState.avgSpeedPerMin).toBeGreaterThan(0);
   });
 });

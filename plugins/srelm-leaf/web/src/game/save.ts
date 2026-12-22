@@ -1,7 +1,9 @@
 import { clearSaveOnBackend, isHydrating, isReadonlyMode, scheduleStateSync } from '../bridge/persistence';
 import { Decimal } from './decimal';
+import { leafPaceTracker, type SavedPaceWindow } from './pace';
 import { LeafKind, progressState, SKILLS } from './skills';
 import { leafQueue, MAX_ON_SCREEN, PendingSegment } from './state';
+import { syncPaceUiState } from './uiBridge';
 
 const MAX_SEEN_EVENT_IDS_IN_SAVE = 256;
 let seenEventIdsProvider: (() => string[]) | null = null;
@@ -79,6 +81,8 @@ export interface SaveDataV3 {
   audience: Record<string, { name: string; leaves: number }>;
   tutorialDone: boolean;
   pendingSegs?: PendingSegment[];
+  remainingLeaves?: number;
+  paceWindow?: SavedPaceWindow;
   board?: SavedBoardState;
   bagCount?: number;
   thrownBags?: number[];
@@ -273,6 +277,8 @@ export function buildSavePayload(): SaveDataV3 {
   const pendingSegs = leafQueue.getPendingSegmentsSnapshot();
   const board = boardSnapshotProvider ? boardSnapshotProvider() : pendingBoardRestore;
   const bagSnap = bagSnapshotProvider ? bagSnapshotProvider() : pendingBagRestore;
+  const remainingLeaves = Math.max(0, leafQueue.state.onScreen + leafQueue.state.pending);
+  const paceWindow = leafPaceTracker.exportSnapshot();
   const payload: SaveDataV3 = {
     version: SAVE_VERSION,
     savedAt: Date.now(),
@@ -298,7 +304,11 @@ export function buildSavePayload(): SaveDataV3 {
     ),
     tutorialDone: tutorialDoneFlag,
     pendingSegs,
+    remainingLeaves,
   };
+  if (paceWindow) {
+    payload.paceWindow = paceWindow;
+  }
   if (board && board.leaves.length > 0) {
     payload.board = board;
   }
@@ -371,6 +381,8 @@ export function applySavePayload(data: SaveDataV3): void {
   leafQueue.state.shiftCollected = safeNonNegInt(data.shiftCollected);
   leafQueue.state.collected = leafQueue.state.shiftCollected;
   leafQueue.restorePendingSegments(data.pendingSegs);
+  leafPaceTracker.importSnapshot(data.paceWindow);
+  syncPaceUiState();
 
   for (const key of Object.keys(leafQueue.audience)) {
     delete leafQueue.audience[key];

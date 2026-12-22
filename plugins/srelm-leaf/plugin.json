@@ -1,7 +1,7 @@
 {
   "name": "捡叶子模拟器",
   "displayName": "我爱捡叶子",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "pluginApiVersion": 1,
   "eventSchemaVersion": 1,
   "entry": {
@@ -72,6 +72,8 @@
         }
       },
       { "key": "discarded", "label": "丢弃数" },
+      { "key": "avgSpeed", "label": "近10分均速" },
+      { "key": "eta", "label": "预计完成" },
       { "key": "browserPort", "label": "本机端口" },
       { "key": "browserSourceUrl", "label": "浏览器源地址" },
       { "key": "controlUrl", "label": "浏览器操控地址" }

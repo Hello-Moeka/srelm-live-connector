@@ -79,6 +79,10 @@
         <span>已拾 {{ collectedText }}</span>
         <span class="pending">余 {{ remainingText }}</span>
       </div>
+      <div class="hud-progress-pace" data-testid="hud-progress-pace">
+        <span class="pace-speed" :title="avgSpeedTitle">近10分均速 {{ avgSpeedText }}</span>
+        <span class="pace-eta" :title="etaTitle">预计 {{ etaText }}</span>
+      </div>
     </div>
 
     <!-- Top-Right Specimen Ledger Gold + Srelm Status + Upgrade Button -->
@@ -171,6 +175,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { recordUserInteraction } from '../bridge/persistence';
 import { formatWholeDecimal } from '../game/decimal';
 import type { LeafEngine } from '../game/engine';
+import { formatEtaDuration, formatLeafAvgSpeed } from '../game/pace';
 import {
   getHudLayout,
   HudSlotKey,
@@ -381,6 +386,12 @@ const progressRatio = computed(() => (total.value > 0 ? Math.min(1, leafQueue.st
 const pctText = computed(() => `${Math.round(progressRatio.value * 100)}%`);
 const collectedText = computed(() => formatWholeDecimal(leafQueue.state.collected));
 const remainingText = computed(() => formatWholeDecimal(remaining.value));
+const avgSpeedText = computed(() => formatLeafAvgSpeed(uiState.avgSpeedPerMin));
+const etaText = computed(() =>
+  formatEtaDuration(remaining.value, uiState.etaSeconds, leafQueue.state.collected > 0)
+);
+const avgSpeedTitle = computed(() => '近 10 分钟滚动窗口平均拾取速度（重启自动保留）');
+const etaTitle = computed(() => '按近 10 分钟平均拾取速度估算剩余树叶全部拾完所需时间');
 
 const srelmLabel = computed(() => {
   switch (uiState.srelmStatus) {

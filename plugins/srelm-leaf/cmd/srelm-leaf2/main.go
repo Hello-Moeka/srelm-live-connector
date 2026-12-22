@@ -20,6 +20,7 @@ import (
 	"srelm-leaf-v2/internal/clipboard"
 	"srelm-leaf-v2/internal/dedup"
 	"srelm-leaf-v2/internal/ipc"
+	"srelm-leaf-v2/internal/pace"
 	"srelm-leaf-v2/internal/pluginconfig"
 	"srelm-leaf-v2/internal/server"
 	"srelm-leaf-v2/internal/storage"
@@ -27,7 +28,7 @@ import (
 
 const (
 	pluginName    = "捡叶子模拟器"
-	pluginVersion = "1.0.13"
+	pluginVersion = "1.0.14"
 )
 
 var openBrowserFn = browser.OpenURL
@@ -41,6 +42,9 @@ type pluginStatus struct {
 	discarded     int64
 	browserPort   int
 	browserToken  string
+	paceState     pace.State
+	lastAvgSpeed  string
+	lastETA       string
 }
 
 func buildBrowserURL(port int, token string, debug bool) string {
@@ -69,18 +73,51 @@ func buildControlURL(port int, token string) string {
 }
 
 func (ps *pluginStatus) snapshot() map[string]any {
+	now := time.Now()
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
+	snap := ps.paceState.Snapshot(now)
+	ps.lastAvgSpeed = snap.AvgSpeedText
+	ps.lastETA = snap.ETAText
 	return map[string]any{
 		"events":           ps.events,
 		"clients":          ps.clients,
 		"pageConnected":    fmt.Sprintf("%t", ps.pageConnected),
 		"lastEvent":        ps.lastEvent,
 		"discarded":        ps.discarded,
+		"avgSpeed":         snap.AvgSpeedText,
+		"eta":              snap.ETAText,
 		"browserPort":      ps.browserPort,
 		"browserSourceUrl": buildBrowserURL(ps.browserPort, ps.browserToken, false),
 		"controlUrl":       buildControlURL(ps.browserPort, ps.browserToken),
 	}
+}
+
+func (ps *pluginStatus) setPaceFromSave(raw json.RawMessage) bool {
+	next := pace.ParseSaveState(raw)
+	snap := next.Snapshot(time.Now())
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	changed := snap.AvgSpeedText != ps.lastAvgSpeed || snap.ETAText != ps.lastETA
+	ps.paceState = next
+	if changed {
+		ps.lastAvgSpeed = snap.AvgSpeedText
+		ps.lastETA = snap.ETAText
+	}
+	return changed
+}
+
+func (ps *pluginStatus) refreshPace() bool {
+	now := time.Now()
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	snap := ps.paceState.Snapshot(now)
+	changed := snap.AvgSpeedText != ps.lastAvgSpeed || snap.ETAText != ps.lastETA
+	if changed {
+		ps.lastAvgSpeed = snap.AvgSpeedText
+		ps.lastETA = snap.ETAText
+	}
+	return changed
 }
 
 func (ps *pluginStatus) resetCounters() {
@@ -88,6 +125,9 @@ func (ps *pluginStatus) resetCounters() {
 	ps.events = 0
 	ps.discarded = 0
 	ps.lastEvent = ""
+	ps.paceState = pace.State{}
+	ps.lastAvgSpeed = "--"
+	ps.lastETA = "--"
 	ps.mu.Unlock()
 }
 
@@ -322,6 +362,8 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 	status := &pluginStatus{
 		browserPort:  cfg.BrowserPort,
 		browserToken: browserToken,
+		lastAvgSpeed: "--",
+		lastETA:      "--",
 	}
 	dedupWin := dedup.NewEventWindow(dedup.DefaultWindowTTL, dedup.DefaultMaxItems)
 	store, storeErr := storage.New(dataDir)
@@ -333,12 +375,20 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 		} else if pruned > 0 {
 			_ = writer.Log("log-storage-gc", "info", fmt.Sprintf("已清理 %d 个未引用的孤儿掉落物缓存文件", pruned))
 		}
+		if doc, hasState, loadErr := store.LoadState(); loadErr == nil && hasState && len(doc.Save) > 0 {
+			status.setPaceFromSave(doc.Save)
+		}
 	}
 
 	var srv *server.Server
 	publishStatus := func(id string) {
 		_ = writer.Action(id, status.snapshot())
 	}
+
+	paceStatusThrottler := newStatusThrottler(500*time.Millisecond, func() {
+		publishStatus("status-pace")
+	})
+	defer paceStatusThrottler.Stop()
 
 	srv, err = server.New(server.Options{
 		Port:        cfg.BrowserPort,
@@ -350,6 +400,11 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 		OnClientsChange: func(clients int) {
 			status.setClients(clients)
 			publishStatus("status-clients")
+		},
+		OnSaveChange: func(save json.RawMessage) {
+			if status.setPaceFromSave(save) {
+				paceStatusThrottler.Trigger()
+			}
 		},
 		OnWarn: func(msg string) {
 			warnLimited("log-server-warn", msg)
@@ -391,6 +446,29 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 		return err
 	}
 	publishStatus("status-init")
+
+	paceStopCh := make(chan struct{})
+	var paceStopOnce sync.Once
+	stopPaceLoop := func() {
+		paceStopOnce.Do(func() {
+			close(paceStopCh)
+		})
+	}
+	defer stopPaceLoop()
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-paceStopCh:
+				return
+			case <-ticker.C:
+				if status.refreshPace() {
+					paceStatusThrottler.Trigger()
+				}
+			}
+		}
+	}()
 
 	// Fast-path ping handling: read loop answers pong directly so slow commands
 	// or event bursts never stall base heartbeat probes. Commands and events use
@@ -448,6 +526,8 @@ func runPlugin(stdin io.Reader, stdout io.Writer, portOverride int, webDir strin
 		case "ping":
 			return writer.Pong(msg.ID)
 		case "shutdown":
+			stopPaceLoop()
+			paceStatusThrottler.Stop()
 			eventStatusThrottler.Stop()
 			srv.FlushPendingEvents()
 			return errStop

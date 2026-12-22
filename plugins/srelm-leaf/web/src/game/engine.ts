@@ -77,6 +77,7 @@ import {
   getGoldTarget,
   getSkillNodeSpot,
   IntakeTracker,
+  syncPaceUiState,
   uiState,
   UpgradeTabKey,
 } from './uiBridge';
@@ -148,6 +149,7 @@ export class LeafEngine implements TutorialHost {
   private cursorFX: CursorFX | null = null;
   private goldParticles: GoldParticles | null = null;
   private intakeTracker = new IntakeTracker();
+  private lastPaceSyncMs = 0;
   private lastGold = new Decimal(-1);
   private uiSfx: UiSoundBank | null = null;
   private fxForcedOff = false;
@@ -367,6 +369,9 @@ export class LeafEngine implements TutorialHost {
     this.columnRows.clear();
     this.invalidateBoardSnapshot();
     this.intakeTracker.reset();
+    if (cleared) {
+      syncPaceUiState();
+    }
     leafQueue.state.onScreen = 0;
     this.pointerDown = false;
     this.pickupAccum = 0;
@@ -420,6 +425,7 @@ export class LeafEngine implements TutorialHost {
       }
     }
     this.lastGold = progressState.gold;
+    syncPaceUiState();
   }
 
   dispose(): void {
@@ -445,6 +451,7 @@ export class LeafEngine implements TutorialHost {
     this.goldParticles?.destroy({ children: true });
     this.goldParticles = null;
     this.intakeTracker.reset();
+    syncPaceUiState();
     uiState.panelOpen = false;
     uiState.endShiftModalOpen = false;
 
@@ -582,6 +589,11 @@ export class LeafEngine implements TutorialHost {
 
     this.leafBag?.update();
     this.intakeTracker.update();
+    const paceNowMs = Date.now();
+    if (paceNowMs - this.lastPaceSyncMs >= 500) {
+      this.lastPaceSyncMs = paceNowMs;
+      syncPaceUiState(paceNowMs);
+    }
     this.tickAutoPack();
 
     const screen = { width: app.screen.width, height: app.screen.height };
@@ -1079,6 +1091,7 @@ export class LeafEngine implements TutorialHost {
     const isTutorialLeaf = this.tutorialSpawned.has(leaf);
     if (!isTutorialLeaf) {
       leafQueue.collectOne();
+      syncPaceUiState();
     }
     if (this.tutorial?.running) {
       this.tutorialStats.picks += 1;
@@ -1168,6 +1181,7 @@ export class LeafEngine implements TutorialHost {
     }
     if (collected > 0) {
       leafQueue.collectMany(collected);
+      syncPaceUiState();
       scheduleSaveToStorage(500);
     }
   }
@@ -1250,6 +1264,7 @@ export class LeafEngine implements TutorialHost {
 
     if (realCollected > 0) {
       leafQueue.collectMany(realCollected);
+      syncPaceUiState();
       scheduleSaveToStorage(300, 750);
     }
 
@@ -1788,6 +1803,7 @@ export class LeafEngine implements TutorialHost {
     this.tutorialSyntheticLeaves = 0;
     this.intakeTracker.reset();
     leafQueue.resetAll();
+    syncPaceUiState();
     this.pointerDown = false;
     this.pickupAccum = 0;
     this.spawnAccum = 0;

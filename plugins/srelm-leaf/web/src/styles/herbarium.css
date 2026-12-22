@@ -182,6 +182,7 @@
   --hud-title-size: 12px;
   --hud-pct-size: 15px;
   --hud-counts-size: 13px;
+  --hud-pace-size: 11.5px;
   --hud-track-height: 16px;
   --hud-coin-size: 24px;
   --hud-coin-font-size: 12px;
@@ -284,6 +285,32 @@
 
 .hud-progress-counts .pending {
   color: var(--hb-ink-dim);
+}
+
+.hud-progress-pace {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--hb-border-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--hb-font-mono);
+  font-size: calc(var(--hud-pace-size) * var(--hud-font-scale, 1));
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  color: var(--hb-ink-dim);
+  white-space: nowrap;
+}
+
+.hud-progress-pace .pace-speed {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-progress-pace .pace-eta {
+  color: var(--hb-gold-bright);
+  flex: none;
 }
 
 .hud-top-right {

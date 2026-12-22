@@ -1,4 +1,5 @@
 import { reactive } from 'vue';
+import { leafPaceTracker } from './pace';
 import { getLushMultiplier, progressState } from './skills';
 
 export interface DropPoolSpec {
@@ -167,6 +168,7 @@ class LeafQueueManager {
     this.state.pending = 0;
     this.state.onScreen = 0;
     this.state.collected = 0;
+    leafPaceTracker.reset();
     this.resetShift();
   }
 
@@ -227,6 +229,7 @@ class LeafQueueManager {
     this.state.collected += taken;
     this.state.shiftCollected += taken;
     progressState.stats.lifetimeLeaves += taken;
+    leafPaceTracker.record(taken);
     return taken;
   }
 

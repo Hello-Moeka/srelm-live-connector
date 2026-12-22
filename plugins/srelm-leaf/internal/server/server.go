@@ -95,6 +95,7 @@ type Options struct {
 	Store               *storage.Store
 	EnableDebugEndpoint bool
 	OnClientsChange     func(clients int)
+	OnSaveChange        func(save json.RawMessage)
 	OnDebugEvent        func(ev bridge.LeafEvent)
 	OnWarn              func(msg string)
 }
@@ -1063,6 +1064,9 @@ func (s *Server) handlePutState(w http.ResponseWriter, r *http.Request) {
 		_, _ = s.opts.Store.PruneOrphanDrops(1 * time.Minute)
 	}
 	s.BroadcastStateSync(patch.ClientID, doc)
+	if patch.Save.Set && s.opts.OnSaveChange != nil {
+		s.opts.OnSaveChange(doc.Save)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enabled":        true,
 		"persisted":      true,
