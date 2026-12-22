@@ -19,7 +19,7 @@
       @pointerdown.stop
     >
       <template v-if="!controlBarCollapsed">
-        <span class="control-mode-tag">浏览器操控 · 同步 OBS</span>
+        <span class="control-mode-tag">主播操控页 · 同步 OBS / 直播姬</span>
         <button
           type="button"
           :class="['control-mode-btn', { active: uiState.hudEditMode }]"

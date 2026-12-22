@@ -1,7 +1,7 @@
 {
   "name": "捡叶子模拟器",
   "displayName": "我爱捡叶子",
-  "version": "1.0.15",
+  "version": "1.0.16",
   "pluginApiVersion": 1,
   "eventSchemaVersion": 1,
   "entry": {
@@ -17,12 +17,12 @@
     "properties": {
       "browserPort": {
         "type": "string",
-        "title": "浏览器源端口",
+        "title": "直播画面端口（一般不用改）",
         "x-order": 10,
-        "x-copyTitle": "浏览器源",
+        "x-copyTitle": "捡叶子直播画面链接（OBS / 哔哩哔哩直播姬）",
         "x-copyUrlTemplate": "http://127.0.0.1:{browserPort}/?token={browserToken}",
         "default": "17882",
-        "description": "浏览器源随插件启动；本机 1024-65535 端口，修改后需重启插件",
+        "description": "复制链接给观众看：OBS 在来源点 + 选「浏览器」填 1920×1080；哔哩哔哩直播姬在素材点 + 选「浏览器源」并务必点开【高级设置】填写宽度 1920、高度 1080。改端口后需重启插件。",
         "pattern": "^[0-9]{1,5}$"
       }
     }
@@ -31,23 +31,23 @@
   "actions": [
     {
       "id": "open-browser",
-      "label": "在浏览器中打开",
-      "description": "在系统默认浏览器中打开操控页面，直接拾取树叶、结算、升级与调整 HUD，无需打开 OBS「交互」窗口，进度实时同步至 OBS。"
+      "label": "打开游戏操作网页",
+      "description": "在电脑浏览器里打开游戏，主播自己用鼠标捡叶子、升级工具；直播软件里的画面会自动同步！"
     },
     {
       "id": "copy-obs-url",
-      "label": "复制 OBS 地址",
-      "description": "把当前浏览器源地址复制到 Windows 剪贴板，随后在 OBS Browser Source 中粘贴。"
+      "label": "复制直播画面地址（OBS / 直播姬）",
+      "description": "复制后放进 OBS「浏览器」源（1920×1080），或哔哩哔哩直播姬「浏览器源」并在【高级设置】填宽度 1920、高度 1080。"
     },
     {
       "id": "copy-debug-url",
-      "label": "复制调试地址",
-      "description": "把带 ?debug=1 调试面板的地址复制到 Windows 剪贴板。"
+      "label": "复制试玩测试地址",
+      "description": "打开后页面顶部会多出测试按钮，方便你自己点几下试试各种掉叶特效（不要放进直播画面）。"
     },
     {
       "id": "reset-all-data",
-      "label": "重置所有数据",
-      "description": "清空全部游戏存档、技能等级、贡献榜、设置偏好、HUD 布局、待补发队列与自定义掉落图片，恢复出厂初始状态（保留端口与访问链接）。",
+      "label": "清空存档重新开始",
+      "description": "清空全部叶子存档、技能等级、排行榜、自定义贴图和位置设置，恢复刚安装时的样子（画面链接不用重填）。",
       "confirm": true
     }
   ],

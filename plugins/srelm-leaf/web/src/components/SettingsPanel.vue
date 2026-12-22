@@ -25,8 +25,7 @@
           <span class="hb-stamp">{{ filterPreview }}</span>
         </div>
         <p class="hb-section-desc">
-          设置哪些礼物可以掉落内置树叶。支持输入礼物体名、<code>SC</code>、<code>大航海</code> 或
-          <code>舰长/提督/总督</code>；空列表或 <code>*</code> 表示允许所有礼物。
+          设置哪些<strong>付费礼物</strong>会掉出游戏自带树叶（免费礼物不会掉叶，防止刷屏卡顿）。填礼物名、<code>SC</code> 或 <code>舰长</code>；留空或填 <code>*</code> 表示所有付费礼物都掉。
         </p>
         <p
           v-if="uiState.customDropMode === 'customOnly'"
@@ -158,10 +157,10 @@
         </div>
       </section>
 
-      <!-- 3. Audio & WebGL Shader Preferences -->
+      <!-- 3. Audio & Visual Effects Preferences -->
       <section class="hb-card hb-section-card">
-        <h3 class="hb-section-title">音频与渲染偏好</h3>
-        <p class="hb-section-desc">实时调节主音量与特殊叶种的 WebGL2 着色器特效。</p>
+        <h3 class="hb-section-title">声音与画面流畅度</h3>
+        <p class="hb-section-desc">调节游戏音量；如果觉得电脑有点卡，把下面的酷炫光影关掉就行。</p>
         <div style="display: flex; flex-direction: column; gap: 14px;">
           <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
             <span style="font-size: 13px; color: var(--hb-ink-soft); min-width: 72px;">主音量</span>
@@ -185,8 +184,8 @@
 
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
             <div>
-              <div style="font-size: 14px; color: var(--hb-ink);">WebGL2 特殊叶着色器（金叶/带电/爆炸）</div>
-              <div style="font-size: 12px; color: var(--hb-ink-dim);">低配直播推流机可关闭以降低 GPU 占用。</div>
+              <div style="font-size: 14px; color: var(--hb-ink);">酷炫光影特效（金叶 / 带电 / 爆炸闪光）</div>
+              <div style="font-size: 12px; color: var(--hb-ink-dim);">电脑有点卡的时候关掉它，画面会更流畅。</div>
             </div>
             <button
               type="button"
@@ -563,7 +562,7 @@ async function handleFiles(files: FileList | null) {
       continue;
     }
     if (file.size > MAX_DROP_BYTES) {
-      lastError = `图片 ${file.name} 超过 5 MiB 限制`;
+      lastError = `图片 ${file.name} 太大啦，请选小于 5MB 的图片`;
       continue;
     }
     if (getCustomDrops().length >= MAX_DROPS_COUNT) {

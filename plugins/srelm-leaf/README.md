@@ -2,7 +2,10 @@
 
 `我爱捡叶子` 是面向 `SrelmB站玩法连接器` 的交互式挂机掉落玩法插件（规格详情见 [REA_SPEC.md](./docs/REA_SPEC.md)），将直播间的礼物、上舰与醒目留言（SC）实时转化为游戏内叶片掉落、4 类特殊叶连锁、25 节点技能树升级、扎袋 QTE 结算与自定义礼物图鉴掉落，并通过本地浏览器源与 OBS 呈现。
 
-当前版本：`v1.0.15` · 稳定 ID (`name`)：`捡叶子模拟器`
+当前版本：`v1.0.16` · 稳定 ID (`name`)：`捡叶子模拟器`
+
+> [!TIP]
+> **新手主播零基础入门**：请先阅读 [我爱捡叶子 · 新手图文手册](../../docs/manuals/03-我爱捡叶子-新手图文手册.md)（含 **OBS Studio** 与 **哔哩哔哩直播姬【高级设置】填写 `1920×1080`** 实机图解，注意只有付费礼物、上舰和 SC 会掉叶）。
 
 ---
 
@@ -21,7 +24,7 @@
 ## 安装与访问入口
 
 - **在线安装 / 热更新**：在底座「插件」页直接点击「在线安装」或「热更新」。
-- **离线导入 / 覆盖更新**：在底座「插件」页导入或更新统一发布包 `srelm-leaf-simulator-v1.0.15-plugin.zip`（独立脚本产物为 `捡叶子模拟器_v1.0.15.zip`）。
+- **离线导入 / 覆盖更新**：在底座「插件」页导入或更新统一发布包 `srelm-leaf-simulator-v1.0.16-plugin.zip`（独立脚本产物为 `捡叶子模拟器_v1.0.16.zip`）。
 - **常用页面地址**（默认端口 `17882`，仅监听 `127.0.0.1`，URL 自动附带本地持久化固定 Token）：
   - **OBS 浏览器源**：`http://127.0.0.1:<端口>/?token=<browserToken>`（可在底座详情页点击「复制 OBS 地址」；保持 100% 透明背景与零多余悬浮条）；
   - **浏览器操控页**：`http://127.0.0.1:<端口>/?mode=control&token=<browserToken>`（可在底座详情页点击「在浏览器中打开」直接启动；附带深色/透明格背景切换、调整 HUD、本页静音与实时同步 OBS）；
@@ -32,7 +35,9 @@
 
 ---
 
-## 核心特性与近期优化（至 `v1.0.15`）
+## 核心特性与近期优化（至 `v1.0.16`）
+
+- **零基础文案与图文引导升级（v1.0.16）**：全面重构用户端配置项、设置面板与新手教程文案，补充 OBS Studio 与哔哩哔哩直播姬【高级设置】宽高（`1920×1080`）指引及零基础图文手册。
 
 - **浏览器操控栏移至顶部居中（v1.0.15）**：将 `?mode=control` 操控页面的快捷操控栏从底部居中移至顶部居中，避免遮挡底部堆积树叶、袋子与抛袋 QTE 区域；进入「调整 HUD」编辑态时自动隐藏操控栏以防与顶部编辑工具条重叠，收起态缩减内边距并降低不透明度（悬停恢复）。
 
@@ -104,7 +109,7 @@ Set-Location ..\..
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-leaf\scripts\build.ps1
 ```
 
-独立构建产物输出至 `plugins\srelm-leaf\dist\捡叶子模拟器\` 与 `plugins\srelm-leaf\dist\捡叶子模拟器_v1.0.15.zip`，并已纳入仓库根 `.\scripts\test-all.ps1`、`.\scripts\build-all.ps1` 与 `.\scripts\package-release.ps1`（生成统一发布包 `dist\srelm-leaf-simulator-v1.0.15-plugin.zip`）。
+独立构建产物输出至 `plugins\srelm-leaf\dist\捡叶子模拟器\` 与 `plugins\srelm-leaf\dist\捡叶子模拟器_v1.0.16.zip`，并已纳入仓库根 `.\scripts\test-all.ps1`、`.\scripts\build-all.ps1` 与 `.\scripts\package-release.ps1`（生成统一发布包 `dist\srelm-leaf-simulator-v1.0.16-plugin.zip`）。
 
 ---
 

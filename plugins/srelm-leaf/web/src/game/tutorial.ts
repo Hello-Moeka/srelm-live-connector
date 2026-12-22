@@ -36,15 +36,15 @@ export interface TutorialHost {
 }
 
 export const TUTORIAL_STEPS: TutorialStep[] = [
-  { id: 'pick1', label: '捡树叶', text: '点一下树叶，把它捡起来', spawn: 1, needPicks: 1, spot: 'leaf', allow: ['pick'] },
-  { id: 'pick5', label: '捡树叶', text: '一下一下点，再捡 4 片', spawn: 4, needPicks: 4, thenFill: true, spot: 'leaf', allow: ['pick'] },
-  { id: 'bagFull', label: '袋子满了', text: '袋子装满了！用右键点一下袋子', spot: 'bag', allow: ['rightClick'] },
-  { id: 'thrown', label: '抛出袋子', text: '袋子飞出去啦！', spot: 'thrown', allow: [], autoNextMs: 1400 },
-  { id: 'qte', label: '按方向键', text: '按方向键消掉它。按错要重来哦', spot: 'thrown', allow: ['qte'] },
-  { id: 'gold', label: '变成金币', text: '拿到金币啦！', spot: 'gold', allow: [], autoNextMs: 1600 },
-  { id: 'panel', label: '打开升级', text: '按 TAB 或鼠标中键，打开升级', spot: 'gold', allow: ['panelToggle'] },
-  { id: 'buy', label: '买下敏捷', text: '点一下「敏捷」，把它买下来', spot: 'panel:agility', allow: [] },
-  { id: 'done', label: '学会啦', text: '学会啦！观众送礼，树叶就会飞进来', allow: [], autoNextMs: 2800 },
+  { id: 'pick1', label: '捡树叶', text: '用鼠标点一下树叶，就能捡起来啦', spawn: 1, needPicks: 1, spot: 'leaf', allow: ['pick'] },
+  { id: 'pick5', label: '捡树叶', text: '继续点，再捡 4 片试试看', spawn: 4, needPicks: 4, thenFill: true, spot: 'leaf', allow: ['pick'] },
+  { id: 'bagFull', label: '袋子满了', text: '袋子装满啦！对着袋子点一下【鼠标右键】', spot: 'bag', allow: ['rightClick'] },
+  { id: 'thrown', label: '抛出袋子', text: '袋子飞出去啦，准备接招！', spot: 'thrown', allow: [], autoNextMs: 1400 },
+  { id: 'qte', label: '按方向键', text: '照着屏幕提示按键盘方向键，按完就能换金币', spot: 'thrown', allow: ['qte'] },
+  { id: 'gold', label: '变成金币', text: '太棒了，换到金币啦！', spot: 'gold', allow: [], autoNextMs: 1600 },
+  { id: 'panel', label: '打开升级', text: '按一下 TAB 键（或鼠标滚轮中键），打开商店', spot: 'gold', allow: ['panelToggle'] },
+  { id: 'buy', label: '买下敏捷', text: '点一下「敏捷」，把你的捡叶速度升级吧', spot: 'panel:agility', allow: [] },
+  { id: 'done', label: '学会啦', text: '全都学会啦！观众送付费礼物就会掉叶子', allow: [], autoNextMs: 2800 },
 ];
 
 export const tutorialUiState = reactive({
