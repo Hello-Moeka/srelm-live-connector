@@ -40,8 +40,8 @@
 | 桌面底座 | `SrelmB站玩法连接器`（`cmd/gui-wails/`） | `1.4.4` | Windows 10/11 x64，Go `1.26.5`，Wails `v2.10.1` + WebView2 |
 | CLI 底座 | `cmd/base/` | `1.4.4` | 本地协议演练（`-sim`）与离线导入（`import`） |
 | 传输与契约 | `contracts/` | `protocol=1` / `pluginApiVersion=1` / `eventSchemaVersion=1` | `eventRules.schemaVersion=1`，`onboarding.version=1` |
-| 官方插件 1 | `把你电脑锁起来`（`plugins/srelm-chain/`） | `1.1.17` | 独立 `go.mod`，键鼠钩子 + 原生覆盖层 + OBS 浏览器源 |
-| 官方插件 2 | `我爱捡叶子`（`plugins/srelm-leaf/`） | `1.0.13` | Go 后端 + Vue/PixiJS 前端 + 可拖拽缩放 HUD + 浏览器操控页 + 全量重置同步 + SSE 补发 + 合批渲染 + 端口顺延持久化 |
+| 官方插件 1 | `把你电脑锁起来`（`plugins/srelm-chain/`） | `1.1.18` | 独立 `go.mod`，键鼠钩子 + 原生覆盖层 + OBS 浏览器源 + 近10分均速与预计完成时间 |
+| 官方插件 2 | `我爱捡叶子`（`plugins/srelm-leaf/`） | `1.0.14` | Go 后端 + Vue/PixiJS 前端 + 可拖拽缩放 HUD（含近10分均速与预计完成时间） + 浏览器操控页 + 全量重置同步 + SSE 补发 + 合批渲染 + 端口顺延持久化 |
 | 官方插件 3 | `数字炸弹`（`plugins/srelm-bomb/`） | `1.0.4` | 纯 Go 后端 + React 纯网页控制台/OBS 源（桌游毛玻璃/悬浮极简双 UI 切换 + 紧凑小卡片）+ 7 消除模式 + 6 主题自定义 + 云端联机大厅 `bomb.app.srelm.cn`（宝塔 Go 项目 `srelm_bomb`） |
 
 ---
