@@ -67,5 +67,6 @@
 | 插件 | `name`（稳定 ID） | 版本 | 构建状态 | 适合借鉴的模式 | 独立文档 |
 | --- | --- | --- | --- | --- | --- |
 | `minimal-plugin` | `minimal-plugin` | `0.1.0` | 已纳入 `test-all.ps1` | 零第三方依赖最小 Go 协议闭环、Tolerant Reader、`x-optionsCommand`、未来底座未知字段测试 | [README](./examples/minimal-plugin/README.md) |
-| `把你电脑锁起来` | `Srelm锁链整蛊` | `v1.1.14` | 已纳入全量构建与发布包 | 原生覆盖层 + 键鼠钩子、`x-keyCapture`、`x-showWhen`、`x-optionsCommand`、`eventRules`、`onboarding.json`、原子状态防抖落盘与 `defer flush` | [README](../plugins/srelm-chain/README.md) |
-| `我爱捡叶子` | `捡叶子模拟器` | `v1.0.8` | 已纳入全量构建与发布包 | Go + Vue + PixiJS 嵌入打包、SSE `Last-Event-ID` 5 分钟断线补发、200ms 节流、端口顺延回写、`onboarding.json` | [README](../plugins/srelm-leaf/README.md) |
+| `把你电脑锁起来` | `Srelm锁链整蛊` | `v1.1.19` | 已纳入全量构建与发布包 | 原生覆盖层 + 键鼠钩子、`x-keyCapture`、`x-showWhen`、`x-optionsCommand`、`eventRules`、`onboarding.json`、近 10 分钟均速与预计完成时间、原子状态防抖落盘与 `defer flush` | [README](../plugins/srelm-chain/README.md) |
+| `我爱捡叶子` | `捡叶子模拟器` | `v1.0.16` | 已纳入全量构建与发布包 | Go + Vue + PixiJS 嵌入打包、可拖拽缩放 HUD、顶部浏览器操控页、SSE `Last-Event-ID` 5 分钟断线补发、200ms 节流、端口顺延回写、`onboarding.json` | [README](../plugins/srelm-leaf/README.md) |
+| `数字炸弹` | `数字炸弹` | `v1.0.5` | 已纳入全量构建与发布包 | 纯网页 React 控制台 + 云端联机大厅 `bomb.app.srelm.cn`、桌游毛玻璃/悬浮极简双 UI、6 步交互式新手向导、7 种消除模式、原子双写恢复 | [README](../plugins/srelm-bomb/README.md) |

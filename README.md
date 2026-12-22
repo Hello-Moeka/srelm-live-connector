@@ -23,6 +23,8 @@
   ·
   <a href="./docs/manuals/01-SrelmB站玩法连接器-新手图文手册.md">零基础图文手册</a>
   ·
+  <a href="https://app.srelm.cn/guides">官网图文教程</a>
+  ·
   <a href="https://app.srelm.cn">官方门户</a>
   ·
   <a href="#发布包与快速开始">快速开始</a>
@@ -70,7 +72,7 @@
 | **声明式授权宿主（v1.3.0+）** | 支持插件在清单中可选声明 `license` 元数据（购买页 / 控制台地址），自动渲染通用激活、授权状态与解绑卡片，通过 stdio `command` 透传 `license-status` / `license-activate` / `license-unbind` 并全程对敏感凭据日志脱敏 |
 | **进程隔离与资源回收** | 每插件 `128` 条独立异步有界队列、5s 写入超时、10s/30s 心跳失联隔离、Windows `CREATE_NO_WINDOW` 静默无黑框启动、Windows Job Object 整棵进程树 `2s` 优雅退场回收 |
 | **签名在线更新与热更新** | 对接 `https://update.srelm.cn` 更新源并与官方门户 `https://app.srelm.cn` 协同（发布更新服务后官网与客户端自动同步最新底座及插件状态），内置 Ed25519 公钥（`srelm-ed25519-2026-01`）Fail-Closed 验签与 SHA-256 校验，支持底座 `.exe.old` 原地热重启及插件不断播秒级热更新 |
-| **桌面运维与离线联调** | 按程序目录隔离的单实例互斥、按需一键「以管理员重启」（仅在启用 `permissions.keyboardMouse` 插件且当前未提权时提示，UAC 取消零破坏且自动恢复运行中插件）、系统托盘与关闭确认、`minBaseVersion` 全链路门禁、2 分钟事件去重窗口以及内置 5 类业务事件「模拟触发」联调器 |
+| **桌面运维与离线联调** | 按程序目录隔离的单实例互斥、按需一键「开启游戏兼容（管理员重启）」（仅在启用 `permissions.keyboardMouse` 插件且当前未提权时提示，UAC 取消零破坏且自动恢复运行中插件）、系统托盘与关闭确认、`minBaseVersion` 全链路门禁、2 分钟事件去重窗口以及内置 5 类业务事件「开播前试玩（模拟触发）」联调器 |
 
 ---
 
@@ -131,9 +133,9 @@
 ```
 
 > [!TIP]
-> - `base` 版或独立构建插件可在「插件 → 在线安装」或「插件 → 导入 ZIP」引入；本地导入的插件默认处于停用状态，需手动启用后再启动。
+> - `base` 版或独立构建插件可在「插件管理 → 在线安装」或「插件管理 → 导入 ZIP」引入；本地导入的插件默认处于停用状态，需手动启用后再启动。
 > - 离线覆盖更新时点击「更新 ZIP」，包内 `name` 必须一致且版本需为更高的 `x.y.z`；更新会保留启用状态与 `plugin-data/<name>/` 全部规则和存档。
-> - 未开播或未连接真实直播间时，可直接在「模拟触发」页构造 5 类业务事件与 `face` / `blindGiftName` 进行离线联调（或通过 `go run .\cmd\base -dir <临时目录> -sim` 演练）。
+> - 未开播或未连接真实直播间时，可直接在「开播前试玩（模拟触发）」页构造 5 类业务事件与 `face` / `blindGiftName` 进行离线联调（或通过 `go run .\cmd\base -dir <临时目录> -sim` 演练）。
 
 ---
 
@@ -141,7 +143,7 @@
 
 | 组件 | 核心技术栈 |
 | --- | --- |
-| **桌面底座 (`cmd/gui-wails`)** | Go `1.26.5` · Wails `v2.10.1` · React `18.2.0` · TypeScript `4.6.4` · Vite `3.0.7` · Vitest `0.34.6` |
+| **桌面底座 (`cmd/gui-wails`)** | Go `1.26.5` · Wails `v2.10.1` · React `18.2.0` · TypeScript `5.8.3` · Vite `6.4.6` · Vitest `5.1.2` |
 | **网络与 Windows 集成 (`internal/`)** | `gorilla/websocket` · `andybalholm/brotli` · `skip2/go-qrcode` · `golang.org/x/sys`（Job Object / DPAPI / 重解析点防护） |
 | **官方插件生态 (`plugins/`)** | `把你电脑锁起来`（纯 Go + Win32）· `我爱捡叶子`（Go `1.26` + Vue `3.5` + PixiJS `8.9`）· `数字炸弹`（Go `1.26` + React `18.2` 纯网页 + WebSocket 联机大厅） |
 
@@ -187,10 +189,10 @@
 工作区级一键测试与全量打包（Windows PowerShell 5.1，**在仓库根目录执行**）：
 
 ```powershell
-# 1. 运行底座、前端、两个统一打包插件与最小示例的全量检查
+# 1. 运行底座、前端、三个官方插件（把你电脑锁起来 / 我爱捡叶子 / 数字炸弹）与最小示例的全量检查
 powershell -ExecutionPolicy Bypass -File .\scripts\test-all.ps1
 
-# 2. 一键构建底座、两个统一打包插件并生成发布 ZIP 与 Setup 安装程序
+# 2. 一键构建底座、三个官方插件并生成发布 ZIP 与 Setup 安装程序
 powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1 -Version 1.4.6 -Package
 ```
 
@@ -210,7 +212,7 @@ powershell -ExecutionPolicy Bypass -File .\plugins\srelm-chain\scripts\build.ps1
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-leaf\scripts\build.ps1
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-bomb\scripts\build.ps1
 
-# 单独执行统一发布打包（生成 base / bundle / 两个已合入插件 ZIP / Setup / SHA256SUMS.txt）
+# 单独执行统一发布打包（生成 base / bundle / 三个官方插件 ZIP / Setup / SHA256SUMS.txt）
 powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version 1.4.6
 ```
 

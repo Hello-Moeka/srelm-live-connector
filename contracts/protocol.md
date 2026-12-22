@@ -2,7 +2,7 @@
 
 UTF-8 编码，每行一条完整 JSON，单行上限 `1 MiB`（`1048576` 字节），每次写入后必须立即 `Flush()`。所有请求与响应均携带 `id` 字段，用于关联指令、回调及异步操作结果。
 
-当前底座基线版本：`1.4.2` · `protocol=1` · `pluginApiVersion=1` · `eventSchemaVersion=1`。
+当前底座基线版本：`1.4.6` · `protocol=1` · `pluginApiVersion=1` · `eventSchemaVersion=1`。
 
 ---
 
@@ -11,7 +11,7 @@ UTF-8 编码，每行一条完整 JSON，单行上限 `1 MiB`（`1048576` 字节
 ### 1.1 启动握手（`hello`）
 
 ```json
-{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.4.2","protocol":1}}
+{"v":1,"type":"hello","id":"hello-1","payload":{"base":"1.4.6","protocol":1}}
 ```
 
 `hello` 仅用于声明当前底座版本与传输协议版本（只作诊断参考，不得用于拒载更高版本的底座）。插件是否允许加载与运行，由 `plugin.json` 中的 `pluginApiVersion`、`eventSchemaVersion` 与可选的 `minBaseVersion`（SemVer `x.y.z`）共同决定，完整约束见 [plugin.schema.json](./plugin.schema.json)：
