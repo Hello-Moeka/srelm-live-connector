@@ -290,7 +290,7 @@ tr:focus-visible {
 .sidebar-foot {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   margin-top: 0;
   padding: 14px 8px 0;
   border-top: 1px solid rgba(255, 255, 255, 0.09);
@@ -307,7 +307,21 @@ tr:focus-visible {
 
 .version-line {
   justify-content: space-between;
+  min-width: 0;
   color: #728391;
+}
+
+.version-number {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sidebar-version-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
 }
 
 .status-dot {
@@ -2730,6 +2744,7 @@ tr:focus-visible {
 /* 在线更新与热更新工作台样式 */
 .sidebar-update-actions {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 4px;
 }
@@ -2737,6 +2752,7 @@ tr:focus-visible {
 .sidebar-update-btn,
 .sidebar-update-gear {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 4px;
   height: 24px;
@@ -2745,6 +2761,7 @@ tr:focus-visible {
   background: rgba(255, 255, 255, 0.08);
   color: #cbd5df;
   font-size: 11px;
+  white-space: nowrap;
   transition: background 140ms ease, color 140ms ease;
 }
 

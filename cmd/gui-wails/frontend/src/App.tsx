@@ -1606,29 +1606,7 @@ export default function App() {
             </span>
           </div>
           <div className="version-line">
-            <span className="version-text-group">
-              <span>v{snapshot.app.version}</span>
-              {updateState?.base?.currentYanked && (
-                <span className="yanked-badge" title="当前底座版本已被撤回，必须回退至稳定版">
-                  已撤回
-                </span>
-              )}
-              {!updateState?.base?.currentYanked && updateState?.base?.currentIsBeta && (
-                <span className="beta-badge" title="当前运行的是测试版底座">
-                  测试版
-                </span>
-              )}
-              {updateState?.channel === 'beta' && (
-                <button
-                  className="channel-beta-pill"
-                  onClick={() => setUpdatePrefsOpen(true)}
-                  title="当前处于测试通道（静默不弹窗），点击打开更新设置切回稳定通道"
-                  type="button"
-                >
-                  测试通道
-                </button>
-              )}
-            </span>
+            <span className="version-number">v{snapshot.app.version}</span>
             <div className="sidebar-update-actions">
               <button
                 className="sidebar-update-btn"
@@ -1652,6 +1630,30 @@ export default function App() {
               </button>
             </div>
           </div>
+          {(updateState?.base?.currentYanked || updateState?.base?.currentIsBeta || updateState?.channel === 'beta') && (
+            <div className="sidebar-version-badges">
+              {updateState?.base?.currentYanked && (
+                <span className="yanked-badge" title="当前底座版本已被撤回，必须回退至稳定版">
+                  已撤回
+                </span>
+              )}
+              {!updateState?.base?.currentYanked && updateState?.base?.currentIsBeta && (
+                <span className="beta-badge" title="当前运行的是测试版底座">
+                  测试版
+                </span>
+              )}
+              {updateState?.channel === 'beta' && (
+                <button
+                  className="channel-beta-pill"
+                  onClick={() => setUpdatePrefsOpen(true)}
+                  title="当前处于测试通道（静默不弹窗），点击打开更新设置切回稳定通道"
+                  type="button"
+                >
+                  测试通道
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </aside>
 

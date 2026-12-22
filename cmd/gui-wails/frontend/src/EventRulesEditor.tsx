@@ -165,14 +165,6 @@ const INTERACT_LABELS: Record<number, string> = {
   6: '点赞',
 }
 
-const ACTION_LABELS: Record<string, string> = {
-  add: '增加（+）',
-  subtract: '减少（-）',
-  multiply: '翻倍（×）',
-  set: '直接设为固定值（=）',
-  reset: '清零重置',
-}
-
 export type ImportRuleMode = 'merge' | 'replace-events' | 'replace-all'
 
 function toWailsDocument(doc: ErDocument): eventrules.Document {
@@ -284,10 +276,62 @@ function actionValueError(action: ErAction, label: string): string | null {
   return null
 }
 
+export function buildAutoRuleTitle(rule: ErRule, unit: string = ''): string {
+  const match = rule.match || ({} as ErMatch)
+  let triggerPart = ''
+  if (rule.event === 'gift') {
+    const g = (match.giftName || '').trim()
+    const q = match.minQuantity || 0
+    triggerPart = (g ? '送「' + g + '」' : '送礼物（待填名称）') + (q > 1 ? '（≥' + q + '个）' : '')
+  } else if (rule.event === 'guard') {
+    const lv = GUARD_LABELS[match.guardLevel || 0]
+    const q = match.minQuantity || 0
+    triggerPart = (lv ? '开通' + lv : '开通上舰（待选等级）') + (q > 1 ? '（≥' + q + '个）' : '')
+  } else if (rule.event === 'superchat') {
+    const a = match.minAmount || 0
+    triggerPart = a > 0 ? '醒目留言 ≥' + a + '元' : '任意醒目留言'
+  } else if (rule.event === 'interact') {
+    const it = INTERACT_LABELS[match.interactType || 0]
+    triggerPart = it ? '观众' + it : '观众互动（待选类型）'
+  } else if (rule.event === 'danmu') {
+    const t = (match.text || '').trim()
+    const m = (match.textMode || 'contains') === 'exact' ? '等于' : '包含'
+    triggerPart = t ? '弹幕' + m + '「' + t + '」' : '发弹幕（待填内容）'
+  } else {
+    triggerPart = (EVENT_LABELS[rule.event] || '事件') + '规则'
+  }
+
+  let userPart = ''
+  if (rule.userFilter?.enabled) {
+    const n = (rule.userFilter.uids || []).length
+    userPart = n > 0 ? ' [指定' + n + '人]' : ' [指定用户]'
+  }
+
+  const action = rule.action || ({} as ErAction)
+  const value = action.value
+  const unitSuffix = unit ? ' ' + unit : ''
+  let actionPart = ''
+  if (action.type === 'add') {
+    actionPart = value && value > 0 ? '增加 ' + value + unitSuffix : '增加（待填数值）'
+  } else if (action.type === 'subtract') {
+    actionPart = value && value > 0 ? '减少 ' + value + unitSuffix : '减少（待填数值）'
+  } else if (action.type === 'multiply') {
+    actionPart = value && value >= 2 ? '翻倍 ×' + value : '翻倍（待填倍率）'
+  } else if (action.type === 'set') {
+    actionPart = value !== undefined && value !== 0 ? '设为 ' + value + unitSuffix : '设为固定值（待填）'
+  } else if (action.type === 'reset') {
+    actionPart = '清零重置'
+  } else {
+    actionPart = action.type
+  }
+
+  return (triggerPart + userPart + ' → ' + actionPart).slice(0, 60)
+}
+
 // 与 internal/eventrules/validate.go 对齐的前端校验，用于禁用保存按钮与即时提示。
 export function validateEditorRule(rule: ErRule, index: number): string[] {
   const errs: string[] = []
-  const label = rule.title.trim() || '第 ' + (index + 1) + ' 条规则'
+  const label = rule.title.trim() || buildAutoRuleTitle(rule, '') || '第 ' + (index + 1) + ' 条规则'
   if (EVENT_TABS.every((tab) => tab.id !== rule.event)) {
     errs.push(label + '：不支持的事件类型 ' + rule.event)
   }
@@ -733,66 +777,8 @@ function moveRuleTab(
   onChange(value)
 }
 
-function ruleAutoName(rule: ErRule, index: number): string {
-  if (rule.title.trim()) {
-    return rule.title.trim()
-  }
-  return (EVENT_LABELS[rule.event] || '事件') + '规则 ' + (index + 1)
-}
-
-function matchSummary(rule: ErRule): string {
-  const match = rule.match || ({} as ErMatch)
-  if (rule.event === 'gift') {
-    return '精确匹配「' + ((match.giftName || '').trim() || '未命名礼物') + '」·数量≥' + (match.minQuantity || 0)
-  }
-  if (rule.event === 'guard') {
-    return (GUARD_LABELS[match.guardLevel || 0] || '未选择等级') + '·数量≥' + (match.minQuantity || 0)
-  }
-  if (rule.event === 'superchat') {
-    return '金额≥' + (match.minAmount || 0)
-  }
-  if (rule.event === 'interact') {
-    return INTERACT_LABELS[match.interactType || 0] || '未选择互动类型'
-  }
-  if (rule.event === 'danmu') {
-    const mode = (match.textMode || 'contains') === 'exact' ? '完全一致' : '包含'
-    return '弹幕' + mode + '「' + ((match.text || '').trim() || '空') + '」'
-  }
-  return ''
-}
-
-function actionSummary(rule: ErRule, unit: string): string {
-  const action = rule.action || ({} as ErAction)
-  const value = action.value
-  const suffix = unit ? ' ' + unit : ''
-  if (action.type === 'add') {
-    if (value === undefined || value <= 0) {
-      return '未填写'
-    }
-    return '+' + value + suffix
-  }
-  if (action.type === 'subtract') {
-    if (value === undefined || value <= 0) {
-      return '未填写'
-    }
-    return '-' + value + suffix
-  }
-  if (action.type === 'multiply') {
-    if (value === undefined || value < 2) {
-      return '未填写'
-    }
-    return '×' + value
-  }
-  if (action.type === 'set') {
-    if (value === undefined || value === 0) {
-      return '未填写'
-    }
-    return '=' + value + suffix
-  }
-  if (action.type === 'reset') {
-    return '清零'
-  }
-  return action.type
+function ruleAutoName(rule: ErRule, unit: string = ''): string {
+  return buildAutoRuleTitle(rule, unit)
 }
 
 interface TestFormState {
@@ -1022,7 +1008,11 @@ export const EventRulesEditor = forwardRef<EventRulesEditorHandle, EditorProps>(
   const updateRule = (id: string, mutate: (rule: ErRule) => ErRule) => {
     setDraft((prev) => ({
       schemaVersion: prev.schemaVersion || 1,
-      rules: prev.rules.map((item) => (item.id === id ? mutate(item) : item)),
+      rules: prev.rules.map((item) => {
+        if (item.id !== id) return item
+        const next = mutate(item)
+        return { ...next, title: buildAutoRuleTitle(next, meta.resultUnit) }
+      }),
     }))
   }
 
@@ -1169,6 +1159,7 @@ export const EventRulesEditor = forwardRef<EventRulesEditorHandle, EditorProps>(
                 : { text: '', textMode: 'contains' },
       action: { type: 'add', allowNegative: false },
     }
+    rule.title = buildAutoRuleTitle(rule, meta.resultUnit)
     setDraft((prev) => ({
       schemaVersion: prev.schemaVersion || 1,
       rules: prev.rules.concat([rule]),
@@ -1189,6 +1180,7 @@ export const EventRulesEditor = forwardRef<EventRulesEditorHandle, EditorProps>(
       match: { ...source.match },
       action: { ...source.action },
     }
+    clone.title = buildAutoRuleTitle(clone, meta.resultUnit)
     setDraft((prev) => {
       const at = prev.rules.findIndex((item) => item.id === id)
       const rules = prev.rules.slice()
@@ -1284,7 +1276,14 @@ export const EventRulesEditor = forwardRef<EventRulesEditorHandle, EditorProps>(
 
   // 保存并应用规则：一次提交全部改动，失败时定位到相关规则并提示。
   const applyAll = async (): Promise<boolean> => {
-    const prepared = materializeNumberDrafts(draftRef.current, numberDraftsRef.current)
+    const rawPrepared = materializeNumberDrafts(draftRef.current, numberDraftsRef.current)
+    const prepared: ErDocument = {
+      schemaVersion: rawPrepared.schemaVersion || 1,
+      rules: rawPrepared.rules.map((rule) => ({
+        ...rule,
+        title: buildAutoRuleTitle(rule, meta.resultUnit),
+      })),
+    }
     const invalidIndex = prepared.rules.findIndex(
       (rule, index) => validateEditorRule(rule, index).length > 0,
     )
@@ -1609,7 +1608,6 @@ export const EventRulesEditor = forwardRef<EventRulesEditorHandle, EditorProps>(
     return <div className="empty-inline">该插件未声明事件规则编辑器</div>
   }
   const testRule = draft.rules.find((item) => item.id === testRuleId) || null
-  const testRuleIndex = testRule ? draft.rules.indexOf(testRule) : -1
   const selectedExportEvents = EVENT_TABS.filter((tab) => exportEvents[tab.id]).map((tab) => tab.id)
   const exportPreviewDoc = filterRulesByEvents(draft, selectedExportEvents)
   const exportValidationErrors =
@@ -1778,7 +1776,7 @@ export const EventRulesEditor = forwardRef<EventRulesEditorHandle, EditorProps>(
             const actionError =
               previewRule.action.type === 'reset'
                 ? null
-                : actionValueError(previewRule.action, ruleAutoName(previewRule, item.index))
+                : actionValueError(previewRule.action, ruleAutoName(previewRule, meta.resultUnit))
             const otherErrs = actionError ? errs.filter((message) => message !== actionError) : errs
             const isOpen = Boolean(expanded[rule.id])
             const order = groupIndices(rule.event)
@@ -1827,16 +1825,9 @@ export const EventRulesEditor = forwardRef<EventRulesEditorHandle, EditorProps>(
                     />
                     <span />
                   </label>
-                  <span className="er-title" title={ruleAutoName(rule, item.index)}>
-                    {ruleAutoName(rule, item.index)}
+                  <span className="er-title" title={buildAutoRuleTitle(previewRule, meta.resultUnit)}>
+                    {buildAutoRuleTitle(previewRule, meta.resultUnit)}
                   </span>
-                  {!isOpen && (
-                    <span className="er-summary">
-                      {matchSummary(previewRule)} ·{' '}
-                      {ACTION_LABELS[previewRule.action.type] || previewRule.action.type}{' '}
-                      {actionSummary(previewRule, meta.resultUnit)}
-                    </span>
-                  )}
                   {errs.length > 0 && (
                     <span className="er-err-badge" title={errs.join('；')}>
                       <AlertCircle size={13} />
@@ -1878,23 +1869,6 @@ export const EventRulesEditor = forwardRef<EventRulesEditorHandle, EditorProps>(
                   </span>
                 </div>                {isOpen && (
                   <div className="er-body">
-                    <div className="er-field">
-                      <div className="er-label">
-                        <label htmlFor={'er-title-' + rule.id}>规则标题</label>
-                        <span className="er-hint">可编辑，留空则自动编号</span>
-                      </div>
-                      <input
-                        className="er-input"
-                        id={'er-title-' + rule.id}
-                        maxLength={60}
-                        onChange={(event) =>
-                          updateRule(rule.id, (current) => ({ ...current, title: event.target.value }))
-                        }
-                        placeholder={(EVENT_LABELS[rule.event] || '事件') + '规则 ' + (item.index + 1)}
-                        value={rule.title}
-                      />
-                    </div>
-
                     {rule.event === 'gift' && (
                       <div className="er-row2">
                         <div className="er-field">
@@ -2249,7 +2223,7 @@ export const EventRulesEditor = forwardRef<EventRulesEditorHandle, EditorProps>(
             <div className="er-modal-head">
               <div>
                 <strong id="er-test-dialog-title">测试此规则</strong>
-                <span>{ruleAutoName(testRule, testRuleIndex)}</span>
+                <span>{ruleAutoName(testRule, meta.resultUnit)}</span>
               </div>
               <button onClick={() => setTestRuleId(null)} title="关闭" type="button">
                 <X size={16} />

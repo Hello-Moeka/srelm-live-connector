@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildAutoRuleTitle,
   filterRulesByEvents,
   mergeImportedRules,
   parseImportRulesText,
@@ -256,5 +257,58 @@ describe('frontend utilities', () => {
       { id: 4, line: 'd' },
     ])
     expect(reconcileLogEntries(second, [], alloc)).toEqual([])
+  })
+})
+
+describe('buildAutoRuleTitle', () => {
+  it('formats all 5 event kinds, user filter and 5 actions automatically', () => {
+    expect(
+      buildAutoRuleTitle(
+        rule({ event: 'gift', match: { giftName: '人气票', minQuantity: 1 }, action: { type: 'add', value: 2, allowNegative: false } }),
+        '次',
+      ),
+    ).toBe('送「人气票」 → 增加 2 次')
+
+    expect(
+      buildAutoRuleTitle(
+        rule({ event: 'gift', match: { giftName: '小心心', minQuantity: 5 }, userFilter: { enabled: true, uids: [101, 202] }, action: { type: 'multiply', value: 2, allowNegative: false } }),
+        '次',
+      ),
+    ).toBe('送「小心心」（≥5个） [指定2人] → 翻倍 ×2')
+
+    expect(
+      buildAutoRuleTitle(
+        rule({ event: 'guard', match: { guardLevel: 3, minQuantity: 2 }, action: { type: 'subtract', value: 10, allowNegative: false } }),
+        '次',
+      ),
+    ).toBe('开通舰长（≥2个） → 减少 10 次')
+
+    expect(
+      buildAutoRuleTitle(
+        rule({ event: 'superchat', match: { minAmount: 30 }, action: { type: 'set', value: 50, allowNegative: false } }),
+        '次',
+      ),
+    ).toBe('醒目留言 ≥30元 → 设为 50 次')
+
+    expect(
+      buildAutoRuleTitle(
+        rule({ event: 'superchat', match: { minAmount: 0 }, action: { type: 'reset', allowNegative: false } }),
+        '次',
+      ),
+    ).toBe('任意醒目留言 → 清零重置')
+
+    expect(
+      buildAutoRuleTitle(
+        rule({ event: 'interact', match: { interactType: 2 }, action: { type: 'add', value: 1, allowNegative: false } }),
+        '次',
+      ),
+    ).toBe('观众关注 → 增加 1 次')
+
+    expect(
+      buildAutoRuleTitle(
+        rule({ event: 'danmu', match: { text: '加锁', textMode: 'exact' }, action: { type: 'add', value: 3, allowNegative: false } }),
+        '次',
+      ),
+    ).toBe('弹幕等于「加锁」 → 增加 3 次')
   })
 })

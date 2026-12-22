@@ -267,9 +267,9 @@
 }
 
 .er-title {
-  min-width: 90px;
-  max-width: 220px;
-  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+  flex: 1 1 auto;
   overflow: hidden;
   font-size: 12px;
   font-weight: 650;

@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  面向 B 站直播互动玩法的 Windows 桌面连接底座（<code>SrelmB站玩法连接器 v1.4.5</code>）。<br />
+  面向 B 站直播互动玩法的 Windows 桌面连接底座（<code>SrelmB站玩法连接器 v1.4.6</code>）。<br />
   统一处理扫码登录、WSS 弹幕解包、事件归一化与独立插件托管，把直播互动变成可编排、可热更新的插件能力。
 </p>
 
@@ -113,8 +113,8 @@
 | 发布产物 | 适合场景 | 包含内容 |
 | --- | --- | --- |
 | `Setup` | Windows 一键安装与覆盖升级 | 安装向导，可选预装 `把你电脑锁起来 v1.1.19`、`我爱捡叶子 v1.0.16`、`数字炸弹 v1.0.5` |
-| `bundle` | 绿色便携、开箱即用 | 底座 `v1.4.5` + 上述 3 个官方插件全部预装启用 |
-| `base` | 仅用底座或开发第三方插件 | 底座 `v1.4.5` 核心程序，不含预装插件 |
+| `bundle` | 绿色便携、开箱即用 | 底座 `v1.4.6` + 上述 3 个官方插件全部预装启用 |
+| `base` | 仅用底座或开发第三方插件 | 底座 `v1.4.6` 核心程序，不含预装插件 |
 | `plugin` | 已有底座单独安装或更新 | 各官方插件的独立 ZIP 包 |
 
 > 压缩包解压后请保留完整目录。程序默认以**便携模式**运行：配置、DPAPI 加密登录会话与插件数据均保存在主程序所在目录（`plugin-data/<插件名>/`）。运行日志当前仅保留在本次进程内存中，退出程序后不自动落盘。
@@ -124,7 +124,7 @@
 - **运行环境**：Windows 10 / 11 x64 · Microsoft Edge WebView2 Runtime · 主程序所在目录对当前用户可写
 
 ```text
-1. 解压发布 ZIP（或运行 SrelmB站玩法连接器-Setup-v1.4.5.exe 安装）
+1. 解压发布 ZIP（或运行 SrelmB站玩法连接器-Setup-v1.4.6.exe 安装）
 2. 启动 SrelmB站玩法连接器.exe
 3. 在「直播连接」页使用手机 B 站客户端扫码登录
 4. 输入直播间号并点击连接
@@ -191,7 +191,7 @@
 powershell -ExecutionPolicy Bypass -File .\scripts\test-all.ps1
 
 # 2. 一键构建底座、两个统一打包插件并生成发布 ZIP 与 Setup 安装程序
-powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1 -Version 1.4.5 -Package
+powershell -ExecutionPolicy Bypass -File .\scripts\build-all.ps1 -Version 1.4.6 -Package
 ```
 
 <details>
@@ -203,7 +203,7 @@ go vet ./...
 go test -race -count=1 ./internal/... ./cmd/base ./cmd/gui-wails
 
 # 单独构建底座桌面端（需先在 cmd/gui-wails/frontend 执行 npm ci && npm run build）
-powershell -ExecutionPolicy Bypass -File .\scripts\build-app.ps1 -Version 1.4.5
+powershell -ExecutionPolicy Bypass -File .\scripts\build-app.ps1 -Version 1.4.6
 
 # 单独构建各官方插件
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-chain\scripts\build.ps1
@@ -211,18 +211,18 @@ powershell -ExecutionPolicy Bypass -File .\plugins\srelm-leaf\scripts\build.ps1
 powershell -ExecutionPolicy Bypass -File .\plugins\srelm-bomb\scripts\build.ps1
 
 # 单独执行统一发布打包（生成 base / bundle / 两个已合入插件 ZIP / Setup / SHA256SUMS.txt）
-powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version 1.4.5
+powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version 1.4.6
 ```
 
 `package-release.ps1` 会校验版本号、`README.md` 与 `docs/BASE-ARCHITECTURE.md` 存在性及敏感运行数据隔离，在 `dist/` 生成：
 
 ```text
-dist/srelm-live-connector-v1.4.5-base.zip
-dist/srelm-live-connector-v1.4.5-bundle.zip
+dist/srelm-live-connector-v1.4.6-base.zip
+dist/srelm-live-connector-v1.4.6-bundle.zip
 dist/srelm-chain-prank-v1.1.19-plugin.zip
 dist/srelm-leaf-simulator-v1.0.16-plugin.zip
 dist/srelm-number-bomb-v1.0.5-plugin.zip
-dist/SrelmB站玩法连接器-Setup-v1.4.5.exe
+dist/SrelmB站玩法连接器-Setup-v1.4.6.exe
 dist/SHA256SUMS.txt
 ```
 
