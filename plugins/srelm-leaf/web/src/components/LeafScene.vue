@@ -13,8 +13,8 @@
     <TutorialOverlay />
 
     <div
-      v-if="uiState.controlMode"
-      class="control-mode-bar"
+      v-if="uiState.controlMode && !uiState.hudEditMode"
+      :class="['control-mode-bar', { collapsed: controlBarCollapsed }]"
       data-testid="control-mode-bar"
       @pointerdown.stop
     >

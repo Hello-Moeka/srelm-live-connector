@@ -278,7 +278,7 @@ body {
 
 .control-mode-bar {
   position: absolute;
-  bottom: 14px;
+  top: 14px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 16;
@@ -294,6 +294,15 @@ body {
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48);
   backdrop-filter: blur(8px);
   max-width: calc(100vw - 24px);
+}
+
+.control-mode-bar.collapsed {
+  padding: 4px 8px;
+  opacity: 0.78;
+}
+
+.control-mode-bar.collapsed:hover {
+  opacity: 1;
 }
 
 .control-mode-tag {
