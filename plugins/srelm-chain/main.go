@@ -207,7 +207,7 @@ func protocolLog(level, msg string) {
 }
 
 const (
-	pluginVersion          = "1.1.18"
+	pluginVersion          = "1.1.19"
 	chainTokenCookiePrefix = "srelm_chain_session_"
 	chainTokenCookieMaxAge = 30 * 24 * 3600
 )

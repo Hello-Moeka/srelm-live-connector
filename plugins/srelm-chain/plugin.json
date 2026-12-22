@@ -1,7 +1,7 @@
 {
   "name": "Srelm锁链整蛊",
   "displayName": "把你电脑锁起来",
-  "version": "1.1.18",
+  "version": "1.1.19",
   "pluginApiVersion": 1,
   "eventSchemaVersion": 1,
   "entry": {"command": ["Srelm锁链整蛊.exe"]},
@@ -13,52 +13,52 @@
     "properties": {
       "mode": {
         "type": "string",
-        "title": "锁定形态",
+        "title": "锁定方式（选一种）",
         "x-order": 10,
         "enum": ["fullscreen", "window", "browser"],
         "x-enumLabels": {
-          "fullscreen": "全屏覆盖",
-          "window": "窗口跟随",
-          "browser": "仅浏览器源"
+          "fullscreen": "锁住全屏（鼠标键盘都被锁，按解锁键挣脱）",
+          "window": "只锁指定游戏窗口（切出去就恢复正常）",
+          "browser": "只显示在直播画面里（不真锁你电脑，彩排推荐）"
         },
         "default": "fullscreen",
-        "description": "全屏会接管键鼠；窗口仅在目标为前台（含子窗口）时显示覆盖层并响应减数键与急停键，其余时间普通键鼠直通；浏览器源供直播软件采集，不全局占用键鼠"
+        "description": "新手建议先选「只显示在直播画面里」或「只锁指定游戏窗口」练练手；熟悉后再切「锁住全屏」。"
       },
       "unlockKey": {
         "type": "string",
-        "title": "减数按键",
+        "title": "挣脱减数按键",
         "x-order": 20,
         "x-keyCapture": true,
         "default": "Space",
-        "description": "点击后直接按下要绑定的键盘按键；锁定期间每按一次减少 1 次，不可与急停按键相同",
+        "description": "被锁住后每按一下这个键，剩余次数就减 1（默认空格键 Space）。点框框再按你想用的键就能改，别和急停键设成同一个。",
         "minLength": 1
       },
       "emergencyKey": {
         "type": "string",
-        "title": "急停按键",
+        "title": "救命急停键（必看！）",
         "x-order": 30,
         "x-keyCapture": true,
         "default": "F12",
-        "description": "立即隐藏覆盖层并停止接管输入，剩余次数保持不变；在底座点击“继续本轮”后倒计时 10 秒，再恢复当前剩余次数和输入接管；不可与减数按键相同",
+        "description": "遇到紧急情况想立刻恢复鼠标键盘？随时按一下键盘上的 F12 就能马上自由！剩余次数不会丢，想接着玩点「10 秒后继续本轮」就行。",
         "minLength": 1
       },
       "overlayPort": {
         "type": "string",
-        "title": "浏览器源端口",
+        "title": "直播画面端口（一般不用改）",
         "x-order": 40,
-        "x-copyTitle": "浏览器源",
+        "x-copyTitle": "锁链直播画面链接（OBS / 哔哩哔哩直播姬）",
         "x-copyUrlTemplate": "http://127.0.0.1:{overlayPort}/overlay?token={overlayToken}",
         "default": "17880",
-        "description": "浏览器源随插件启动，无需切换锁定形态；本机 1024-65535 端口，修改后需重启插件",
+        "description": "复制下方链接放进直播软件就能给观众看锁链特效和剩余次数！OBS 选「浏览器」填 1920×1080；哔哩哔哩直播姬选「浏览器源」并务必点开【高级设置】填写宽度 1920、高度 1080（竖屏直播填 1080×1920）。改端口后要重启插件。",
         "pattern": "^[0-9]{1,5}$"
       },
       "targetTitle": {
         "type": "string",
-        "title": "目标窗口",
+        "title": "要锁哪个游戏/软件窗口",
         "x-order": 50,
         "x-showWhen": {"mode": "window"},
         "default": "",
-        "description": "窗口形态使用；仅在目标为前台时显示覆盖层，普通键鼠直通；启动插件后点击“扫描”选择目标窗口",
+        "description": "只有选「只锁指定游戏窗口」时才需要填：先打开你的游戏，再点右边「扫描」选中它就行。",
         "x-optionsCommand": "scan-windows"
       }
     }
@@ -101,25 +101,25 @@
   ],
   "status": {
     "fields": [
-      {"key": "browserSourceUrl", "label": "浏览器源地址"},
+      {"key": "browserSourceUrl", "label": "OBS / 直播姬画面链接"},
       {
         "key": "mode",
-        "label": "锁定形态",
+        "label": "当前锁定方式",
         "values": {
-          "fullscreen": "全屏覆盖",
-          "window": "窗口跟随",
-          "browser": "仅浏览器源"
+          "fullscreen": "锁住全屏",
+          "window": "只锁指定窗口",
+          "browser": "只显示在直播画面"
         }
       },
-      {"key": "count", "label": "剩余次数"},
-      {"key": "avgSpeed", "label": "近10分均速"},
-      {"key": "eta", "label": "预计完成"},
-      {"key": "locked", "label": "输入状态", "values": {"true": "锁定", "false": "放行"}},
-      {"key": "hidden", "label": "覆盖层", "values": {"true": "隐藏", "false": "显示"}},
-      {"key": "resumeCountdown", "label": "继续倒计时", "values": {"true": "进行中", "false": "未启动"}},
+      {"key": "count", "label": "剩余解锁次数"},
+      {"key": "avgSpeed", "label": "近10分钟按多快"},
+      {"key": "eta", "label": "预计还要多久"},
+      {"key": "locked", "label": "电脑状态", "values": {"true": "已锁住（按 F12 可急停）", "false": "正常可用"}},
+      {"key": "hidden", "label": "铁链画面", "values": {"true": "已隐藏", "false": "正在显示"}},
+      {"key": "resumeCountdown", "label": "恢复倒计时", "values": {"true": "倒计时中", "false": "未开始"}},
       {"key": "resumeSeconds", "label": "倒计时秒数"},
-      {"key": "elevated", "label": "运行权限", "values": {"true": "管理员（完整拦截）", "false": "普通权限（管理员窗口受限）"}},
-      {"key": "uipiBlocked", "label": "前台权限隔离", "values": {"true": "已受限（请以管理员重启底座）", "false": "正常"}}
+      {"key": "elevated", "label": "游戏兼容权限", "values": {"true": "已开启（管理员模式）", "false": "普通模式（全屏游戏可能失灵）"}},
+      {"key": "uipiBlocked", "label": "全屏游戏拦截提示", "values": {"true": "被挡住了，点顶部开启游戏兼容", "false": "一切正常"}}
     ]
   },
   "lifecycle": {"uninstallCleanup": []}
