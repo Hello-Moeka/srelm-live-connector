@@ -66,7 +66,7 @@ export function InstallablePluginsSection({
       >
         <div className="toolbar-title">
           <h3>可在线安装的官方插件</h3>
-          <span>{installable.length} 个未安装</span>
+          <span>{installable.length} 个未安装（点一下就能装好，不用找压缩包）</span>
         </div>
         {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
       </button>

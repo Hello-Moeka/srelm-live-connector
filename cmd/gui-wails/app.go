@@ -25,7 +25,7 @@ const (
 	maxLogRows       = 500
 )
 
-var appVersion = "1.4.4"
+var appVersion = "1.4.5"
 
 type App struct {
 	ctxMu sync.RWMutex

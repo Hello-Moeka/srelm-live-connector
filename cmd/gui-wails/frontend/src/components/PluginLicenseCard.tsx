@@ -33,38 +33,38 @@ export function getLicenseStateMeta(state?: string): LicenseStateMeta {
       return {
         label: '已激活',
         tone: 'ok',
-        description: '当前设备授权有效，可正常使用插件功能。',
+        description: '这个电脑已经激活成功啦，可以直接打开玩法使用！以后换新电脑记得先点右下角「解绑换机」。',
       }
     case 'unlicensed':
       return {
         label: '未激活',
         tone: 'warn',
-        description: '该插件需激活授权后使用，请输入激活码完成绑定。',
+        description: '这是付费玩法，购买拿到激活码后，把它粘贴到下面框里点「激活」就能解锁画面。',
       }
     case 'offline_locked':
       return {
         label: '离线锁定',
         tone: 'warn',
-        description: '当前处于离线锁定状态，请保持联网并刷新状态。',
+        description: '太久没连上网络了，请确认电脑已上网，然后点右上角「刷新状态」自动恢复。',
       }
     case 'revoked':
       return {
         label: '已吊销',
         tone: 'error',
-        description: '当前授权已被吊销或被新会话顶替，请重新激活。',
+        description: '当前授权已失效（或刚在别的电脑上启用了）。如果有新激活码，在下面重新输入点「激活」就行。',
       }
     case '':
     case undefined:
       return {
         label: '待同步',
         tone: 'muted',
-        description: '等待插件返回当前授权状态，可点击“刷新状态”查询。',
+        description: '正在查询激活状态，稍等一下或点右上角「刷新状态」看看。',
       }
     default:
       return {
         label: `未知状态 (${state})`,
         tone: 'muted',
-        description: '插件返回了未识别的授权状态，请尝试刷新状态。',
+        description: '暂时没认出当前授权状态，请点右上角「刷新状态」重试，不行的话联系客服。',
       }
   }
 }
@@ -450,7 +450,7 @@ export function PluginLicenseCard({
               </div>
             ) : (
               <div className="license-unbind-idle">
-                <span>{cooldownHint ? cooldownHint.text : '如需更换运行设备，可先在此解绑当前授权。'}</span>
+                <span>{cooldownHint ? cooldownHint.text : '以后换新电脑时，先在这里点一下「解绑换机」，就能把激活码带到新电脑继续用。'}</span>
                 <button
                   className="button secondary danger-action small-btn"
                   disabled={isWorking}

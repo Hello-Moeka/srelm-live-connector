@@ -2169,6 +2169,22 @@ tr:focus-visible {
   gap: 8px;
 }
 
+.browser-source-guide {
+  display: block;
+  margin-top: 2px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px dashed #b9d5d2;
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.browser-source-guide strong {
+  color: #115e59;
+}
+
 .browser-source-row code {
   min-width: 0;
   flex: 1;

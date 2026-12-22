@@ -166,11 +166,11 @@ const INTERACT_LABELS: Record<number, string> = {
 }
 
 const ACTION_LABELS: Record<string, string> = {
-  add: '累加',
-  subtract: '扣减',
-  multiply: '翻倍 / 乘倍',
-  set: '设为固定值',
-  reset: '清零',
+  add: '增加（+）',
+  subtract: '减少（-）',
+  multiply: '翻倍（×）',
+  set: '直接设为固定值（=）',
+  reset: '清零重置',
 }
 
 export type ImportRuleMode = 'merge' | 'replace-events' | 'replace-all'
@@ -1629,10 +1629,9 @@ export const EventRulesEditor = forwardRef<EventRulesEditorHandle, EditorProps>(
       <section className="work-panel" data-tour-id="er-header-panel">
         <div className="panel-heading">
           <div>
-            <h3>事件规则{meta.resultTitle ? ' · ' + meta.resultTitle : ''}</h3>
+            <h3>礼物与弹幕规则{meta.resultTitle ? ' · ' + meta.resultTitle : ''}</h3>
             <p>
-              规则按顺序逐条判定，命中即按动作计分
-              {meta.path ? ' · 文件 ' + meta.path : ''}
+              <strong>温馨提示：</strong>新增或修改规则后，<strong>一定要点右下角「保存并应用规则」才会生效！</strong>
             </p>
           </div>
           {dirty ? (
@@ -1933,7 +1932,7 @@ export const EventRulesEditor = forwardRef<EventRulesEditorHandle, EditorProps>(
                             value={numberFieldValue(rule.id, 'minQuantity', rule.match.minQuantity)}
                           />
                           <div className="er-hint" id={'er-gift-min-quantity-hint-' + rule.id}>
-                            0 表示不限制数量
+                            填 0 或 1 都表示送 1 个就触发（比如填 5 表示一次送满 5 个才触发）
                           </div>
                         </div>
                       </div>
@@ -2091,7 +2090,7 @@ export const EventRulesEditor = forwardRef<EventRulesEditorHandle, EditorProps>(
                                 userFilter: { ...current.userFilter, uids: parsed.uids },
                               }))
                             }}
-                            placeholder="每行一个 UID，也可用逗号分隔，只保留正整数并去重"
+                            placeholder="每行一个 UID（或用逗号隔开）。怎么看 UID？点开观众 B站主页，网址 space.bilibili.com/ 后面那串数字就是"
                             rows={3}
                             spellCheck={false}
                             value={
@@ -2125,11 +2124,11 @@ export const EventRulesEditor = forwardRef<EventRulesEditorHandle, EditorProps>(
                           onChange={(event) => changeRuleActionType(rule.id, event.target.value)}
                           value={rule.action.type}
                         >
-                          <option value="add">累加</option>
-                          <option value="subtract">扣减</option>
-                          <option value="multiply">翻倍 / 乘倍</option>
-                          <option value="set">设为固定值</option>
-                          <option value="reset">清零</option>
+                          <option value="add">增加（+）</option>
+                          <option value="subtract">减少（-）</option>
+                          <option value="multiply">翻倍（×）</option>
+                          <option value="set">直接设为固定值（=）</option>
+                          <option value="reset">清零重置</option>
                         </select>
                       </div>
                       {rule.action.type !== 'reset' && (
@@ -2216,11 +2215,11 @@ export const EventRulesEditor = forwardRef<EventRulesEditorHandle, EditorProps>(
                         className="button primary"
                         disabled={errs.length > 0 || applyBusy}
                         onClick={() => saveRuleCard(rule.id)}
-                        title={errs.length > 0 ? '规则未通过校验，无法完成编辑' : '校验并收起此卡片，统一通过顶部「保存并应用规则」生效'}
+                        title={errs.length > 0 ? '这一条还有地方填错了，请先看红字改好' : '先收起这一条，全部改完别忘了点右上角「保存并应用规则」'}
                         type="button"
                       >
                         <Save size={15} />
-                        完成编辑
+                        收起此条（记得点保存生效）
                       </button>
                     </div>
                   </div>

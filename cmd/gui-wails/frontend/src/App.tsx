@@ -200,10 +200,10 @@ const navigation: Array<{
   caption: string
   icon: typeof Radio
 }> = [
-  { key: 'live', label: '直播连接', caption: 'B站接入', icon: Radio },
-  { key: 'plugins', label: '插件', caption: '启动与管理', icon: Blocks },
-  { key: 'simulator', label: '模拟触发', caption: '模拟事件', icon: FlaskConical },
-  { key: 'logs', label: '运行日志', caption: '运行记录', icon: ScrollText },
+  { key: 'live', label: '直播连接', caption: '第 1 步 · 连上直播间', icon: Radio },
+  { key: 'plugins', label: '插件管理', caption: '第 2 步 · 启停与设置', icon: Blocks },
+  { key: 'simulator', label: '开播前试玩', caption: '假装观众发互动', icon: FlaskConical },
+  { key: 'logs', label: '问题排查', caption: '后台记录（平时不用管）', icon: ScrollText },
 ]
 
 const eventKinds = [
@@ -866,9 +866,9 @@ export default function App() {
 
   const requestRestartAsAdmin = () => {
     setConfirmRequest({
-      title: '以管理员身份重启底座',
+      title: '开启游戏兼容模式（管理员重启）',
       message:
-        '重启时将弹出系统 UAC 授权提示；重启后会自动恢复当前运行中的插件，B 站登录态与插件配置均完整保留。若取消授权，当前进程不会受到影响。',
+        '如果你在玩《原神》等全屏游戏时，发现按键或锁链没反应，点下面按钮让软件以管理员身份重新打开就行。\n重启时系统会弹出确认框，点「是」即可；你的登录状态、规则和正在运行的玩法都会自动恢复。',
       confirmLabel: '立即以管理员重启',
       tone: 'primary',
       action: async () => {
@@ -1665,19 +1665,19 @@ export default function App() {
             <button
               className="button secondary header-guide-btn"
               onClick={openBaseTour}
-              title="查看底座新手使用引导"
+              title="随时重看零基础新手教学"
               type="button"
             >
               <HelpCircle size={15} />
-              <span>使用引导</span>
+              <span>新手教学</span>
             </button>
             {snapshot.app.isElevated ? (
               <div
                 className="elevation-state ok"
-                title="当前以管理员身份运行，键鼠接管类插件可正常作用于管理员权限程序与游戏"
+                title="已开启游戏兼容（管理员模式），玩全屏游戏时按键和锁链也能正常响应"
               >
                 <ShieldCheck size={15} />
-                <span>管理员模式</span>
+                <span>游戏兼容已开启</span>
               </div>
             ) : (
               shouldShowElevationAction(snapshot.app.isElevated, snapshot.plugins) && (
@@ -1685,11 +1685,11 @@ export default function App() {
                   className="elevation-state warn"
                   disabled={anyBusy}
                   onClick={requestRestartAsAdmin}
-                  title="当前为普通权限，若目标游戏或软件以管理员身份运行会导致键鼠接管失效；点击以管理员身份重启底座"
+                  title="玩全屏游戏时如果发现按键或锁链没反应，点这里以管理员身份重启就能解决"
                   type="button"
                 >
                   <ShieldAlert size={15} />
-                  <span>以管理员重启</span>
+                  <span>开启游戏兼容（管理员重启）</span>
                 </button>
               )
             )}
@@ -2712,7 +2712,7 @@ function LivePage({
           {auth.phase === 'success' ? <ShieldCheck size={18} /> : <ShieldAlert size={18} />}
           <div>
             <strong>{auth.phase === 'success' ? 'B站账号已连接' : '等待 B站账号登录'}</strong>
-            <span>登录信息仅保存在本机，并由 Windows 用户加密保护</span>
+            <span>登录信息会安全保存在你自己的电脑里，下次打开不用重复扫码</span>
           </div>
         </div>
       </section>
@@ -2792,7 +2792,7 @@ function LivePage({
             )}
             <span className="privacy-note">
               <ShieldCheck size={14} />
-              二维码凭证不进入前端状态
+              账号信息全程加密，不会发给任何插件
             </span>
           </div>
         </div>
@@ -2810,8 +2810,8 @@ function LivePage({
           ) : auth.phase === 'success' ? (
             <div className="qr-success">
               <ShieldCheck size={42} />
-              <strong>登录已验证</strong>
-              <span>会话已由本应用接管</span>
+              <strong>已成功登录</strong>
+              <span>下次打开软件不用重复扫码</span>
             </div>
           ) : (
             <div className="qr-placeholder">
@@ -2826,8 +2826,8 @@ function LivePage({
       <form className="work-panel live-form" data-tour-id="live-room-form" onSubmit={submit}>
         <div className="panel-heading">
           <div>
-            <h3>连接参数</h3>
-            <p>直播间号会保留；开启自动连接后，下次启动时自动接入。</p>
+            <h3>填写直播间号</h3>
+            <p>怎么找房间号？用浏览器打开你的 B站直播间，网址 live.bilibili.com/ 后面那串数字就是（短号或长号都可以）。</p>
           </div>
           <span className="panel-tag">B站</span>
         </div>
@@ -2845,8 +2845,8 @@ function LivePage({
             />
             <small>
               {auth.phase === 'success'
-                ? '保存后用于手动连接或下次启动时自动连接。'
-                : '扫码登录后才能配置直播间。'}
+                ? '填好点右下角「保存连接」，以后打开软件会自动记住这个房间号。'
+                : '请先在上面扫码登录 B站，再填写直播间号。'}
             </small>
           </label>
           <label className="switch-row">
@@ -2882,8 +2882,8 @@ function LivePage({
       <section className="work-panel connection-panel" data-tour-id="live-connection-panel">
         <div className="panel-heading">
           <div>
-            <h3>真实直播连接</h3>
-            <p>连接成功后只向已启动且订阅对应事件的插件分发直播事件。</p>
+            <h3>直播间连接状态</h3>
+            <p>看到绿色「已连上直播间」后，观众发弹幕和送礼物就会实时传给已经启动的玩法。</p>
           </div>
           <span className={`connection-badge ${live.connectionState || 'idle'}`}>
             <span className="status-dot" />
@@ -3179,8 +3179,8 @@ function PluginsPage({
       <section className="work-panel plugins-panel">
         <div className="table-toolbar" data-tour-id="plugins-toolbar">
           <div className="toolbar-title">
-            <h3>插件列表</h3>
-            <span>本地插件</span>
+            <h3>我的玩法插件</h3>
+            <span>新手三步开玩：① 勾选左边「启用」 → ② 点「启动」 → ③ 点「打开玩法设置」（复制画面链接到 OBS / 哔哩哔哩直播姬）</span>
           </div>
           <div className="toolbar-actions">
             <button
@@ -3340,11 +3340,11 @@ function PluginsPage({
                         {item.lastError}
                       </span>
                     ) : item.running ? (
-                      <span className="muted-text">可进入插件详情页</span>
+                      <span className="muted-text">运行中 · 点右下角「打开玩法设置」</span>
                     ) : item.enabled ? (
-                      <span className="muted-text">等待启动</span>
+                      <span className="muted-text">已启用 · 点下面「启动」开始玩</span>
                     ) : (
-                      <span className="muted-text">勾选后启用</span>
+                      <span className="muted-text">第 1 步：先勾选左边「启用」</span>
                     )}
                   </td>
                 </tr>
@@ -3492,10 +3492,19 @@ function PluginsPage({
               className="button primary"
               disabled={!current?.running || anyBusy}
               onClick={() => current && onEnter(current.name)}
+              title={
+                !current
+                  ? '先在列表中点选一个玩法插件'
+                  : !current.enabled
+                    ? '请先勾选左边的【启用】开关，再点【启动】'
+                    : !current.running
+                      ? '请先点击【启动】运行该玩法，再打开设置'
+                      : '打开玩法设置、修改规则或复制直播画面链接'
+              }
               type="button"
             >
               <ChevronRight size={16} />
-              进入插件
+              打开玩法设置
             </button>
           </div>
         </div>
@@ -3760,18 +3769,18 @@ function PluginDetailPage({
               <span className="version-badge">v{detail.plugin.version}</span>
               <StatusBadge plugin={detail.plugin} />
             </div>
-            <p>配置与文件仅在插件运行时开放。</p>
+            <p>修改参数、设置礼物规则、复制 OBS / 哔哩哔哩直播姬画面链接都在这里操作。</p>
           </div>
         </div>
         {detail.onboarding && detail.onboarding.steps.length > 0 && (
           <button
             className="button secondary detail-guide-btn"
             onClick={onOpenGuide}
-            title={detail.onboarding.title || '查看插件使用引导'}
+            title={detail.onboarding.title || '查看这个玩法的新手教学'}
             type="button"
           >
             <HelpCircle size={15} />
-            <span>使用引导</span>
+            <span>玩法教学</span>
           </button>
         )}
       </section>
@@ -3793,10 +3802,10 @@ function PluginDetailPage({
           <div className="elevation-banner-copy">
             <div className="elevation-banner-title">
               <ShieldAlert size={16} />
-              <strong>当前为普通权限运行</strong>
+              <strong>玩全屏游戏时建议开启「游戏兼容模式」</strong>
             </div>
             <p>
-              此插件需要键鼠接管权限。当管理员权限运行的游戏或程序处于前台时，Windows 权限隔离（UIPI）会导致覆盖层可见但按键无响应、无法锁定键鼠。
+              如果你打开《原神》等全屏游戏后，发现锁链挡住了画面但按键没反应，点右边按钮让软件以管理员身份重启就行（登录状态和规则不会丢）。
             </p>
           </div>
           <button
@@ -3806,7 +3815,7 @@ function PluginDetailPage({
             type="button"
           >
             <ShieldAlert size={14} />
-            <span>以管理员身份重启</span>
+            <span>开启游戏兼容（管理员重启）</span>
           </button>
         </div>
       )}
@@ -3825,7 +3834,7 @@ function PluginDetailPage({
           type="button"
         >
           <LayoutDashboard size={16} />
-          概览
+          运行概览
         </button>
         <button
           aria-controls="plugin-panel-config"
@@ -3840,7 +3849,7 @@ function PluginDetailPage({
           type="button"
         >
           <SlidersHorizontal size={16} />
-          配置
+          参数设置
           {configDirty && <span className="tab-dirty-dot" title="有未保存的更改" />}
         </button>
         {rulesView && (
@@ -3857,7 +3866,7 @@ function PluginDetailPage({
             type="button"
           >
             <Zap size={16} />
-            事件规则
+            礼物与弹幕规则
             {rulesDirty && <span className="tab-dirty-dot" title="有未保存的改动" />}
           </button>
         )}
@@ -3946,33 +3955,33 @@ function PluginDetailPage({
           <section className="work-panel" data-tour-id="plugin-stats-panel">
             <div className="panel-heading">
               <div>
-                <h3>运行统计</h3>
-                <p>插件队列、事件分发和健康检查的实时数据。</p>
+                <h3>运行健康度（正常不用管）</h3>
+                <p>如果玩的时候没反应，可以来看看这里有没有收到观众互动。</p>
               </div>
             </div>
             <div className="status-grid runtime-stats-grid">
               <div className="status-item">
-                <span>已发送事件</span>
+                <span>已收到互动条数</span>
                 <strong>{formatStat(stats.eventsSent)}</strong>
               </div>
               <div className="status-item">
-                <span>丢弃事件</span>
+                <span>未处理条数</span>
                 <strong>{formatStat(stats.eventsDropped)}</strong>
               </div>
               <div className="status-item">
-                <span>队列深度</span>
+                <span>排队等待处理</span>
                 <strong>{formatStat(stats.queueDepth)}</strong>
               </div>
               <div className="status-item">
-                <span>平均写入延迟</span>
+                <span>平均响应速度</span>
                 <strong>{formatLatency(stats.avgWriteLatencyMs)}</strong>
               </div>
               <div className="status-item">
-                <span>最近心跳</span>
+                <span>最近一次正常响应</span>
                 <strong>{formatHeartbeat(stats.lastHeartbeatAt)}</strong>
               </div>
               <div className="status-item">
-                <span>心跳失败</span>
+                <span>异常提醒次数</span>
                 <strong>{formatStat(stats.heartbeatFailures)}</strong>
               </div>
             </div>
@@ -4503,8 +4512,8 @@ function ConfigField({
           <div className="browser-source-heading">
             <Link2 size={16} />
             <div>
-              <strong>{property['x-copyTitle'] || '浏览器源'}</strong>
-              <span>插件运行期间可用</span>
+              <strong>{property['x-copyTitle'] || '直播画面链接（OBS / 哔哩哔哩直播姬）'}</strong>
+              <span>玩法运行期间有效 · 复制后放到直播软件里即可</span>
             </div>
           </div>
           <div className="browser-source-row">
@@ -4516,7 +4525,7 @@ function ConfigField({
                 ClipboardSetText(copyUrl)
                   .then((copied) =>
                     onNotice(
-                      copied ? '浏览器源链接已复制' : '复制浏览器源链接失败',
+                      copied ? '直播画面链接已复制，请粘贴到 OBS 或哔哩哔哩直播姬' : '复制链接失败，请手动选中复制',
                       copied ? 'success' : 'error',
                     ),
                   )
@@ -4528,6 +4537,10 @@ function ConfigField({
               复制链接
             </button>
           </div>
+          <small className="browser-source-guide">
+            • <strong>OBS Studio</strong>：在「来源」点 <strong>+</strong> → 选「浏览器」→ 把链接粘贴到「URL」→ 填好上方说明里的推荐宽度和高度。<br />
+            • <strong>哔哩哔哩直播姬</strong>：在左侧「素材」点 <strong>+</strong> → 选「浏览器源」→ 粘贴网址 → <strong>务必点开下方的「高级设置」，在里面填写推荐的宽度和高度</strong>（不要只靠鼠标硬拉边框，否则画面会模糊或比例变形）。
+          </small>
         </div>
       )}
     </div>
@@ -4610,13 +4623,13 @@ function SimulatorPage({
     <div className="page-stack">
       <section className="page-intro compact">
         <div>
-          <p className="section-kicker">模拟模式</p>
-          <h2>模拟触发</h2>
-          <p>向已启动且订阅对应事件的插件发送模拟事件，不连接真实直播间。</p>
+          <p className="section-kicker">开播前测试</p>
+          <h2>开播前试玩</h2>
+          <p>不用真开播也不用花钱刷礼物！假装观众发一条弹幕或送礼物，马上看看画面有没有反应。</p>
         </div>
         <div className="sim-target-summary">
           <strong>{candidates.length}</strong>
-          <span>个插件可接收当前事件</span>
+          <span>个正在运行的玩法能收到</span>
         </div>
       </section>
 
@@ -4668,7 +4681,7 @@ function SimulatorPage({
                 />
               </label>
               <label className="field">
-                <span>单件金额（元）</span>
+                <span>礼物单价（元，免费礼物填 0）</span>
                 <input
                   inputMode="decimal"
                   min={0}
@@ -4677,16 +4690,16 @@ function SimulatorPage({
                   value={form.giftUnitPrice}
                   onChange={(event) => update('giftUnitPrice', event.target.value)}
                 />
-                <small>写入事件契约中的 `unitPrice`。</small>
+                <small>用来测试只收付费礼物的玩法（比如我爱捡叶子，填 0 不会掉叶）。</small>
               </label>
               <label className="field">
-                <span>盲盒名称（可选）</span>
+                <span>盲盒名字（普通礼物不用填）</span>
                 <input
                   value={form.blindGiftName}
                   onChange={(event) => update('blindGiftName', event.target.value)}
                   placeholder="例如 心动盲盒"
                 />
-                <small>模拟盲盒爆出礼物时写入 `blindGiftName`。</small>
+                <small>如果想测试盲盒爆出的礼物，再在这里填盲盒名。</small>
               </label>
             </div>
           )}
@@ -4783,17 +4796,17 @@ function SimulatorPage({
             candidates.map((item) => (
               <span className="target-chip" key={item.name}>
                 <CircleDot size={13} />
-                {item.name}
+                {item.displayName || item.name}
               </span>
             ))
           ) : (
-            <span className="muted-text">没有运行中的插件订阅该事件</span>
+            <span className="muted-text">还没有正在运行的玩法哦！先去左边「插件管理」点【启动】，再回来试玩。</span>
           )}
         </div>
         <div className="panel-footer">
           <div className="inline-status">
             <ScanLine size={15} />
-            <span>模拟事件仅发送给当前订阅插件的运行实例。</span>
+            <span>这条测试互动只发给你自己电脑上的玩法，不会发到真直播间里。</span>
           </div>
           <button
             className="button primary"
@@ -4802,7 +4815,7 @@ function SimulatorPage({
             type="button"
           >
             {busy ? <RefreshCw className="spin" size={16} /> : <Send size={16} />}
-            发送模拟事件
+            发送试玩互动
           </button>
         </div>
       </section>
@@ -4838,9 +4851,9 @@ function LogsPage({
     <div className="page-stack logs-stack">
       <section className="page-intro compact">
         <div>
-          <p className="section-kicker">运行记录</p>
-          <h2>运行日志</h2>
-          <p>记录应用运行、插件状态和配置保存信息，最多 500 行。</p>
+          <p className="section-kicker">平时不用管</p>
+          <h2>问题排查日志</h2>
+          <p>软件正常运行期间不用看这里。只有遇到报错或断线找客服帮忙时，点「复制最新 20 条」发给对方即可。</p>
         </div>
         <div className="metric-single">
           <strong>{logs.length}</strong>
@@ -4964,11 +4977,11 @@ function eventPayload<T>(data: any[]): T | null {
 function connectionStateLabel(state: string): string {
   switch (state) {
     case 'connecting':
-      return '连接中'
+      return '正在连入直播间…'
     case 'authenticated':
-      return '已认证'
+      return '已连上直播间'
     case 'reconnecting':
-      return '重连中'
+      return '断线自动重连中…'
     case 'disconnected':
       return '已断开'
     case 'error':
@@ -5010,21 +5023,21 @@ function connectionStatusText(
 ): string {
   switch (connection.connectionState) {
     case 'connecting':
-      return '正在连接直播间'
+      return '正在连入直播间…'
     case 'authenticated':
       return connection.realRoom > 0
-        ? `直播连接已认证 · 房间 ${connection.realRoom}`
-        : '直播连接已认证'
+        ? `已连上直播间 · 房号 ${connection.realRoom}`
+        : '已连上直播间'
     case 'reconnecting':
-      return '直播连接中断，正在重连'
+      return '网络闪断，正在自动重连…'
     case 'error':
       return connection.lastErrorCode
-        ? `${connection.statusDetail || '直播连接失败'}（${connection.lastErrorCode}）`
-        : connection.statusDetail || '直播连接失败'
+        ? `${connection.statusDetail || '连不上直播间'}（${connection.lastErrorCode}）`
+        : connection.statusDetail || '连不上直播间，请检查房间号或网络'
     case 'disconnected':
-      return '直播连接已断开'
+      return '直播间已断开（开播后点「连接直播间」重连）'
     default:
-      return '直播连接尚未开始'
+      return '还没连接（填好房间号点「连接直播间」即可）'
   }
 }
 

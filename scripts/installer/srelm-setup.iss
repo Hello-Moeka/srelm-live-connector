@@ -2,16 +2,16 @@
 ; 默认打包底座 + 全部 2 个内置插件，并在覆盖升级时严格保留用户登录态、配置与插件数据。
 
 #ifndef AppVersion
-  #define AppVersion "1.4.2"
+  #define AppVersion "1.4.5"
 #endif
 #ifndef ChainPluginVersion
-  #define ChainPluginVersion "1.1.16"
+  #define ChainPluginVersion "1.1.19"
 #endif
 #ifndef LeafPluginVersion
-  #define LeafPluginVersion "1.0.10"
+  #define LeafPluginVersion "1.0.16"
 #endif
 #ifndef BombPluginVersion
-  #define BombPluginVersion "1.0.3"
+  #define BombPluginVersion "1.0.5"
 #endif
 #ifndef StageDir
   #define StageDir "..\..\dist\.installer-staging"
@@ -63,16 +63,16 @@ AllowNoIcons=yes
 Name: "chinesesimplified"; MessagesFile: "{#ChineseIslFile}"
 
 [Types]
-Name: "full"; Description: "完整安装（底座 + 全部 3 个内置插件，推荐）"
-Name: "baseonly"; Description: "仅安装/更新底座（保留现有插件不变）"
-Name: "custom"; Description: "自定义安装"; Flags: iscustom
+Name: "full"; Description: "完整安装（推荐：主程序 + 全部 3 款免费互动玩法）"
+Name: "baseonly"; Description: "只安装/升级主程序（保留你原有的玩法和数据）"
+Name: "custom"; Description: "自己勾选要装的内容"; Flags: iscustom
 
 [Components]
-Name: "core"; Description: "Srelm 直播底座主程序 (v{#AppVersion})"; Types: full baseonly custom; Flags: fixed
-Name: "plugins"; Description: "内置玩法插件"; Types: full
-Name: "plugins\chain"; Description: "把你电脑锁起来 (v{#ChainPluginVersion})"; Types: full
-Name: "plugins\leaf"; Description: "我爱捡叶子 (v{#LeafPluginVersion})"; Types: full
-Name: "plugins\bomb"; Description: "数字炸弹 (v{#BombPluginVersion})"; Types: full
+Name: "core"; Description: "Srelm B站玩法连接器 主程序 (v{#AppVersion})"; Types: full baseonly custom; Flags: fixed
+Name: "plugins"; Description: "免费内置互动玩法"; Types: full
+Name: "plugins\chain"; Description: "把你电脑锁起来 - 锁键鼠整蛊 (v{#ChainPluginVersion})"; Types: full
+Name: "plugins\leaf"; Description: "我爱捡叶子 - 休闲互动小游戏 (v{#LeafPluginVersion})"; Types: full
+Name: "plugins\bomb"; Description: "数字炸弹 - 桌游/连麦联机 (v{#BombPluginVersion})"; Types: full
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"

@@ -1,6 +1,6 @@
 # B 站事件映射与数据契约
 
-本文档对应底座 **`v1.4.4`**、事件契约 `schemaVersion: 1`（机器可读约束见 [event.schema.json](../contracts/event.schema.json)，源码实现见 `internal/live/dispatch.go`、`internal/live/avatar_cache.go`、`internal/events/events.go` 与 `cmd/gui-wails/live_dispatch.go`）。
+本文档对应底座 **`v1.4.5`**、事件契约 `schemaVersion: 1`（机器可读约束见 [event.schema.json](../contracts/event.schema.json)，源码实现见 `internal/live/dispatch.go`、`internal/live/avatar_cache.go`、`internal/events/events.go` 与 `cmd/gui-wails/live_dispatch.go`）。
 
 底座只向插件下发执行玩法所需的归一化最小字段，绝不透传登录 Cookie、弹幕认证 Token、二维码会话或完整原始 WebSocket 包。
 
