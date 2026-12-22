@@ -31,6 +31,9 @@ func TestPageHTMLUsesValidCSSAndLowLatencyStateStream(t *testing.T) {
 		`eventSource.addEventListener("state"`,
 		"setInterval(pollState, 1000)",
 		"startPolling",
+		`id="avgSpeedText"`,
+		`id="etaText"`,
+		"renderPace",
 	} {
 		if !strings.Contains(pageHTML, want) {
 			t.Fatalf("page missing %q", want)

@@ -17,11 +17,12 @@ const (
 )
 
 type persistedRuntimeState struct {
-	SchemaVersion int      `json:"schemaVersion"`
-	Count         int      `json:"count"`
-	Hidden        bool     `json:"hidden"`
-	SeenEventIDs  []string `json:"seenEventIDs,omitempty"`
-	UpdatedAt     int64    `json:"updatedAt"`
+	SchemaVersion int                  `json:"schemaVersion"`
+	Count         int                  `json:"count"`
+	Hidden        bool                 `json:"hidden"`
+	SeenEventIDs  []string             `json:"seenEventIDs,omitempty"`
+	PaceWindow    *persistedPaceWindow `json:"paceWindow,omitempty"`
+	UpdatedAt     int64                `json:"updatedAt"`
 }
 
 type runtimeStateStore struct {
@@ -38,12 +39,14 @@ var runtimeStore = &runtimeStateStore{debounce: runtimeStateDebounce}
 
 func runtimeStateSnapshot() persistedRuntimeState {
 	count, _, hidden := st.Snapshot()
+	now := time.Now()
 	return persistedRuntimeState{
 		SchemaVersion: runtimeStateSchemaVersion,
 		Count:         count,
 		Hidden:        hidden,
 		SeenEventIDs:  seenEventSnapshot(),
-		UpdatedAt:     time.Now().Unix(),
+		PaceWindow:    st.ExportPace(now),
+		UpdatedAt:     now.Unix(),
 	}
 }
 
@@ -64,14 +67,16 @@ func readRuntimeState(path string) (persistedRuntimeState, error) {
 
 func configureRuntimeState(path string) (int, error) {
 	runtimeStore.configure(path)
+	now := time.Now()
 	state, err := readRuntimeState(path)
 	if errors.Is(err, os.ErrNotExist) {
 		restoreSeenEventIDs(nil)
+		st.RestorePace(nil, now)
 		st.RestorePersisted(0)
 		return 0, nil
 	}
 	if err != nil {
-		backup := fmt.Sprintf("%s.corrupt-%d.bak", path, time.Now().UnixNano())
+		backup := fmt.Sprintf("%s.corrupt-%d.bak", path, now.UnixNano())
 		if rerr := os.Rename(path, backup); rerr != nil {
 			if raw, readErr := os.ReadFile(path); readErr == nil && len(raw) > 0 {
 				_ = os.WriteFile(backup, raw, 0600)
@@ -82,15 +87,18 @@ func configureRuntimeState(path string) (int, error) {
 				_ = fsutil.WriteFileAtomic(path, prevRaw, 0600)
 			}
 			restoreSeenEventIDs(prevState.SeenEventIDs)
+			st.RestorePace(prevState.PaceWindow, now)
 			st.RestorePersisted(prevState.Count)
 			protocolLog("warn", fmt.Sprintf("运行状态文件已损坏（已隔离至 %s），已从上一代备份 .prev.bak 自动恢复", backup))
 			return prevState.Count, nil
 		}
 		restoreSeenEventIDs(nil)
+		st.RestorePace(nil, now)
 		st.RestorePersisted(0)
 		return 0, err
 	}
 	restoreSeenEventIDs(state.SeenEventIDs)
+	st.RestorePace(state.PaceWindow, now)
 	if state.Count != 0 {
 		st.RestorePersisted(state.Count)
 		return state.Count, nil

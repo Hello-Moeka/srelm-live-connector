@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"sync"
+	"time"
 )
 
 func clampChainCount(n int) int {
@@ -22,6 +23,7 @@ type State struct {
 	Locked   bool
 	Hidden   bool
 	revision uint64
+	pace     paceTracker
 }
 
 func (s *State) Add(n int) {
@@ -74,6 +76,7 @@ func (s *State) PressUnlock() {
 		return
 	}
 	s.Count--
+	s.pace.recordAt(1, time.Now())
 	if s.Count == 0 {
 		s.Locked = false
 	}
@@ -104,6 +107,7 @@ func (s *State) EndRound() {
 	s.Count = 0
 	s.Locked = false
 	s.Hidden = false
+	s.pace.reset()
 	s.revision++
 }
 
@@ -161,4 +165,22 @@ func (s *State) Revision() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.revision
+}
+
+func (s *State) PaceSnapshot(now time.Time) paceSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pace.snapshotAt(s.Count, now)
+}
+
+func (s *State) ExportPace(now time.Time) *persistedPaceWindow {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pace.exportAt(now)
+}
+
+func (s *State) RestorePace(raw *persistedPaceWindow, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pace.importAt(raw, now)
 }

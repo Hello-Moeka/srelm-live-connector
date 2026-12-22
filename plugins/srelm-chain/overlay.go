@@ -285,6 +285,8 @@ type overlayRuntimeState struct {
 	lastTargetScan     time.Time
 	lastRevision       uint64
 	lastLocked         bool
+	lastPaceCheck      time.Time
+	lastPaceSig        string
 	displayInitialized bool
 	displayCount       int
 	animationFrom      int
@@ -904,48 +906,6 @@ func drawCounterPlateStatic(hdc uintptr, width, height int32) {
 			taRight,
 		)
 	}
-
-	footerHeight := clampInt32(panelWidth*22/1000, scaleMin(7), scaleMin(18))
-	footerFont := getOverlayFont(footerHeight, 500, "Bahnschrift")
-	footerY := panel.Bottom - panelHeight*15/100
-	drawOverlayTextAligned(
-		hdc,
-		"剩余次数",
-		panel.Left+panelWidth*85/1000,
-		footerY,
-		getOverlayFont(footerHeight, 500, "Microsoft YaHei UI"),
-		rgb(151, 157, 151),
-		0,
-	)
-	if panelWidth >= 300 {
-		drawOverlayTextAligned(
-			hdc,
-			"REMAINING",
-			panel.Right-panelWidth*85/1000,
-			footerY,
-			footerFont,
-			rgb(112, 119, 113),
-			taRight,
-		)
-
-		tickWidth := maxInt32(2, panelWidth*6/1000)
-		tickGap := maxInt32(3, panelWidth*9/1000)
-		tickCenter := (panel.Left + panel.Right) / 2
-		tickStart := tickCenter - (tickWidth*5+tickGap*4)/2
-		tickBase := panel.Bottom - panelHeight*14/100
-		for index := int32(0); index < 5; index++ {
-			tickHeight := maxInt32(7, panelHeight*55/1000)
-			color := rgb(90, 96, 91)
-			if index == 1 {
-				tickHeight = maxInt32(9, panelHeight*75/1000)
-				color = rgb(141, 225, 204)
-			} else if index == 3 {
-				color = rgb(198, 135, 86)
-			}
-			x := tickStart + index*(tickWidth+tickGap)
-			fillOverlayRect(hdc, rect{Left: x, Top: tickBase - tickHeight, Right: x + tickWidth, Bottom: tickBase}, color)
-		}
-	}
 }
 
 func drawCounterValue(hdc uintptr, width, height int32, count int64) {
@@ -1032,6 +992,71 @@ func drawCounterValue(hdc uintptr, width, height int32, count int64) {
 			y += counterLineGap(panelHeight)
 		}
 	}
+
+	drawOverlayFooterPace(hdc, panel, dpi, released)
+}
+
+func drawOverlayFooterPace(hdc uintptr, panel rect, dpi uint32, released bool) {
+	panelWidth := panel.Right - panel.Left
+	panelHeight := panel.Bottom - panel.Top
+	if panelWidth <= 20 || panelHeight <= 20 {
+		return
+	}
+	pace := st.PaceSnapshot(time.Now())
+	if dpi < 96 {
+		dpi = 96
+	}
+	scaleMin := func(v int32) int32 { return v * int32(dpi) / 96 }
+	footerHeight := clampInt32(panelWidth*22/1000, scaleMin(7), scaleMin(18))
+	footerFont := getOverlayFont(footerHeight, 500, "Microsoft YaHei UI")
+	etaFont := getOverlayFont(footerHeight, 600, "Microsoft YaHei UI")
+	footerY := panel.Bottom - panelHeight*15/100
+	etaColor := uint32(rgb(141, 225, 204))
+	if released {
+		etaColor = rgb(240, 181, 127)
+	}
+	speedColor := uint32(rgb(174, 183, 176))
+	labelColor := uint32(rgb(151, 157, 151))
+	etaPart := "预计 " + pace.ETAText
+
+	if panelWidth < 300 {
+		speedPart := "均速 " + pace.AvgSpeedText + " · "
+		fullText := speedPart + etaPart
+		maxWidth := panelWidth * 84 / 100
+		if w, _ := measureOverlayText(hdc, fullText, footerFont); w > maxWidth {
+			speedPart = pace.AvgSpeedText + " · "
+		}
+		speedW, _ := measureOverlayText(hdc, speedPart, footerFont)
+		etaW, _ := measureOverlayText(hdc, etaPart, etaFont)
+		startX := (panel.Left + panel.Right - speedW - etaW) / 2
+		drawOverlayTextAligned(hdc, speedPart, startX, footerY, footerFont, speedColor, 0)
+		drawOverlayTextAligned(hdc, etaPart, startX+speedW, footerY, etaFont, etaColor, 0)
+		return
+	}
+
+	leftX := panel.Left + panelWidth*85/1000
+	rightX := panel.Right - panelWidth*85/1000
+	labelText := "剩余次数"
+	drawOverlayTextAligned(hdc, labelText, leftX, footerY, footerFont, labelColor, 0)
+	labelW, _ := measureOverlayText(hdc, labelText, footerFont)
+	availRight := rightX - (leftX + labelW + maxInt32(8, panelWidth*22/1000))
+	etaW, _ := measureOverlayText(hdc, etaPart, etaFont)
+
+	speedCandidates := []string{
+		"近10分均速 " + pace.AvgSpeedText + " · ",
+		"均速 " + pace.AvgSpeedText + " · ",
+		pace.AvgSpeedText + " · ",
+	}
+	chosenSpeed := speedCandidates[len(speedCandidates)-1]
+	for _, cand := range speedCandidates {
+		w, _ := measureOverlayText(hdc, cand, footerFont)
+		if w+etaW <= availRight {
+			chosenSpeed = cand
+			break
+		}
+	}
+	drawOverlayTextAligned(hdc, etaPart, rightX, footerY, etaFont, etaColor, taRight)
+	drawOverlayTextAligned(hdc, chosenSpeed, rightX-etaW, footerY, footerFont, speedColor, taRight)
 }
 
 func counterPlateRect(width, height int32) rect {
@@ -1893,7 +1918,7 @@ func overlayPlacementDue(window *overlayWindow, rc rect, now time.Time) (due boo
 	return false, false
 }
 
-func refreshWindowOverlay(count int, c pluginConfig, revision uint64, countChanged bool) {
+func refreshWindowOverlay(count int, c pluginConfig, revision uint64, countChanged bool, paceChanged bool) {
 	now := time.Now()
 	if len(overlayWindows) == 0 {
 		if err := syncOverlayWindows(monitorRects()); err != nil {
@@ -1950,7 +1975,7 @@ func refreshWindowOverlay(count int, c pluginConfig, revision uint64, countChang
 	}
 	if geometryChanged {
 		invalidateOverlay(window.hwnd, true)
-	} else if countChanged || revision != overlayRuntime.lastRevision {
+	} else if countChanged || paceChanged || revision != overlayRuntime.lastRevision {
 		invalidateOverlay(window.hwnd, false)
 	}
 	window.visible = true
@@ -1959,7 +1984,7 @@ func refreshWindowOverlay(count int, c pluginConfig, revision uint64, countChang
 	setOverlayDiag("window following foreground target on window thread: " + c.TargetTitle)
 }
 
-func refreshFullscreenOverlays(count int, revision uint64, countChanged bool) {
+func refreshFullscreenOverlays(count int, revision uint64, countChanged bool, paceChanged bool) {
 	now := time.Now()
 	monitors := overlayRuntime.monitors
 	if len(monitors) == 0 || time.Since(overlayRuntime.monitorsAt) >= overlayMonitorRefreshMS*time.Millisecond {
@@ -1994,7 +2019,7 @@ func refreshFullscreenOverlays(count int, revision uint64, countChanged bool) {
 		}
 		if geometryChanged {
 			invalidateOverlay(window.hwnd, true)
-		} else if countChanged || revision != overlayRuntime.lastRevision {
+		} else if countChanged || paceChanged || revision != overlayRuntime.lastRevision {
 			invalidateOverlay(window.hwnd, false)
 		}
 		window.visible = true
@@ -2023,11 +2048,22 @@ func refreshFullscreenOverlays(count int, revision uint64, countChanged bool) {
 }
 
 func refreshOverlay() {
+	now := time.Now()
 	count, locked, hidden, revision := readStateRevisionSnapshot()
 	if locked && !overlayRuntime.lastLocked {
 		snapOverlayCount(count)
 	}
-	countChanged := advanceOverlayCount(count, time.Now())
+	countChanged := advanceOverlayCount(count, now)
+	paceChanged := false
+	if revision != overlayRuntime.lastRevision || overlayRuntime.lastPaceCheck.IsZero() || now.Sub(overlayRuntime.lastPaceCheck) >= 500*time.Millisecond {
+		pace := st.PaceSnapshot(now)
+		sig := pace.AvgSpeedText + "|" + pace.ETAText
+		if sig != overlayRuntime.lastPaceSig {
+			overlayRuntime.lastPaceSig = sig
+			paceChanged = true
+		}
+		overlayRuntime.lastPaceCheck = now
+	}
 	overlayRuntime.lastLocked = locked
 	c := configSnapshot()
 	if c.Mode != overlayRuntime.mode {
@@ -2037,6 +2073,8 @@ func refreshOverlay() {
 		overlayRuntime.lastTargetScan = time.Time{}
 		overlayRuntime.lastRevision = 0
 		overlayRuntime.lastLocked = false
+		overlayRuntime.lastPaceCheck = time.Time{}
+		overlayRuntime.lastPaceSig = ""
 		overlayRuntime.monitors = nil
 		overlayRuntime.monitorsAt = time.Time{}
 		hookTargetHwnd.Store(0)
@@ -2053,7 +2091,7 @@ func refreshOverlay() {
 		return
 	}
 	if c.Mode == "window" {
-		refreshWindowOverlay(count, c, revision, countChanged)
+		refreshWindowOverlay(count, c, revision, countChanged, paceChanged)
 		return
 	}
 	if c.Mode != "fullscreen" {
@@ -2061,7 +2099,7 @@ func refreshOverlay() {
 		stopOverlayForSafety("unsupported overlay mode: " + c.Mode)
 		return
 	}
-	refreshFullscreenOverlays(count, revision, countChanged)
+	refreshFullscreenOverlays(count, revision, countChanged, paceChanged)
 }
 
 func overlayThread() {

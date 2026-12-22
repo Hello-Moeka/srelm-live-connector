@@ -47,19 +47,23 @@ const (
 )
 
 type browserStateSnapshot struct {
-	Revision          uint64 `json:"revision"`
-	Session           string `json:"session"`
-	Count             int    `json:"count"`
-	Locked            bool   `json:"locked"`
-	Hidden            bool   `json:"hidden"`
-	ResumeCountdown   bool   `json:"resumeCountdown"`
-	ResumeSeconds     int    `json:"resumeSeconds"`
-	Mode              string `json:"mode"`
-	Target            string `json:"target"`
-	Elevated          bool   `json:"elevated"`
-	UIPIBlocked       bool   `json:"uipiBlocked"`
-	OverlayDiagnostic string `json:"overlay"`
-	InputDiagnostic   string `json:"input"`
+	Revision          uint64  `json:"revision"`
+	Session           string  `json:"session"`
+	Count             int     `json:"count"`
+	Locked            bool    `json:"locked"`
+	Hidden            bool    `json:"hidden"`
+	ResumeCountdown   bool    `json:"resumeCountdown"`
+	ResumeSeconds     int     `json:"resumeSeconds"`
+	Mode              string  `json:"mode"`
+	Target            string  `json:"target"`
+	Elevated          bool    `json:"elevated"`
+	UIPIBlocked       bool    `json:"uipiBlocked"`
+	AvgSpeedPerMin    float64 `json:"avgSpeedPerMin"`
+	AvgSpeedText      string  `json:"avgSpeed"`
+	ETASeconds        int64   `json:"etaSeconds"`
+	ETAText           string  `json:"eta"`
+	OverlayDiagnostic string  `json:"overlay"`
+	InputDiagnostic   string  `json:"input"`
 }
 
 type liveStateHub struct {
@@ -139,6 +143,7 @@ func (h *liveStateHub) close() {
 
 func currentBrowserState() browserStateSnapshot {
 	count, locked, hidden, revision := readStateRevisionSnapshot()
+	pace := st.PaceSnapshot(time.Now())
 	resumeActive, resumeSeconds := resumeCountdownStatus()
 	current := configSnapshot()
 	return browserStateSnapshot{
@@ -153,6 +158,10 @@ func currentBrowserState() browserStateSnapshot {
 		Target:            current.TargetTitle,
 		Elevated:          isProcessElevated(),
 		UIPIBlocked:       foregroundUIPIBlocked.Load(),
+		AvgSpeedPerMin:    math.Round(pace.AvgPerMin*10) / 10,
+		AvgSpeedText:      pace.AvgSpeedText,
+		ETASeconds:        pace.ETASeconds,
+		ETAText:           pace.ETAText,
 		OverlayDiagnostic: overlayDiag(),
 		InputDiagnostic:   inputDiagText(),
 	}
@@ -198,7 +207,7 @@ func protocolLog(level, msg string) {
 }
 
 const (
-	pluginVersion          = "1.1.17"
+	pluginVersion          = "1.1.18"
 	chainTokenCookiePrefix = "srelm_chain_session_"
 	chainTokenCookieMaxAge = 30 * 24 * 3600
 )
@@ -595,16 +604,17 @@ body{font-family:"Bahnschrift","Segoe UI Variable Display","Microsoft YaHei UI",
 .plate-count.is-impact{animation:count-impact 260ms cubic-bezier(.18,.82,.24,1)}
 .plate-foot{
   padding:0 1.5%;color:#949b95;font-size:max(7px,calc(var(--plate-w) * .022));
-  letter-spacing:.16em;text-shadow:0 1px 2px #000;white-space:nowrap;
+  letter-spacing:.10em;text-shadow:0 1px 2px #000;white-space:nowrap;overflow:hidden;
 }
-.plate-foot-en{color:#727972;font-size:.86em;letter-spacing:.19em}
-.plate-ticks{display:flex;align-items:center;gap:max(3px,calc(var(--plate-w) * .009));flex:none}
-.plate-ticks i{
-  display:block;width:max(2px,calc(var(--plate-w) * .006));height:max(7px,calc(var(--plate-h) * .055));
-  background:#5a605b;transform:skewX(-18deg);
+.plate-foot-label{flex:none;letter-spacing:.14em}
+.plate-pace{
+  display:flex;align-items:center;justify-content:flex-end;gap:6px;min-width:0;
+  font-variant-numeric:tabular-nums;letter-spacing:.03em;overflow:hidden;text-overflow:ellipsis;
 }
-.plate-ticks i:nth-child(2){height:max(9px,calc(var(--plate-h) * .075));background:var(--mint);box-shadow:0 0 8px rgba(141,225,204,.38)}
-.plate-ticks i:nth-child(4){background:var(--copper)}
+.pace-speed{color:#aeb7b0;white-space:nowrap}
+.pace-sep{color:#6a726c;flex:none}
+.pace-eta{color:var(--mint);font-weight:600;white-space:nowrap}
+.lock-plate.is-released .pace-eta{color:var(--copper-bright)}
 .plate-rivet{
   position:absolute;z-index:3;width:max(5px,calc(var(--plate-h) * .047));aspect-ratio:1;border-radius:50%;
   background:radial-gradient(circle at 34% 28%,#e3dfd3 0 10%,#777b75 25%,#242725 56%,#090a0a 100%);
@@ -616,10 +626,10 @@ body{font-family:"Bahnschrift","Segoe UI Variable Display","Microsoft YaHei UI",
 .plate-rivet.br{right:3.1%;bottom:16%}
 .lock-plate.is-compact .status-en,
 .lock-plate.is-compact .plate-protocol,
-.lock-plate.is-compact .plate-foot-en,
-.lock-plate.is-compact .plate-ticks{display:none}
+.lock-plate.is-compact .plate-foot-label{display:none}
 .lock-plate.is-compact .plate-head{justify-content:flex-start}
-.lock-plate.is-compact .plate-foot{justify-content:space-between}
+.lock-plate.is-compact .plate-foot{justify-content:center}
+.lock-plate.is-compact .plate-pace{justify-content:center;gap:4px}
 .impact-ring{
   position:absolute;left:50%;top:50%;width:70%;height:84%;
   border:1px solid rgba(141,225,204,.48);
@@ -679,9 +689,12 @@ body{font-family:"Bahnschrift","Segoe UI Variable Display","Microsoft YaHei UI",
             <strong class="plate-count" id="number"><span>0</span></strong>
           </div>
           <div class="plate-foot">
-            <span>剩余次数</span>
-            <span class="plate-ticks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-            <span class="plate-foot-en">REMAINING</span>
+            <span class="plate-foot-label">剩余次数</span>
+            <span class="plate-pace" id="paceText">
+              <span class="pace-speed" id="avgSpeedText">近10分均速 --</span>
+              <span class="pace-sep" aria-hidden="true">·</span>
+              <span class="pace-eta" id="etaText">预计 --</span>
+            </span>
           </div>
         </div>
       </div>
@@ -696,11 +709,15 @@ const lockPlate = document.getElementById("lockPlate");
 const number = document.getElementById("number");
 const statusZh = document.getElementById("statusZh");
 const statusEn = document.getElementById("statusEn");
+const avgSpeedEl = document.getElementById("avgSpeedText");
+const etaEl = document.getElementById("etaText");
 const token = new URLSearchParams(location.search).get("token") || "";
 const measureCanvas = document.createElement("canvas");
 const measureContext = measureCanvas.getContext("2d");
 let lastCount = null;
 let currentCount = 0;
+let lastAvgSpeed = "--";
+let lastEta = "--";
 let visible = false;
 let animationTimer = 0;
 let enterTimer = 0;
@@ -768,6 +785,7 @@ function layoutPlate() {
   const plateHeight = Math.max(2, plateWidth * 0.405);
   const layout = counterLayout(String(currentCount), plateWidth, plateHeight);
   lockPlate.classList.toggle("is-compact", plateWidth < 300);
+  renderPace();
   lockPlate.style.setProperty("--plate-w", plateWidth.toFixed(2) + "px");
   lockPlate.style.setProperty("--plate-h", plateHeight.toFixed(2) + "px");
   lockPlate.style.setProperty("--count-size", layout.size.toFixed(2) + "px");
@@ -877,12 +895,28 @@ function wait(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
+function renderPace() {
+  const compact = lockPlate.classList.contains("is-compact");
+  if (avgSpeedEl) {
+    avgSpeedEl.textContent = (compact ? "均速 " : "近10分均速 ") + (lastAvgSpeed || "--");
+  }
+  if (etaEl) {
+    etaEl.textContent = "预计 " + (lastEta || "--");
+  }
+}
+
 function applyState(state) {
   const nextVisible = Boolean(state.locked && !state.hidden);
   const nextCount = Math.trunc(Number(state.count) || 0);
   const changed = lastCount !== null && lastCount !== nextCount;
+  if (typeof state.avgSpeed === "string") lastAvgSpeed = state.avgSpeed;
+  if (typeof state.eta === "string") lastEta = state.eta;
   showHud(nextVisible);
-  if (changed || lastCount === null) updateCount(nextCount, changed);
+  if (changed || lastCount === null) {
+    updateCount(nextCount, changed);
+  } else {
+    renderPace();
+  }
   lastCount = nextCount;
 }
 
@@ -982,6 +1016,10 @@ func emitState(id string) error {
 			"mode":             state.Mode,
 			"elevated":         state.Elevated,
 			"uipiBlocked":      state.UIPIBlocked,
+			"avgSpeed":         state.AvgSpeedText,
+			"eta":              state.ETAText,
+			"avgSpeedPerMin":   state.AvgSpeedPerMin,
+			"etaSeconds":       state.ETASeconds,
 			"browserSourceUrl": browserSourceURL(),
 			"overlay":          state.OverlayDiagnostic,
 			"input":            state.InputDiagnostic,
@@ -1027,7 +1065,7 @@ func emitStateChanges() {
 	for range ticker.C {
 		state := currentBrowserState()
 		next := fmt.Sprintf(
-			"%d/%d/%t/%t/%t/%d/%s/%s/%t/%t/%s/%s/%s",
+			"%d/%d/%t/%t/%t/%d/%s/%s/%t/%t/%s/%s/%s/%s/%s",
 			state.Revision,
 			state.Count,
 			state.Locked,
@@ -1038,6 +1076,8 @@ func emitStateChanges() {
 			browserSourceURL(),
 			state.Elevated,
 			state.UIPIBlocked,
+			state.AvgSpeedText,
+			state.ETAText,
 			state.Target,
 			state.OverlayDiagnostic,
 			state.InputDiagnostic,
