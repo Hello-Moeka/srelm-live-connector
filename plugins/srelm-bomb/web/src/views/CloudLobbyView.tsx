@@ -123,7 +123,7 @@ export function CloudLobbyView({
           </div>
 
           <p className="lobby-lead">
-            免安装分享链接即开玩，支持多主播同房竞技、观众弹幕自动入局与透明小卡片 OBS 挂件。
+            免安装分享链接即开玩，支持多主播同房竞技、观众弹幕自动入局与透明小卡片挂件（支持 OBS 与哔哩哔哩直播姬高级设置填宽高）。
           </p>
 
           <div className={`lobby-demo-board ui-${uiStyle}`} aria-hidden="true">

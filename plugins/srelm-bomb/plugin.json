@@ -1,7 +1,7 @@
 {
   "name": "数字炸弹",
   "displayName": "数字炸弹",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "pluginApiVersion": 1,
   "eventSchemaVersion": 1,
   "entry": {
@@ -17,38 +17,38 @@
     "properties": {
       "browserPort": {
         "type": "string",
-        "title": "浏览器源端口",
+        "title": "直播画面端口（一般不用改）",
         "x-order": 10,
-        "x-copyTitle": "OBS 浏览器源",
+        "x-copyTitle": "数字炸弹直播画面链接（OBS / 哔哩哔哩直播姬）",
         "x-copyUrlTemplate": "http://127.0.0.1:{browserPort}/overlay?token={browserToken}",
         "default": "17884",
-        "description": "本地网页控制台与 OBS 浏览器源监听端口（1024-65535），端口冲突时自动顺延并回写配置",
+        "description": "复制链接放进直播软件：OBS 选「浏览器」，哔哩哔哩直播姬选「浏览器源」并务必点开【高级设置】填推荐宽高（竖版小卡片 380×560、小横版 480×360、扁挂件 540×310）。端口被占用会自动顺延。",
         "pattern": "^[0-9]{1,5}$"
       },
       "hostName": {
         "type": "string",
-        "title": "主播昵称",
+        "title": "你的主播昵称",
         "x-order": 20,
         "default": "主播",
         "minLength": 1,
         "maxLength": 24,
-        "description": "单机对局与多主播联机房间中显示的主播昵称"
+        "description": "自己玩或和别的主播连麦对战时，轮到你出数字会显示这个名字。"
       },
       "joinKeywords": {
         "type": "string",
-        "title": "报名弹幕口令",
+        "title": "观众报名弹幕暗号",
         "x-order": 30,
         "default": "加入,参加,1",
         "maxLength": 120,
-        "description": "多个口令用英文或中文逗号分隔；观众在开启报名期间发送对应弹幕即可自动加入"
+        "description": "观众发这些弹幕就能自动上桌玩（多个暗号用逗号隔开，比如：加入,参加,1）。"
       },
       "serverUrl": {
         "type": "string",
-        "title": "联机房间服务器地址",
+        "title": "官方联机服务器（默认不用改）",
         "x-order": 40,
         "default": "wss://bomb.app.srelm.cn/ws",
         "maxLength": 256,
-        "description": "默认使用官方联机服务 wss://bomb.app.srelm.cn/ws，也可改为自建 WebSocket 地址"
+        "description": "保持默认的官方地址就能直接和别的主播在线联机对战，千万别随便清空哦。"
       }
     }
   },
@@ -56,28 +56,28 @@
   "actions": [
     {
       "id": "open-control",
-      "label": "打开网页控制台",
-      "description": "在系统默认浏览器中打开数字炸弹控制台页面。"
+      "label": "打开主播控制台",
+      "description": "在浏览器里打开操作面板，轻松开局、改玩法、换皮肤和复制直播画面链接。"
     },
     {
       "id": "open-cloud-web",
-      "label": "打开在线联机网页",
-      "description": "在浏览器中打开在线联机网页 https://bomb.app.srelm.cn ，支持直接分享链接邀请其他主播。"
+      "label": "打开连麦联机大厅",
+      "description": "打开官方联机网页 https://bomb.app.srelm.cn ，发链接给朋友不用装软件也能一起玩！"
     },
     {
       "id": "copy-obs-url",
-      "label": "复制 OBS 地址",
-      "description": "将带鉴权令牌的本地 OBS 浏览器源地址复制到剪贴板。"
+      "label": "复制直播画面地址（OBS / 直播姬）",
+      "description": "OBS 选「浏览器」粘贴；哔哩哔哩直播姬选「浏览器源」并务必点开【高级设置】填宽高（竖版 380×560 / 横版 480×360 / 挂件 540×310）。"
     },
     {
       "id": "copy-control-url",
-      "label": "复制网页控制台地址",
-      "description": "将本地网页版控制台地址复制到剪贴板。"
+      "label": "复制控制台网页地址",
+      "description": "想用手机或副屏操作时，可以复制这个控制台链接。"
     },
     {
       "id": "copy-invite-url",
-      "label": "复制房间邀请链接",
-      "description": "将当前联机房间的在线网页邀请链接复制到剪贴板，发给其他主播打开浏览器即可加入。"
+      "label": "复制邀请朋友链接",
+      "description": "发给其他主播，对方直接点开浏览器就能加入你的炸弹房间。"
     },
     {
       "id": "start-signup",

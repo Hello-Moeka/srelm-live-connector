@@ -1249,7 +1249,9 @@ export function ControlView({ state, info, onState, onLeaveCloud, onToast }: Con
                     </div>
 
                     <p className="hint-note" style={{ marginBottom: 8 }}>
-                      推荐 OBS 尺寸：竖版 <strong>380×560</strong> · 小横 <strong>480×360</strong> · 挂件 <strong>540×310</strong>，居中透明不铺满全屏。
+                      <strong>推荐宽高：</strong>竖版 <strong>380×560</strong> · 小横 <strong>480×360</strong> · 挂件 <strong>540×310</strong>。<br />
+                      • <strong>OBS Studio</strong>：来源点 <strong>+</strong> → 选「浏览器」→ 粘贴网址并填好上面宽高。<br />
+                      • <strong>哔哩哔哩直播姬</strong>：素材点 <strong>+</strong> → 选「浏览器源」→ 粘贴网址 → <strong>务必点开「高级设置」填写上面宽高</strong>（不要只靠鼠标硬拉边框，否则会模糊或变形）。
                     </p>
 
                     {!isCloudMode && (

@@ -49,8 +49,8 @@ export const CONTROL_TOUR_STEPS: TourStep[] = [
   {
     id: 'nav',
     target: 'nav',
-    title: '五大功能抽屉',
-    body: '点击这里可在右侧优雅展开：\n• 玩家：管理名单、洗牌与手动添加\n• 玩法：7 种模式、棋盘规模与音效\n• 主题：6 套预设配色与全色槽自定义\n• 联机：创建房间并复制链接邀请其他主播\n• OBS：复制 3:4 / 4:3 / 16:9 透明挂件地址',
+    title: '五个常用按钮都在这里',
+    body: '• 玩家：加减玩家、打乱顺序\n• 玩法：切换 7 种模式、格子数量和音效\n• 主题：一键换 6 套漂亮皮肤\n• 联机：发链接约别的主播一起玩\n• OBS：复制画面链接放进 OBS 或哔哩哔哩直播姬（直播姬记得点开【高级设置】填宽高！）',
   },
 ]
 
@@ -328,8 +328,8 @@ export function LobbyGuideModal({ open, onClose }: LobbyGuideModalProps) {
               <Monitor size={15} />
             </span>
             <div>
-              <strong>3. 透明 OBS 小卡片与弹幕桥接</strong>
-              <p>支持「桌游毛玻璃」与「悬浮极简」双 UI 实时切换；需要接入 B 站观众弹幕时，在「Srelm 直播底座 → 数字炸弹」连入同一房间码即可。</p>
+              <strong>3. 放进 OBS 或哔哩哔哩直播姬</strong>
+              <p>OBS 选「浏览器」粘贴；哔哩哔哩直播姬选「浏览器源」并务必点开【高级设置】填写推荐宽高（竖版 380×560 / 小横 480×360 / 挂件 540×310）。</p>
             </div>
           </div>
         </div>

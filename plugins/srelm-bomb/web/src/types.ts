@@ -177,13 +177,13 @@ export interface ModeMeta {
 }
 
 export const MODE_META_LIST: ModeMeta[] = [
-  { id: 'standard', name: '标准正序', short: '正序', desc: '按数字大小缩圈，安全一侧整片消除' },
-  { id: 'diagonal', name: '斜向消除', short: '斜切', desc: '沿 / 或 \\ 削去紧贴切线的安全斜带，拉长多人博弈' },
-  { id: 'cross', name: '十字象限', short: '十字', desc: '以选中格切分，随机清空 1 个安全象限或方向射线' },
-  { id: 'line', name: '整行整列', short: '行列', desc: '行或列无雷时清空其中 1 条，不再一口气反消整盘' },
-  { id: 'spiral', name: '螺旋路径', short: '螺旋', desc: '由外向内顺时针螺旋排布，打破常规二分直觉' },
-  { id: 'snake', name: '蛇形路径', short: '蛇形', desc: 'S 型折返路径排布，按蛇形顺序缩圈消除' },
-  { id: 'radar', name: '冷热雷达', short: '雷达', desc: '仅消除点击格，并亮红橙蓝灰提示大致冷热（无数字）' },
+  { id: 'standard', name: '标准正序', short: '正序', desc: '大家最熟悉的数字炸弹！猜一个数，安全的那一边整片消掉' },
+  { id: 'diagonal', name: '斜向消除', short: '斜切', desc: '沿着斜线消掉没有炸弹的角落，一局能玩更久' },
+  { id: 'cross', name: '十字象限', short: '十字', desc: '以你点的格子为中心十字切开，随机消掉一块安全区' },
+  { id: 'line', name: '整行整列', short: '行列', desc: '如果这一横行或竖列没炸弹，就整条一起消掉' },
+  { id: 'spiral', name: '螺旋路径', short: '螺旋', desc: '数字从外圈一圈圈绕进中间，新鲜又烧脑' },
+  { id: 'snake', name: '蛇形路径', short: '蛇形', desc: '数字像贪吃蛇一样 S 型弯弯绕绕排布' },
+  { id: 'radar', name: '冷热雷达', short: '雷达', desc: '只掀开你点的那一格！用红橙蓝灰提示离炸弹有多近' },
 ]
 
 export const PHASE_LABELS: Record<GamePhase, string> = {
